@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v1.19.0 — 2026-12-28
+
+### Added / 新增
+
+- **HTTP transport hardening** in `scripts/aigoat_mcp.py` (Streamable HTTP `POST /mcp` from v1.18.0):
+  - **Origin allowlist**: when an `Origin` header is present, only the same-origin loopback origins `http://127.0.0.1:<port>` / `http://localhost:<port>` / `http://[::1]:<port>` are accepted (plus `http://<host>:<port>` when explicitly bound to a non-loopback host). Any other origin and `Origin: null` → `403` + JSON-RPC `-32600`; requests without `Origin` (CLI / API clients) pass as before.
+  - **Optional Bearer auth**: new `--http-token <token>` flag, or env `AIGOAT_MCP_TOKEN` when the flag is omitted (flag wins; empty value disables). Requests must carry `Authorization: Bearer <token>` compared with `hmac.compare_digest`; missing or wrong → `401` + `WWW-Authenticate: Bearer realm="aigoat-mcp"` + JSON-RPC `-32001`. The startup log prints only `auth=bearer|off` and never echoes the token.
+  - `OPTIONS /mcp` → `405` + `Allow: POST`; no CORS headers are emitted. The non-loopback bind warning only fires when auth is off.
+  - Startup line now reads `... http listening on http://127.0.0.1:<port>/mcp (POST, application/json; auth=bearer|off)`.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **99 → 113** checks (14 new: non-allowlisted origin 403, `Origin: null` 403, same-origin `127.0.0.1` 200, same-origin `localhost` 200, `OPTIONS` 405 + Allow; `--http-token` server startup, missing auth 401 + `WWW-Authenticate: Bearer` + `-32001`, wrong token 401, correct token 200 + `ping`, startup log says `auth=bearer` and does not echo the token; `AIGOAT_MCP_TOKEN` server startup, missing auth 401, correct token 200, token absent from stderr); `SERVER_VERSION` / `serverInfo.version` 1.18.0 → **1.19.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 documents `Origin` validation and `--http-token` / `AIGOAT_MCP_TOKEN`; `scripts/check_html.py` copy markers 36 → **38** (`--http-token`, `Origin`), still **20/20 PASS** (46 DOM ids / 20 code markers / 38 copy markers).
+- README zh/en add the hardening notes (Origin / Bearer / OPTIONS); `check_mcp` counts 99/99 → 113/113; version range → v1.19.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.18.0 — 2026-12-28
 
 ### Added / 新增

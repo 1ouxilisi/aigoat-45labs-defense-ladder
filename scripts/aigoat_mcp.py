@@ -13,7 +13,9 @@
 
 协议：JSON-RPC 2.0；默认 stdio（一行一条消息，newline-delimited）；
 --http 时监听 Streamable HTTP 端点 POST /mcp（请求与响应均为 application/json；
-通知 / 客户端响应返回 202 空体；无鉴权，默认仅绑定 127.0.0.1，勿暴露公网）；
+通知 / 客户端响应返回 202 空体；默认仅绑定 127.0.0.1；带 Origin 头时仅允许同源回环地址，
+其它 Origin 返回 403；可选 --http-token 或环境变量 AIGOAT_MCP_TOKEN 启用 Bearer 鉴权，
+缺失/错误返回 401 + WWW-Authenticate: Bearer；默认未启用鉴权，勿暴露公网）；
 支持 MCP 方法：initialize / notifications/initialized / ping /
   tools/list / tools/call /
   resources/list / resources/templates/list / resources/read /
@@ -47,6 +49,7 @@
 实现直接复用 scripts/lab_query.py 的查询函数，保证 MCP 与 CLI 输出逐字段一致；不写文件、不联网。
 """
 import argparse
+import hmac
 import json
 import os
 import sys
@@ -64,7 +67,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.18.0"
+SERVER_VERSION = "1.19.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -907,8 +910,10 @@ class MCPHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address, handler_cls, data):
+    def __init__(self, server_address, handler_cls, data, token=None):
         self.data = data
+        self.token = token or None
+        self.bind_host = server_address[0]
         super().__init__(server_address, handler_cls)
 
 
@@ -950,8 +955,41 @@ class MCPHTTPHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _origin_allowed(self, origin):
+        port = self.server.server_address[1]
+        allowed = {
+            "http://127.0.0.1:%d" % port,
+            "http://localhost:%d" % port,
+            "http://[::1]:%d" % port,
+        }
+        host = self.server.bind_host or ""
+        if host and host not in ("0.0.0.0", "::", "127.0.0.1", "localhost", "::1"):
+            hh = host if ":" not in host else "[%s]" % host
+            allowed.add("http://%s:%d" % (hh, port))
+        return origin in allowed
+
+    def _check_security(self):
+        origin = self.headers.get("Origin")
+        if origin is not None and not self._origin_allowed(origin):
+            self._send_json(403, self._rpc_error_body(
+                -32600, "Forbidden: 不受信任的 Origin：%s（仅允许同源回环地址）" % origin))
+            return False
+        token = self.server.token
+        if token:
+            auth = self.headers.get("Authorization") or ""
+            prefix = "Bearer "
+            supplied = auth[len(prefix):].strip() if auth.startswith(prefix) else ""
+            if not supplied or not hmac.compare_digest(supplied, token):
+                self._send_json(401, self._rpc_error_body(
+                    -32001, "Unauthorized: 需要 Authorization: Bearer <token>"),
+                    {"WWW-Authenticate": 'Bearer realm="aigoat-mcp"'})
+                return False
+        return True
+
     def do_POST(self):
         if not self._check_path():
+            return
+        if not self._check_security():
             return
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype != "application/json":
@@ -1019,19 +1057,23 @@ class MCPHTTPHandler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self._reject_method()
 
+    def do_OPTIONS(self):
+        self._reject_method()
 
-def serve_http(data, listen):
+
+def serve_http(data, listen, token=None):
     host, port = _parse_listen(listen)
     try:
-        httpd = MCPHTTPServer((host, port), MCPHTTPHandler, data)
+        httpd = MCPHTTPServer((host, port), MCPHTTPHandler, data, token=token)
     except OSError as e:
         sys.stderr.write("无法监听 %s:%d：%s\n" % (host, port, e))
         return 1
     actual_host, actual_port = httpd.server_address[:2]
-    sys.stderr.write("%s %s http listening on http://%s:%d%s (POST, application/json)\n" % (
-        SERVER_NAME, SERVER_VERSION, actual_host, actual_port, HTTP_PATH))
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        sys.stderr.write("warning: 绑定非回环地址 %s 且无鉴权，仅用于受信内网/容器\n" % host)
+    sys.stderr.write("%s %s http listening on http://%s:%d%s (POST, application/json; auth=%s)\n" % (
+        SERVER_NAME, SERVER_VERSION, actual_host, actual_port, HTTP_PATH,
+        "bearer" if token else "off"))
+    if host not in ("127.0.0.1", "localhost", "::1") and not token:
+        sys.stderr.write("warning: 绑定非回环地址 %s 且未启用 Bearer 鉴权，仅用于受信内网/容器\n" % host)
     sys.stderr.flush()
     try:
         httpd.serve_forever()
@@ -1050,6 +1092,8 @@ def main(argv=None):
     ap.add_argument("--root", default=lq.ROOT, help="仓库根目录（默认：脚本所在仓库）")
     ap.add_argument("--http", metavar="HOST:PORT", default=None,
                     help="以 Streamable HTTP 方式监听（端点 POST /mcp，返回 application/json；如 127.0.0.1:8787）；默认 stdio")
+    ap.add_argument("--http-token", default=None,
+                    help="可选：为 --http 启用 Bearer 鉴权（优先于环境变量 AIGOAT_MCP_TOKEN；推荐用环境变量以免出现在进程列表）")
     ap.add_argument("--version", action="store_true", help="打印版本后退出")
     args = ap.parse_args(argv)
     if args.version:
@@ -1057,7 +1101,10 @@ def main(argv=None):
         return 0
     data = lq.load_all(os.path.abspath(args.root))
     if args.http:
-        return serve_http(data, args.http)
+        token = args.http_token if args.http_token is not None else os.environ.get("AIGOAT_MCP_TOKEN")
+        if token == "":
+            token = None
+        return serve_http(data, args.http, token=token)
     return serve(data)
 
 

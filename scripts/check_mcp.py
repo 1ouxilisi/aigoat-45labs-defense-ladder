@@ -18,7 +18,10 @@
   - HTTP transport：--http 启动 Streamable HTTP（POST /mcp，application/json）：initialize、通知 202、
     tools/call 与 prompts/get 与 completion/complete 和 stdio 结果逐字段等价、批量请求、JSON-RPC 错误仍 200、
     非法 JSON 400、非法 MCP-Protocol-Version 400、错误 Content-Type 415、非对象 JSON 400、
-    GET / DELETE 405 + Allow: POST、未知路径 404
+    GET / DELETE / OPTIONS 405 + Allow: POST、未知路径 404
+  - HTTP hardening：Origin 白名单（evil / null 403，127.0.0.1 / localhost 同源放行，无 Origin 放行）、
+    --http-token 与 AIGOAT_MCP_TOKEN 两种 Bearer 鉴权（缺失/错误 401 + WWW-Authenticate: Bearer + -32001，
+    正确 200；启动日志不回显 token）
   - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
@@ -250,7 +253,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.18.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.19.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -785,7 +788,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.18.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.19.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}
@@ -873,6 +876,130 @@ def main():
         st, hd, raw = http_req("POST", "/nope", {"jsonrpc": "2.0", "id": 509, "method": "ping"})
         check(st == 404,
               "HTTP 未知路径 POST /nope → 404", [st, raw[:80]])
+
+        # ---- HTTP hardening: Origin allowlist + OPTIONS
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                               {"Origin": "https://evil.example"})
+        j = hjson(raw) or {}
+        check(st == 403 and "Origin" in (j.get("error") or {}).get("message", ""),
+              "HTTP Origin 非白名单（https://evil.example）→ 403 + -32600", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                               {"Origin": "null"})
+        check(st == 403,
+              "HTTP Origin: null → 403", [st, hjson(raw)])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+                               {"Origin": "http://127.0.0.1:%d" % port})
+        j = hjson(raw) or {}
+        check(st == 200 and j.get("result") == {},
+              "HTTP Origin 同源 http://127.0.0.1:<port> → 200", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+                               {"Origin": "http://localhost:%d" % port})
+        j = hjson(raw) or {}
+        check(st == 200 and j.get("result") == {},
+              "HTTP Origin 同源 http://localhost:<port> → 200", [st, j])
+
+        st, hd, raw = http_req("OPTIONS", "/mcp")
+        check(st == 405 and hd.get("allow", "").upper() == "POST",
+              "HTTP OPTIONS /mcp → 405 + Allow: POST（不开启 CORS）", [st, hd])
+
+        # ---- HTTP hardening: optional Bearer token (flag + env)
+        def start_http(extra_args, extra_env=None):
+            sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sk.bind(("127.0.0.1", 0))
+            p2 = sk.getsockname()[1]
+            sk.close()
+            e2 = env.copy()
+            if extra_env:
+                e2.update(extra_env)
+            proc = subprocess.Popen(
+                [sys.executable, mcp_py, "--root", root, "--http", "127.0.0.1:%d" % p2] + list(extra_args),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace", env=e2, cwd=root,
+            )
+            ok2 = False
+            dl = time.time() + 8.0
+            while time.time() < dl:
+                if proc.poll() is not None:
+                    break
+                pr = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                pr.settimeout(0.2)
+                try:
+                    if pr.connect_ex(("127.0.0.1", p2)) == 0:
+                        ok2 = True
+                        break
+                finally:
+                    pr.close()
+                time.sleep(0.05)
+            return proc, p2, ok2
+
+        def stop_http(proc):
+            if proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            return proc.stderr.read() if proc.stderr else ""
+
+        def http_req_to(p2, method, path, body=None, headers=None):
+            url = "http://127.0.0.1:%d%s" % (p2, path)
+            data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs = {"Content-Type": "application/json"}
+            if headers:
+                hdrs.update(headers)
+            req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+            except Exception as e:
+                return 0, {}, str(e).encode("utf-8")
+
+        FLAG_TOKEN = "check-mcp-flag-token-123"
+        proc_t, port_t, ready_t = start_http(["--http-token", FLAG_TOKEN])
+        try:
+            check(ready_t, "HTTP --http-token 服务启动并监听临时端口", proc_t.poll())
+            st, hd, raw = http_req_to(port_t, "POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            j = hjson(raw) or {}
+            check(st == 401 and "bearer" in hd.get("www-authenticate", "").lower()
+                  and (j.get("error") or {}).get("code") == -32001,
+                  "HTTP --http-token：缺 Authorization → 401 + WWW-Authenticate: Bearer + -32001", [st, hd, j])
+            st, hd, raw = http_req_to(port_t, "POST", "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                                      {"Authorization": "Bearer wrong-token"})
+            j = hjson(raw) or {}
+            check(st == 401 and (j.get("error") or {}).get("code") == -32001,
+                  "HTTP --http-token：错误 token → 401", [st, j])
+            st, hd, raw = http_req_to(port_t, "POST", "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+                                      {"Authorization": "Bearer " + FLAG_TOKEN})
+            j = hjson(raw) or {}
+            check(st == 200 and j.get("result") == {},
+                  "HTTP --http-token：正确 token → 200 + ping 结果", [st, j])
+        finally:
+            err_t = stop_http(proc_t)
+        check("auth=bearer" in err_t and FLAG_TOKEN not in err_t,
+              "HTTP 启动日志标注 auth=bearer 且不回显 --http-token", err_t[:200])
+
+        ENV_TOKEN = "check-mcp-env-token-456"
+        proc_e, port_e, ready_e = start_http([], {"AIGOAT_MCP_TOKEN": ENV_TOKEN})
+        try:
+            check(ready_e, "HTTP 环境变量 AIGOAT_MCP_TOKEN 服务启动并监听临时端口", proc_e.poll())
+            st, hd, raw = http_req_to(port_e, "POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            check(st == 401 and ((hjson(raw) or {}).get("error") or {}).get("code") == -32001,
+                  "HTTP AIGOAT_MCP_TOKEN：缺 Authorization → 401", [st, hjson(raw)])
+            st, hd, raw = http_req_to(port_e, "POST", "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                                      {"Authorization": "Bearer " + ENV_TOKEN})
+            j = hjson(raw) or {}
+            check(st == 200 and j.get("result") == {},
+                  "HTTP AIGOAT_MCP_TOKEN：正确 token → 200", [st, j])
+        finally:
+            err_e = stop_http(proc_e)
+        check("auth=bearer" in err_e and ENV_TOKEN not in err_e,
+              "HTTP 环境变量 token 生效且不出现在 stderr", err_e[:200])
     finally:
         if http_proc.poll() is None:
             http_proc.terminate()
