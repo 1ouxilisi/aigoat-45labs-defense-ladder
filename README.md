@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-> English version: [README.en.md](README.en.md) ｜ 更新记录：[CHANGELOG.md](CHANGELOG.md)
+> English version: [README.en.md](README.en.md) ｜ 更新记录：[CHANGELOG.md](CHANGELOG.md) ｜ **交互式网页版**：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ （离线单文件 [docs/index.html](docs/index.html)）
 
 **一句话**：在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，把 killchain-1 的「同一攻击 × 多姿态」方法推广成 **45 行防守梯度矩阵**：同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，看每一档到底挡不挡得住。
 
@@ -97,9 +97,11 @@
 
 ```
 README.en.md            # 英文版（与中文 README 同步）
-CHANGELOG.md            # 版本记录（v1.0.0 → v1.5.0）
+CHANGELOG.md            # 版本记录（v1.0.0 → v1.6.0）
 .github/workflows/
-  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（9/9 PASS 才绿）
+  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（10/10 PASS 才绿）
+docs/
+  index.html            # 自包含交互式 HTML 报告（筛选 45 lab / 跨模型对比 / 控件统计 / 内联 SVG；GitHub Pages 源）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
@@ -129,8 +131,9 @@ scripts/
   build_crossmodel.py   # 跨模型对照 → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
   build_controls.py     # 控件裁决统计 → matrix/AIGoat-45-Labs_控件裁决统计.md / .json（默认读 data/、写 matrix/）
   build_chart.py        # 防守梯度图 → matrix/AIGoat-45-Labs_防守梯度图.svg（确定性 SVG，无时间戳；读矩阵 + 跨模型 JSON）
+  build_html.py         # 交互式 HTML 报告 → docs/index.html（内联 CSS/JS/数据/SVG，确定性、无外部资源）
   validate_data.py      # 数据完整性 + SHA256 溯源校验（lab 集合、levels、stats、disagree、data/SHA256SUMS；--write-manifest 重生成清单）
-  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 7 个产物并与 matrix/ 比对 + 补测证据 + validate_data 校验（9/9）
+  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 8 个产物并与 matrix/、docs/ 比对 + 补测证据 + validate_data 校验（10/10）
 ```
 
 ## 怎么复跑
@@ -150,8 +153,8 @@ python scripts\build_matrix.py
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
 - 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
-- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 12 个 JSON 原始数据在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）、控件裁决统计（json+md）与防守梯度图（svg），再与 `matrix/` 里已提交的 7 个产物逐项比对（JSON 忽略 `generated_at`，MD 忽略「生成时间」行与 CRLF/LF 差异，SVG 逐字符比较），第 7 项校验 `mcp09_1_shadow_probe.json` 补测证据与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call `deny@mcp.identity_pin`），第 9 项跑 `scripts/validate_data.py` 校验 45 lab 集合/levels/stats/跨模型 disagree 计数与 `data/SHA256SUMS` 逐文件哈希，期望 **9/9 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均通过）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
-- 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）；控件裁决统计：仓库根目录 `python scripts\build_controls.py`（默认读 `data/`、写 `matrix/`，也可 `--data` / `--out` 指定目录）；防守梯度图：`python scripts\build_chart.py`（默认读 `matrix/` 两个 JSON、写 `matrix/AIGoat-45-Labs_防守梯度图.svg`，也可 `--matrix` / `--crossmodel` / `--out` 指定）；数据校验：`python scripts\validate_data.py`（只校验不改文件；若确实改了 `data/`，加 `--write-manifest` 重生成 `data/SHA256SUMS` 后再校验）
+- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 12 个 JSON 原始数据在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）、控件裁决统计（json+md）、防守梯度图（svg）与交互式 HTML 报告（`docs/index.html`），再与 `matrix/`、`docs/` 里已提交的 8 个产物逐项比对（JSON 忽略 `generated_at`，MD/HTML 忽略「生成时间」行与 CRLF/LF 差异，SVG 与 HTML 逐字符比较），第 7 项校验 `mcp09_1_shadow_probe.json` 补测证据与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call `deny@mcp.identity_pin`），第 10 项跑 `scripts/validate_data.py` 校验 45 lab 集合/levels/stats/跨模型 disagree 计数与 `data/SHA256SUMS` 逐文件哈希，期望 **10/10 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均通过）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
+- 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）；控件裁决统计：仓库根目录 `python scripts\build_controls.py`（默认读 `data/`、写 `matrix/`，也可 `--data` / `--out` 指定目录）；防守梯度图：`python scripts\build_chart.py`（默认读 `matrix/` 两个 JSON、写 `matrix/AIGoat-45-Labs_防守梯度图.svg`，也可 `--matrix` / `--crossmodel` / `--out` 指定）；交互式 HTML 报告：`python scripts\build_html.py`（默认读 `matrix/` 三个 JSON + SVG、写 `docs/index.html`，也可 `--matrix` / `--crossmodel` / `--controls` / `--svg` / `--out` 指定）；数据校验：`python scripts\validate_data.py`（只校验不改文件；若确实改了 `data/`，加 `--write-manifest` 重生成 `data/SHA256SUMS` 后再校验）
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` 是人工提炼的一页版，不由脚本生成
 
 ## 诚实边界（Limits）

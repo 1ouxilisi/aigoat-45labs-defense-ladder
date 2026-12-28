@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v1.6.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/build_html.py` + `docs/index.html` — self-contained interactive HTML report (single file, inline CSS/JS/data/SVG, no external assets; deterministic output, no timestamps):
+  - 45-lab matrix table with surface filter chips, full-text search, "L1 穿透 only" toggle, and expandable official `expected_by_level` per lab;
+  - cross-model 8b vs llama31 table with "只看不一致（6）" toggle, highlighted diff cells and all 6 reviewed disagreements;
+  - control outcome tally by surface (8b / llama31 × L1/L2) + RAG context tag table;
+  - the defense-ladder SVG chart inlined at the top.
+- GitHub Pages enabled from `main` `/docs` → **https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/**.
+- `scripts/reproduce.py`: new 9th output check rebuilds `docs/index.html` from the rebuilt matrix/cross-model/control JSON + SVG and diffs it character-by-character → **10/10 PASS**.
+
+### Changed / 变更
+
+- README zh/en: top line links the interactive web report and offline `docs/index.html`; layout lists `docs/index.html` and `build_html.py`; self-check 9/9 → 10/10; manual recompute adds `build_html.py`; version range → v1.6.0.
+
 ## v1.5.0 — 2026-12-28
 
 ### Added / 新增
