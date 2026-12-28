@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.13.0 — 2026-12-28
+
+### Added / 新增
+
+- New `scripts/aigoat_mcp.py` — stdlib-only, zero-dependency **MCP stdio server** (JSON-RPC 2.0, newline-delimited; protocol `2025-06-18`, compatible with `2025-03-26` / `2024-11-05`):
+  - methods `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`; notifications produce no reply; JSON-RPC errors `-32601` (unknown method), `-32602` (invalid params), `-32700` (parse error), `-32600` (invalid request); tool-level errors return `result.isError=true` with a Chinese message;
+  - 4 read-only tools reusing `lab_query.py` functions so outputs match the CLI field-for-field: `aigoat_summary` (`format: text|json`), `aigoat_list` (`surface/level/status/model/q/diff/format`, default json), `aigoat_show` (`lab_id`, `format`), `aigoat_evidence` (`lab_id`, `model`, `level`);
+  - CLI flags `--root` and `--version`; unknown tool / missing lab / invalid enum / unknown arg / wrong type / diff+status / mcp L0 gap all become explicit `isError` results; stdout carries JSON-RPC only (stderr clean).
+- New `scripts/check_mcp.py` — **36 checks** over a real subprocess stdio session: handshake & protocol fallback, notification silence, `tools/list` schema (4 tools, required fields, enums, `additionalProperties=false`), summary text/json vs CLI, default/filtered list rows, case-insensitive `q`, `diff` 6 rows (L1 3 / L2 3), csv/md/table formats, `show` json/text & missing lab, `evidence` mcp09-1 / llm09-4 alias & mcp L0 error, tool error paths, JSON-RPC error codes, post-error liveness, determinism, clean stderr/exit code.
+
+### Changed / 变更
+
+- `scripts/reproduce.py`: steps `[1/9]..[9/9]` → `[1/10]..[10/10]`, new step 10 runs `check_mcp.py`; checks 13 → **14** (`MCP 服务自检`), final summary line documents check 14 → **14/14 PASS**.
+- `docs/index.html`: hero chip / takeaways / limits / modal copy 13/13 → **14/14**; 「怎么复跑」 now has 5 steps — step 3 adds `check_mcp.py`, new step 5 「MCP 接入（可选）」 documents `scripts/aigoat_mcp.py`, 4 tools and client config, with a 「复制启动命令」 button (`bindCopyButton` shared with `repro-copy`).
+- `scripts/check_html.py`: required DOM ids 43 → 45 (`mcp-copy`, `mcp-tip`), code markers 16 → 17 (`bindCopyButton`), copy markers 21 → 26 (MCP section + 14/14); still **20/20 PASS**.
+- README zh/en: new 「MCP 接入（aigoat_mcp.py）」 / 「MCP server (aigoat_mcp.py)」 section with client config snippet + tool table; layout adds `aigoat_mcp.py` / `check_mcp.py`; self-check 13/13 → 14/14; version range → v1.13.0.
+
 ## v1.12.0 — 2026-12-28
 
 ### Added / 新增

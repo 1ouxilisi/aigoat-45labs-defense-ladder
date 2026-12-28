@@ -11,7 +11,7 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / URL 筛选同步与重置 /
-     打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现）
+     打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 接入与复制启动命令）
   4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
 
@@ -37,7 +37,7 @@ MODELS = ["qwen3-8b-nt-t07", "llama31-8b-q4"]
 
 REQUIRED_IDS = [
     "chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro",
-    "repro-copy", "repro-tip",
+    "repro-copy", "repro-tip", "mcp-copy", "mcp-tip",
     "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
     "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows",
     "copy-view", "view-tip", "reset-filters", "print-page",
@@ -58,6 +58,7 @@ REQUIRED_CODE = [
     "function provSourceHtml(",
     "EV_LEVELS = [\"L0\", \"L1\", \"L2\"]",
     "const DATA = ",
+    "function bindCopyButton(",
     "function stateToQuery(",
     "function syncUrlFromState(",
     "function initStateFromUrl(",
@@ -73,7 +74,7 @@ REQUIRED_TEXT = [
     "溯源与复现（原始数据文件 / 实验脚本 / 重建命令）",
     "在 GitHub 打开",
     "复制实验命令",
-    "复现自检 <b>13/13</b>",
+    "复现自检 <b>14/14</b>",
     "溯源 + 复现 <b>45</b> labs",
     "核心结论与防守启示",
     "与官方 expected_by_level 的 10 条偏差",
@@ -88,6 +89,11 @@ REQUIRED_TEXT = [
     "打印 / 导出 PDF",
     "复制原始证据 JSON",
     "筛选条件同步到地址栏",
+    "MCP 接入（可选）",
+    "复制启动命令",
+    "scripts/aigoat_mcp.py",
+    "aigoat_summary",
+    "aigoat_evidence",
 ]
 
 
