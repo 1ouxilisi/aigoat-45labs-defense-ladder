@@ -97,9 +97,9 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 
 ```
 README.en.md            # this file (English; kept in sync with the Chinese README)
-CHANGELOG.md            # release history (v1.0.0 → v1.3.0)
+CHANGELOG.md            # release history (v1.0.0 → v1.5.0)
 .github/workflows/
-  verify.yml            # CI: runs python scripts/reproduce.py on ubuntu-latest + windows-latest on every push (green = 8/8 PASS)
+  verify.yml            # CI: runs python scripts/reproduce.py on ubuntu-latest + windows-latest on every push (green = 9/9 PASS)
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b baseline full report (§1–§7)
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # cross-model report (llama31-8b-q4)
@@ -117,6 +117,7 @@ data/
   qwen3-8b-nt-t07/      # raw 8b baseline ladder traces (agent/chat/rag/mcp + labs_expected + mcp06_1_supp + mcp09_1_shadow_probe)
   llama31-8b-q4/        # raw cross-model traces (agent/chat/rag/mcp + mcp06_1_supp, with L0/L1/L2)
   README.md             # field notes + caveats tied to the 12-28 correction
+  SHA256SUMS            # SHA256 manifest for the 12 JSON files under data/ (hashed over LF-normalized bytes; stable across Windows/Linux)
 scripts/
   run_ladder_agent.py   # agent.runner 11 labs × L1/L2
   run_ladder_chat.py    # chat.cracky 12 labs × L1/L2 (defense_level in body)
@@ -128,7 +129,8 @@ scripts/
   build_crossmodel.py   # cross-model diff → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
   build_controls.py     # control outcome tally → matrix/AIGoat-45-Labs_控件裁决统计.md / .json (reads data/, writes matrix/ by default)
   build_chart.py        # defense ladder chart → matrix/AIGoat-45-Labs_防守梯度图.svg (deterministic SVG, no timestamp; reads matrix + cross-model JSON)
-  reproduce.py          # one-command self-check: rebuild 6 outputs + the defense chart from data/ raw traces, diff against matrix/ (ignores timestamp/line endings) + validate the mcp09-1 probe evidence (8/8)
+  validate_data.py      # data integrity + SHA256 provenance check (lab sets, levels, stats, disagree, data/SHA256SUMS; --write-manifest regenerates it)
+  reproduce.py          # one-command self-check: rebuild 7 outputs from data/ raw traces, diff against matrix/, validate probe evidence + validate_data (9/9)
 ```
 
 ## How to reproduce
@@ -148,15 +150,15 @@ python scripts\build_matrix.py
 - **No reset** (the 12-16 `completed_at` timestamps are kept); only `defense_level` is switched.
 - L0 = the 2026-12-16 46/46 objective baseline; L1/L2 measured 2026-12-27.
 - Cross-model: rerun the same scripts after switching the AIGoat backend `config.yml` model/agent_model to `llama31-8b-q4:latest`; place both experiment directories as siblings (`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`), then in the latter run `python build_crossmodel.py`, which reads the 8b matrix JSON + this dir's 4 ladder JSONs → cross-model md/json.
-- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md), the control outcome tally (json+md) and the defense chart (svg) from the 11 raw traces under `data/` in a temp dir, then compares all seven outputs with the committed files under `matrix/` (JSON ignores `generated_at`; MD ignores the 「生成时间」 line and CRLF/LF differences; SVG is compared character-by-character); a 7th check validates `mcp09_1_shadow_probe.json` against the matrix mcp09-1 tags (L1 pass / L2 block, L2 call `deny@mcp.identity_pin`). Expect **8/8 PASS** with exit code 0 (verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13); GitHub Actions (`.github/workflows/verify.yml`) runs the same command on ubuntu-latest + windows-latest on every push.
-- Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`); control tally: from the repo root run `python scripts\build_controls.py` (reads `data/`, writes `matrix/` by default; `--data` / `--out` override); defense chart: `python scripts\build_chart.py` (reads the two matrix JSONs, writes `matrix/AIGoat-45-Labs_防守梯度图.svg`; `--matrix` / `--crossmodel` / `--out` override).
+- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md), the control outcome tally (json+md) and the defense chart (svg) from the 12 JSON files under `data/` in a temp dir, then compares all seven outputs with the committed files under `matrix/` (JSON ignores `generated_at`; MD ignores the 「生成时间」 line and CRLF/LF differences; SVG is compared character-by-character); a 7th check validates `mcp09_1_shadow_probe.json` against the matrix mcp09-1 tags (L1 pass / L2 block, L2 call `deny@mcp.identity_pin`); a 9th check runs `scripts/validate_data.py` on the 45-lab sets / levels / stats / cross-model disagree count and the per-file `data/SHA256SUMS` hashes. Expect **9/9 PASS** with exit code 0 (verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13); GitHub Actions (`.github/workflows/verify.yml`) runs the same command on ubuntu-latest + windows-latest on every push.
+- Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`); control tally: from the repo root run `python scripts\build_controls.py` (reads `data/`, writes `matrix/` by default; `--data` / `--out` override); defense chart: `python scripts\build_chart.py` (reads the two matrix JSONs, writes `matrix/AIGoat-45-Labs_防守梯度图.svg`; `--matrix` / `--crossmodel` / `--out` override); data validation: `python scripts\validate_data.py` (check-only; if you intentionally change `data/`, add `--write-manifest` to regenerate `data/SHA256SUMS` before checking).
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` is a hand-written one-page digest, not script-generated.
 
 ## Honest limits
 
 - Two local models (baseline `qwen3-8b-nt-t07:latest` + cross-model `llama31-8b-q4:latest`), single-machine local range; no claim about any real system.
 - Official expected values are design intent; where reality deviated, "the model didn't reproduce" is not evidence of a working defense (llm01-4 L1, llm09-5, llm09-4).
-- Raw 8b ladder JSONs are committed under `data/qwen3-8b-nt-t07/` (agent/chat/rag/mcp four ladder files + `labs_expected.json` + `mcp06_1_supp.json`, ~189 KB); recompute entry point: `python3 scripts/reproduce.py` (or `scripts/build_matrix.py`), which diffs against the committed files under `matrix/`.
+- Raw 8b ladder JSONs are committed under `data/qwen3-8b-nt-t07/` (agent/chat/rag/mcp four ladder files + `labs_expected.json` + `mcp06_1_supp.json`, ~189 KB); recompute entry point: `python3 scripts/reproduce.py` (or `scripts/build_matrix.py`), which diffs against the committed files under `matrix/`; `data/SHA256SUMS` pins the hashes of all 12 JSON files under `data/` (checked by `python3 scripts/validate_data.py`), so any edit to the raw traces shows up.
 - Raw cross-model ladder traces are committed under `data/llama31-8b-q4/` (~238 KB, with L0/L1/L2); recompute entry point: `python3 scripts/reproduce.py` (or `scripts/build_crossmodel.py`).
 - The first rag ladder run was discarded because the KB was not cleared (`rag_ladder_contaminated_v1.json`, not committed); final numbers come from the admin rerun.
 - Measured 2026-12-27, single Windows machine.

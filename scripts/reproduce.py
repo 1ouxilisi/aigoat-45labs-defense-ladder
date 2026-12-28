@@ -18,7 +18,9 @@
      - SVG ：逐字符比较（脚本确定性输出，无时间戳）
   4. 第 7 项：校验 12-28 mcp09-1 补测证据（data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json）
      与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call deny@mcp.identity_pin）。
-  5. 8/8 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
+  5. 第 9 项：跑 scripts/validate_data.py 校验数据完整性（45 lab 集合、levels、stats、
+     跨模型 disagree 计数）与 data/SHA256SUMS 逐文件哈希。
+  6. 9/9 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
 """
 import json
 import os
@@ -50,6 +52,15 @@ def run(cmd, cwd):
         sys.stderr.write(p.stderr)
         raise SystemExit("[FAIL] 子进程退出码 %d：%s" % (p.returncode, " ".join(cmd)))
     return p.stdout
+
+
+def run_soft(cmd, cwd):
+    """同 run()，但返回 CompletedProcess 而不因非零退出码抛错（用于第 9 项校验结果进表格）。"""
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
 
 
 def first_line(text):
@@ -119,7 +130,7 @@ def main():
         for f in sorted(os.listdir(d8)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
-        print("[1/4] build_matrix.py（8b 基线 × 45 lab）...")
+        print("[1/5] build_matrix.py（8b 基线 × 45 lab）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_matrix.py")], work)))
 
         # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
@@ -131,7 +142,7 @@ def main():
         for f in sorted(os.listdir(dll)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
-        print("[2/4] build_crossmodel.py（8b vs llama31）...")
+        print("[2/5] build_crossmodel.py（8b vs llama31）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work)))
 
         droot = os.path.join(tmp, "data")
@@ -141,15 +152,22 @@ def main():
                 if f.endswith(".json"):
                     shutil.copyfile(os.path.join(DATA, md, f), os.path.join(droot, md, f))
         outdir = os.path.join(tmp, "out")
-        print("[3/4] build_controls.py（防线控件裁决统计）...")
+        print("[3/5] build_controls.py（防线控件裁决统计）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work)))
 
         svg_out = os.path.join(outdir, "AIGoat-45-Labs_防守梯度图.svg")
-        print("[4/4] build_chart.py（防守梯度图 SVG）...")
+        print("[4/5] build_chart.py（防守梯度图 SVG）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_chart.py"),
                               "--matrix", os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json"),
                               "--crossmodel", os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"),
                               "--out", svg_out], work)))
+
+        print("[5/5] validate_data.py（数据完整性 + SHA256 溯源）...")
+        vp = run_soft([sys.executable, os.path.join(SCRIPTS, "validate_data.py"), "--root", ROOT], ROOT)
+        if vp.returncode != 0:
+            sys.stdout.write(vp.stdout)
+            sys.stderr.write(vp.stderr)
+        print(first_line(vp.stdout))
 
         checks = [
             ("8b 矩阵 JSON", "json", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),
@@ -168,6 +186,8 @@ def main():
              os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json")),
             ("防守梯度图 SVG", "svg", svg_out,
              os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度图.svg")),
+            ("数据完整性+SHA256", "validator", None,
+             os.path.join(DATA, "SHA256SUMS")),
         ]
         ok = 0
         print("")
@@ -177,12 +197,14 @@ def main():
                 passed = cmp_json(new_p, old_p)
             elif kind in ("md", "svg"):
                 passed = cmp_text(new_p, old_p)
+            elif kind == "validator":
+                passed = vp.returncode == 0
             else:
                 passed = check_probe_evidence()
             ok += 1 if passed else 0
             print("%-18s %-6s %s" % (label, "PASS" if passed else "FAIL", os.path.relpath(old_p, ROOT)))
         print("")
-        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致）" % (ok, len(checks)))
+        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致；第 9 项：数据完整性 + SHA256 清单）" % (ok, len(checks)))
         return 0 if ok == len(checks) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

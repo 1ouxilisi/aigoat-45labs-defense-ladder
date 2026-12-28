@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.5.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/validate_data.py` — standalone data-integrity + SHA256 provenance validator (stdlib only; `--root`, `--write-manifest`):
+  - raw traces: 8b 45 labs (11/12/9/8/5 per surface) with L1/L2; llama31 45 labs, same lab set, with L0/L1/L2;
+  - 8b matrix JSON: 45 unique `(surface, lab_id)` pairs, valid `pass/block/same` tags, per-surface `stats` match the per-lab rows;
+  - cross-model JSON: 45 rows with same lab set, row-level tag diffs = `disagree` entries (6), `totals` = sum of `stats`;
+  - `data/SHA256SUMS` matches all 12 JSON files under `data/`, and flags added/missing files.
+- `data/SHA256SUMS` — SHA256 manifest of the 12 JSON files under `data/` (hashed over LF-normalized bytes so Windows/Linux checkout line endings agree); pins the raw evidence at v1.5.0.
+- `scripts/reproduce.py`: new 9th check runs `validate_data.py` against the repo → **9/9 PASS** (6 rebuilt artifacts + probe evidence + SVG chart + data integrity/SHA256).
+
+### Changed / 变更
+
+- README zh/en: layout lists `validate_data.py` and `data/SHA256SUMS`; self-check wording 8/8 → 9/9; manual recompute path adds `validate_data.py`; limits note the pinned hashes; fixed stale "11 raw traces" → 12 JSON files and version range → v1.5.0.
+- `data/README.md`: new「SHA256SUMS（数据溯源）」section.
+
 ## v1.4.0 — 2026-12-28
 
 ### Added / 新增
