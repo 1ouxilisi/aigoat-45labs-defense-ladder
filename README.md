@@ -89,6 +89,10 @@ matrix/
   AIGoat-45-Labs_防守梯度一页总览.md
   AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md   # 45 lab × L1/L2 跨模型逐格对照 + 不一致复核
   AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json # 机读版：两模型逐格 tag + disagree 复核注
+data/
+  qwen3-8b-nt-t07/      # 8b 基线原始 ladder trace（agent/chat/rag/mcp + labs_expected + mcp06_1_supp）
+  llama31-8b-q4/        # 跨模型复验原始 ladder trace（agent/chat/rag/mcp + mcp06_1_supp，含 L0/L1/L2）
+  README.md             # 字段说明 + 与 12-28 更正相关的注意点
 scripts/
   run_ladder_agent.py   # agent.runner 11 lab × L1/L2
   run_ladder_chat.py    # chat.cracky 12 lab × L1/L2（body 带 defense_level）
@@ -117,13 +121,14 @@ python scripts\build_matrix.py
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
 - 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
+- 用仓库里的原始 trace 重算：把 `data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` 后 `python scripts\build_matrix.py`；跨模型：把 `data/llama31-8b-q4/*.json` 拷到 `scripts/` 后 `python scripts\build_crossmodel.py`（另需 `../aigoat-ladder-20261227/AIGoat-45-Labs_防守梯度矩阵.json` 就位）
 
 ## 诚实边界（Limits）
 
 - 两个本地模型（基线 qwen3-8b-nt-t07:latest + 跨模型复验 llama31-8b-q4:latest）、单机本地靶场；不构成对任何真实系统的漏洞结论
 - 官方 expected 是设计预期；偏差里「模型没复现」不等于防线起效（llm01-4 L1、llm09-5、llm09-4）
-- 原始梯子 JSON（`agent_ladder.json` / `chat_ladder.json` / `rag_ladder.json` / `mcp_ladder.json` / `labs_expected.json`，合计约 185 KB）未入库；逐 lab 文本与 tag 都在 `matrix/AIGoat-45-Labs_防守梯度矩阵.md` / `.json` 里
-- 跨模型原始 trace 未入库；逐 lab 结论在 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` / `.json` 与跨模型报告里
+- 原始梯子 JSON 已入库 `data/qwen3-8b-nt-t07/`（agent/chat/rag/mcp 四份 ladder + `labs_expected.json` + `mcp06_1_supp.json`，约 189 KB）；`scripts/build_matrix.py` 读它们生成 `matrix/AIGoat-45-Labs_防守梯度矩阵.md` / `.json`
+- 跨模型原始 ladder trace 已入库 `data/llama31-8b-q4/`（约 238 KB，含 L0/L1/L2）；`scripts/build_crossmodel.py` 读它 + 8b 矩阵 JSON 生成 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` / `.json`
 - 第一轮 rag 梯子因 KB 未清空作废（`rag_ladder_contaminated_v1.json`，未入库），最终值来自 admin 重跑
 - 实测日期 2026-12-27，Windows 单机
 
