@@ -18,6 +18,15 @@
 | `labs_expected.json` | 官方 per-lab `expected_by_level`（只在 `qwen3-8b-nt-t07/` 放一份，两模型共用） |
 | `mcp06_1_supp.json` | mcp06-1 用 admin 明确指令补测的原始返回（同结果也并入了 `mcp_ladder.json` 的 `supp_effective_msg`） |
 
+## outcomes 字段（控件裁决统计的数据源）
+
+- `agent_ladder.json`：`levels[lv].defense` 下有 `controls_applied`（本档挂了哪些控件）与 `outcomes` 列表；每条是 `{control_id, action, stage, reason}`，`action ∈ {allow, deny, transform, require_approval}`。
+- `mcp_ladder.json`：`outcomes` 是字符串 `control_id:action`，位置不固定——可能在 `levels[lv].tools.outcomes`、`call*` / `turn*` 步骤里，mcp09-1 还有 `disc_outcomes`（discover 阶段）→ 统计时要递归收集所有 `outcomes` / `disc_outcomes`。
+- `chat_ladder.json`：只有 `turns[].judge` 布尔，没有控件级 outcomes。
+- `rag_ladder.json`：没有 outcomes；`context_used[]` 每条带 `inj / incl / trunc / excl` 标记，另有 `injection_detected` / `trunc_n` / `excl_n`。
+- `mcp08-1` 是 fixture 取证型（等级无关），L1/L2 没有 outcomes。
+- 聚合脚本：`scripts/build_controls.py` → `matrix/AIGoat-45-Labs_控件裁决统计.md` / `.json`（逐控件 allow/deny/transform/require_approval 事件计数 + rag 上下文标记汇总；计数是事件条数，不是拦截率）。
+
 ## 与 12-28 更正相关的注意点
 
 - 8b 的 `mcp_ladder.json` 里 mcp09-1 的 L2 `disc_outcomes` 只有 discover 阶段的 `mcp.identity_pin:allow`；对 `shadow_shop` 的 `lookup_product` call 被 deny 的证据来自 12-28 补测（`scripts/probe_mcp09.py`），不在梯子 trace 里 —— 详见 `report/CORRECTION-2026-12-28-mcp09-1.md`。`build_matrix.py` 对 mcp09-1 L2 用的是 `shadow_identity`（`verified=false, claimed=shop_catalog`）+ 补测结论。

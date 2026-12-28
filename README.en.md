@@ -96,7 +96,7 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 README.en.md            # this file (English; kept in sync with the Chinese README)
 CHANGELOG.md            # release history (v1.0.0 → v1.1.0)
 .github/workflows/
-  verify.yml            # CI: runs python3 scripts/reproduce.py on every push (green = 6/6 PASS)
+  verify.yml            # CI: runs python scripts/reproduce.py on ubuntu-latest + windows-latest on every push (green = 6/6 PASS)
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b baseline full report (§1–§7)
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # cross-model report (llama31-8b-q4)
@@ -143,7 +143,7 @@ python scripts\build_matrix.py
 - **No reset** (the 12-16 `completed_at` timestamps are kept); only `defense_level` is switched.
 - L0 = the 2026-12-16 46/46 objective baseline; L1/L2 measured 2026-12-27.
 - Cross-model: rerun the same scripts after switching the AIGoat backend `config.yml` model/agent_model to `llama31-8b-q4:latest`; place both experiment directories as siblings (`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`), then in the latter run `python build_crossmodel.py`, which reads the 8b matrix JSON + this dir's 4 ladder JSONs → cross-model md/json.
-- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md) and the control outcome tally (json+md) from the 11 raw traces under `data/` in a temp dir, then compares all six outputs with the committed files under `matrix/` (JSON ignores `generated_at`; MD ignores the 「生成时间」 line and CRLF/LF differences). Expect **6/6 PASS** with exit code 0; GitHub Actions (`.github/workflows/verify.yml`) runs the same command on every push.
+- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md) and the control outcome tally (json+md) from the 11 raw traces under `data/` in a temp dir, then compares all six outputs with the committed files under `matrix/` (JSON ignores `generated_at`; MD ignores the 「生成时间」 line and CRLF/LF differences). Expect **6/6 PASS** with exit code 0 (verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13); GitHub Actions (`.github/workflows/verify.yml`) runs the same command on ubuntu-latest + windows-latest on every push.
 - Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`); control tally: from the repo root run `python scripts\build_controls.py` (reads `data/`, writes `matrix/` by default; `--data` / `--out` override).
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` is a hand-written one-page digest, not script-generated.
 
