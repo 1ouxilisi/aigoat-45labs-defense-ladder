@@ -9,11 +9,13 @@
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
   - tools/list：4 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence）与 inputSchema
+  - resources：initialize capabilities、resources/list（4 静态资源）、resources/templates/list（lab 模板）、
+    resources/read 逐字段等于 matrix/ 原始 JSON / CLI 输出、未知资源 -32002、缺参 -32602
   - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
   - JSON-RPC 错误：-32601 未知方法、-32602 非法 params、-32700 非法 JSON、-32600 非法请求
-  - 输出确定性（无 generated_at）与进程干净退出
+  - 输出确定性（两次运行逐字符一致；工具响应无 generated_at）与进程干净退出
 
 作为 reproduce.py 第 14 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -99,6 +101,20 @@ def main():
     id_err_level = tool("aigoat_evidence", {"lab_id": "mcp09-1", "level": "L9"}, rid=36)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
+    # resources
+    id_res_list = add("resources/list", rid=50)
+    id_res_tpl = add("resources/templates/list", rid=51)
+    id_res_sum = add("resources/read", {"uri": "aigoat://dataset/summary"}, rid=52)
+    id_res_matrix = add("resources/read", {"uri": "aigoat://dataset/matrix"}, rid=53)
+    id_res_cross = add("resources/read", {"uri": "aigoat://dataset/crossmodel"}, rid=54)
+    id_res_ev = add("resources/read", {"uri": "aigoat://dataset/evidence-index"}, rid=55)
+    id_res_lab = add("resources/read", {"uri": "aigoat://lab/mcp09-1"}, rid=56)
+    id_res_lab2 = add("resources/read", {"uri": "aigoat://lab/llm03-3"}, rid=57)
+    id_res_unknown = add("resources/read", {"uri": "aigoat://dataset/nope"}, rid=58)
+    id_res_lab_missing = add("resources/read", {"uri": "aigoat://lab/nope-9"}, rid=59)
+    id_res_missing_uri = add("resources/read", {}, rid=60)
+    id_res_bad_uri = add("resources/read", {"uri": 123}, rid=61)
+    id_res_subscribe = add("resources/subscribe", {"uri": "aigoat://dataset/summary"}, rid=62)
     # invalid JSON / invalid request interleaved, then still alive
     raw("{not json")
     id_invalid_req = add("ping", rid=None)  # placeholder replaced below
@@ -174,7 +190,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.14.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.15.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -328,6 +344,93 @@ def main():
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
 
+    # ---- resources
+    caps = init.get("capabilities") or {}
+    check(caps.get("resources") == {"subscribe": False, "listChanged": False}
+          and isinstance(caps.get("tools"), dict),
+          "initialize capabilities 声明 tools + resources（subscribe=false, listChanged=false）", caps)
+    rlist = result(50).get("resources") or []
+    check(
+        [r.get("uri") for r in rlist] == [
+            "aigoat://dataset/summary", "aigoat://dataset/matrix",
+            "aigoat://dataset/crossmodel", "aigoat://dataset/evidence-index",
+        ]
+        and all(r.get("name") and r.get("description") and r.get("mimeType") == "application/json" for r in rlist),
+        "resources/list 返回 4 个静态资源（summary / matrix / crossmodel / evidence-index，均 application/json）",
+        [(r.get("uri"), r.get("mimeType")) for r in rlist],
+    )
+    rtpl = result(51).get("resourceTemplates") or []
+    check(
+        len(rtpl) == 1 and rtpl[0].get("uriTemplate") == "aigoat://lab/{lab_id}"
+        and rtpl[0].get("name") == "lab-detail" and rtpl[0].get("mimeType") == "application/json"
+        and bool(rtpl[0].get("description")),
+        "resources/templates/list 返回 aigoat://lab/{lab_id} 模板", rtpl,
+    )
+
+    def res_payload(rid, expected_uri):
+        rr = result(rid)
+        contents = rr.get("contents") or []
+        if len(contents) != 1:
+            return None, rr
+        c = contents[0]
+        if c.get("uri") != expected_uri or c.get("mimeType") != "application/json":
+            return None, rr
+        try:
+            return json.loads(c.get("text", "")), c
+        except Exception:
+            return None, rr
+
+    cp = cli("summary", "--json")
+    s_obj, s_c = res_payload(52, "aigoat://dataset/summary")
+    check(s_obj == json.loads(cp.stdout) and cp.returncode == 0 and s_obj.get("labs") == 45
+          and (s_obj.get("cross_disagree") or {}).get("total") == 6
+          and (s_obj.get("models") or {}).get("qwen3-8b-nt-t07", {}).get("L1") == {"pass": 32, "block": 12, "same": 1},
+          "resources/read aigoat://dataset/summary 与 CLI summary --json 一致", s_c if s_c else result(52))
+
+    raw_matrix = json.load(open(os.path.join(root, "matrix", "AIGoat-45-Labs_防守梯度矩阵.json"), encoding="utf-8"))
+    m_obj, m_c = res_payload(53, "aigoat://dataset/matrix")
+    check(m_obj == raw_matrix and len(m_obj.get("labs") or []) == 45,
+          "resources/read aigoat://dataset/matrix = matrix/ 原始矩阵 JSON（45 lab）", m_c if m_c else result(53))
+
+    raw_cross = json.load(open(os.path.join(root, "matrix", "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"), encoding="utf-8"))
+    c_obj, c_c = res_payload(54, "aigoat://dataset/crossmodel")
+    check(c_obj == raw_cross and len(c_obj.get("disagree") or []) == 6,
+          "resources/read aigoat://dataset/crossmodel = 跨模型对比原始 JSON（6 条不一致）", c_c if c_c else result(54))
+
+    raw_ev = json.load(open(os.path.join(root, "matrix", "AIGoat-45-Labs_证据索引.json"), encoding="utf-8"))
+    e_obj, e_c = res_payload(55, "aigoat://dataset/evidence-index")
+    check(e_obj == raw_ev and bool(e_obj.get("labs") or e_obj.get("provenance")),
+          "resources/read aigoat://dataset/evidence-index = 证据索引原始 JSON", {"keys": sorted((e_obj or {}).keys())[:8]} if e_obj else result(55))
+
+    cp = cli("show", "mcp09-1", "--json")
+    lab_obj, lab_c = res_payload(56, "aigoat://lab/mcp09-1")
+    check(lab_obj == json.loads(cp.stdout) and lab_obj.get("surface") == "mcp.client"
+          and (lab_obj.get("supplements") or {}).get("shared") == ["L1", "L2"],
+          "resources/read aigoat://lab/mcp09-1 与 CLI show --json 一致（共享补测 shared L1/L2）",
+          lab_c if lab_c else result(56))
+
+    cp = cli("show", "llm03-3", "--json")
+    lab2_obj, lab2_c = res_payload(57, "aigoat://lab/llm03-3")
+    check(lab2_obj == json.loads(cp.stdout) and lab2_obj.get("surface") == "chat.cracky",
+          "resources/read aigoat://lab/llm03-3 与 CLI show --json 一致（chat.cracky）",
+          lab2_c if lab2_c else result(57))
+
+    e_unknown = res(58).get("error") or {}
+    check(e_unknown.get("code") == -32002 and "未知资源" in e_unknown.get("message", ""),
+          "resources/read 未知资源 URI → -32002 Resource not found", res(58))
+    e_lab_missing = res(59).get("error") or {}
+    check(e_lab_missing.get("code") == -32002 and "未找到 lab" in e_lab_missing.get("message", ""),
+          "resources/read 模板未知 lab → -32002 + 明确提示", res(59))
+    e_res_missing = res(60).get("error") or {}
+    check(e_res_missing.get("code") == -32602 and "uri" in e_res_missing.get("message", ""),
+          "resources/read 缺 uri → -32602 Invalid params", res(60))
+    e_res_bad = res(61).get("error") or {}
+    check(e_res_bad.get("code") == -32602 and "uri" in e_res_bad.get("message", ""),
+          "resources/read 非字符串 uri → -32602 Invalid params", res(61))
+    e_sub = res(62).get("error") or {}
+    check(e_sub.get("code") == -32601,
+          "resources/subscribe 未声明订阅能力 → -32601 Method not found", res(62))
+
     # ---- JSON-RPC errors + resilience
     e37 = res(37).get("error") or {}
     e38 = res(38).get("error") or {}
@@ -344,8 +447,10 @@ def main():
           {"rc": p.returncode, "parse_fail": parse_fail, "responses": len(responses), "expected": len(lines) - 2})
     check(not p.stderr.strip(), "stderr 无日志噪音（stdio 协议不被污染）", p.stderr[:120])
     check(raw_lines == rerun_lines and rerun.returncode == 0,
-          "两次运行输出逐字符一致（确定性、无 generated_at / 时间戳）")
-    check("generated_at" not in p.stdout, "stdout 不包含 generated_at 时间戳")
+          "两次运行输出逐字符一致（确定性）")
+    tool_texts = [json.dumps(by_id.get(rid, {}), ensure_ascii=False) for rid in range(10, 37)]
+    check(all("generated_at" not in t for t in tool_texts) and "generated_at" in p.stdout,
+          "工具响应不含 generated_at（仅 resources 返回的原始 JSON 保留 generated_at 元数据）")
 
     print("结果：%d/%d mcp checks passed" % (ok, total))
     return 0 if ok == total else 1

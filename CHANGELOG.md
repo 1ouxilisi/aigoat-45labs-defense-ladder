@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v1.15.0 — 2026-12-28
+
+### Added / 新增
+
+- **MCP Resources** in `scripts/aigoat_mcp.py`: `initialize` now declares `capabilities.resources = {"subscribe": false, "listChanged": false}` alongside `tools`.
+  - `resources/list` → 4 static `application/json` resources: `aigoat://dataset/summary` (same as `aigoat_summary format=json`), `aigoat://dataset/matrix` (raw 45-lab matrix JSON), `aigoat://dataset/crossmodel` (raw 8b vs llama31 JSON, 6 disagreements), `aigoat://dataset/evidence-index` (raw evidence index JSON, compact).
+  - `resources/templates/list` → 1 template `aigoat://lab/{lab_id}` (`lab-detail`); `resources/read` returns `contents: [{uri, mimeType, text}]` and resolves the template via `lab_query.build_show` (same as `aigoat_show format=json`).
+  - Errors: unknown resource / unknown lab in template → `-32002 Resource not found` with explicit message; missing or non-string `uri` → `-32602`; undeclared `resources/subscribe` → `-32601`.
+  - Raw JSON resources keep the files' `generated_at` metadata; tool responses still contain no timestamps.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **36 → 50** checks (capabilities, resources/list, templates/list, summary/matrix/crossmodel/evidence-index/lab reads compared field-for-field against `matrix/` JSON files or CLI, unknown resource / unknown lab / missing uri / non-string uri / subscribe errors, two-run determinism); `SERVER_VERSION` / `serverInfo.version` 1.14.0 → **1.15.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 now documents `tools` + `resources` (4 static resources + `aigoat://lab/{lab_id}` template); `scripts/check_html.py` copy markers 28 → **30** (`resources/list`, `aigoat://dataset/summary`), still **20/20 PASS** (46 DOM ids / 20 code markers / 30 copy markers).
+- README zh/en MCP section adds resource table and resource protocol/error notes; `check_mcp` counts 36/36 → 50/50; version range → v1.15.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.14.0 — 2026-12-28
 
 ### Added / 新增
