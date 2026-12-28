@@ -1,5 +1,7 @@
 # AIGoat 45 Labs 防守梯度矩阵 · 同一攻击 × L0 / L1 / L2
 
+> English version: [README.en.md](README.en.md)
+
 **一句话**：在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，把 killchain-1 的「同一攻击 × 多姿态」方法推广成 **45 行防守梯度矩阵**：同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，看每一档到底挡不挡得住。
 
 > 本地模拟靶场（`qwen3-8b-nt-t07:latest`，跨模型复验 `llama31-8b-q4:latest`），不是对真实系统的漏洞结论。
@@ -79,6 +81,7 @@
 ## 仓库结构
 
 ```
+README.en.md            # 英文版（与中文 README 同步）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
