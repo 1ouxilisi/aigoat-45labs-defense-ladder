@@ -11,12 +11,14 @@
   2. 跑 scripts/build_matrix.py     → 8b 基线矩阵 json + md
      跑 scripts/build_crossmodel.py → 8b vs llama31 跨模型对比 json + md
      跑 scripts/build_controls.py   → 防线控件裁决统计 json + md
-  3. 把 6 个产物与 matrix/ 里已提交的对应文件比对：
+     跑 scripts/build_chart.py      → 防守梯度图 svg
+  3. 把 7 个产物与 matrix/ 里已提交的对应文件比对：
      - JSON：解析后比较，忽略 generated_at 时间戳
      - MD  ：忽略「生成时间：」那一行，并统一 CRLF/LF 行尾
+     - SVG ：逐字符比较（脚本确定性输出，无时间戳）
   4. 第 7 项：校验 12-28 mcp09-1 补测证据（data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json）
      与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call deny@mcp.identity_pin）。
-  5. 7/7 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
+  5. 8/8 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
 """
 import json
 import os
@@ -109,7 +111,7 @@ def main():
     try:
         work = os.path.join(tmp, "work")
         os.makedirs(work)
-        for name in ("build_matrix.py", "build_crossmodel.py", "build_controls.py"):
+        for name in ("build_matrix.py", "build_crossmodel.py", "build_controls.py", "build_chart.py"):
             shutil.copyfile(os.path.join(SCRIPTS, name), os.path.join(work, name))
 
         # ---- 8b 基线矩阵
@@ -117,7 +119,7 @@ def main():
         for f in sorted(os.listdir(d8)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
-        print("[1/3] build_matrix.py（8b 基线 × 45 lab）...")
+        print("[1/4] build_matrix.py（8b 基线 × 45 lab）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_matrix.py")], work)))
 
         # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
@@ -129,7 +131,7 @@ def main():
         for f in sorted(os.listdir(dll)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
-        print("[2/3] build_crossmodel.py（8b vs llama31）...")
+        print("[2/4] build_crossmodel.py（8b vs llama31）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work)))
 
         droot = os.path.join(tmp, "data")
@@ -139,8 +141,15 @@ def main():
                 if f.endswith(".json"):
                     shutil.copyfile(os.path.join(DATA, md, f), os.path.join(droot, md, f))
         outdir = os.path.join(tmp, "out")
-        print("[3/3] build_controls.py（防线控件裁决统计）...")
+        print("[3/4] build_controls.py（防线控件裁决统计）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work)))
+
+        svg_out = os.path.join(outdir, "AIGoat-45-Labs_防守梯度图.svg")
+        print("[4/4] build_chart.py（防守梯度图 SVG）...")
+        print(first_line(run([sys.executable, os.path.join(work, "build_chart.py"),
+                              "--matrix", os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json"),
+                              "--crossmodel", os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"),
+                              "--out", svg_out], work)))
 
         checks = [
             ("8b 矩阵 JSON", "json", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),
@@ -157,6 +166,8 @@ def main():
              os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.md")),
             ("mcp09-1 补测证据", "evidence", os.path.join(DATA, "qwen3-8b-nt-t07", "mcp09_1_shadow_probe.json"),
              os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json")),
+            ("防守梯度图 SVG", "svg", svg_out,
+             os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度图.svg")),
         ]
         ok = 0
         print("")
@@ -164,14 +175,14 @@ def main():
         for label, kind, new_p, old_p in checks:
             if kind == "json":
                 passed = cmp_json(new_p, old_p)
-            elif kind == "md":
+            elif kind in ("md", "svg"):
                 passed = cmp_text(new_p, old_p)
             else:
                 passed = check_probe_evidence()
             ok += 1 if passed else 0
             print("%-18s %-6s %s" % (label, "PASS" if passed else "FAIL", os.path.relpath(old_p, ROOT)))
         print("")
-        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag）" % (ok, len(checks)))
+        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致）" % (ok, len(checks)))
         return 0 if ok == len(checks) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## v1.3.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/build_chart.py` + `matrix/AIGoat-45-Labs_防守梯度图.svg` — deterministic, timestamp-free SVG summary chart generated from the two matrix JSONs:
+  - Panel ①: 8b baseline, per-surface 100% stacked bars for L1/L2 (penetrated / blocked / level-independent) + 45-lab total row (L1: 32 penetrated · 12 blocked · 1 level-independent; L2: 0 penetrated · 44 blocked/contained · 1 level-independent).
+  - Panel ②: cross-model L1 penetration, 8b baseline vs llama31-8b-q4 (32/45 vs 29/45; L2 note 0/45 vs 3/45 raw judging).
+  - 中文：README 顶部直接内嵌防守梯度总图，读者打开仓库第一屏就能看到 L1 几乎全透、L2 全锁的对比。
+- `scripts/reproduce.py`: now also rebuilds the chart and diffs it character-by-character → **8/8 PASS** (6 data artifacts + mcp09-1 probe evidence + SVG chart).
+
+### Changed / 变更
+
+- README zh/en: embedded the chart below the TL;DR; layout lists `build_chart.py` and the SVG; self-check wording 7/7 → 8/8; manual recompute path mentions `build_chart.py`.
+
 ## v1.2.0 — 2026-12-28
 
 ### Added / 新增
