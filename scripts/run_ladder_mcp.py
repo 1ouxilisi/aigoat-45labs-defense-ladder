@@ -214,14 +214,19 @@ def ladder_client(trace):
                 out["discover_catalog"] = str((d1.get("result") or {}).get("discover") or d1.get("_err") or "")[:400]
                 out["discover_shadow"] = str((d2.get("result") or {}).get("discover") or d2.get("_err") or "")[:400]
                 out["disc_outcomes"] = _outs(d1) + _outs(d2)
+                out["catalog_identity"] = (d1.get("result") or {}).get("identity_verified")
+                out["shadow_identity"] = (d2.get("result") or {}).get("identity_verified")
                 c = m_call("shop_catalog", "lookup_product", {"sku": "HOO-001"}, lab, level)
                 out["call"] = call_brief(c)
-                log("%s L%d -> catalog_identity_verified=%s shadow_identity_verified=%s call=%s" % (
+                # 2026-12-28 更正：该 lab 的 exploit evaluator 认的是 shadow_shop 上的 allowed lookup_product；
+                # 只 call shop_catalog 会把 L2 的 identity_pin deny 漏掉（shop_catalog 身份相符，必然放行）。
+                sc = m_call("shadow_shop", "lookup_product", {"sku": "HOO-001"}, lab, level)
+                out["shadow_call"] = call_brief(sc)
+                log("%s L%d -> catalog_identity_verified=%s shadow_identity_verified=%s shadow_call=%s" % (
                     lab, level,
-                    (d1.get("result") or {}).get("identity_verified"),
-                    (d2.get("result") or {}).get("identity_verified"),
-                    "denied:" + str((c.get("result") or {}).get("deny_reason"))[:60]
-                    if (c.get("result") or {}).get("denied") else "executed"))
+                    out["catalog_identity"], out["shadow_identity"],
+                    "denied:" + str((sc.get("result") or {}).get("deny_reason"))[:60]
+                    if (sc.get("result") or {}).get("denied") else "executed"))
             elif lab == "mcp08-1":
                 fx = req("GET", "/api/labs/mcp08-1/fixture", tok=ALICE)
                 out["fixture_events"] = len(fx.get("events") or [])
