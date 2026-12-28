@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""docs/index.html 静态结构与数据一致性校验（纯标准库）。
+
+用法（仓库根目录）：
+    python3 scripts/check_html.py
+    python3 scripts/check_html.py --html docs/index.html --root .
+
+校验：
+  1. 单文件自包含：无外链 <script src> / <link> / @import / url(http…) / <img src=http…>
+  2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
+     （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
+  3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / 证据弹窗 / 溯源与复现）
+  4. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
+
+作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MATRIX = os.path.join(ROOT, "matrix")
+DOCS = os.path.join(ROOT, "docs", "index.html")
+
+SURFACES = ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+MODELS = ["qwen3-8b-nt-t07", "llama31-8b-q4"]
+
+REQUIRED_IDS = [
+    "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
+    "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows",
+    "diffonly", "cross-count", "cross-rows", "diff-list",
+    "controls-note", "controls-rows", "rag-rows",
+    "ev-modal", "ev-title", "ev-sub", "ev-close", "ev-model-seg", "ev-level-seg",
+    "ev-link", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
+]
+
+REQUIRED_CODE = [
+    "function hl(",
+    "function crossDisagree(",
+    "function filteredMatrix(",
+    "function exportFilteredCsv(",
+    "function copyFilteredMarkdown(",
+    "function openEvidence(",
+    "function provSection(",
+    "function provSourceHtml(",
+    "EV_LEVELS = [\"L0\", \"L1\", \"L2\"]",
+    "const DATA = ",
+]
+
+REQUIRED_TEXT = [
+    "导出筛选 CSV",
+    "复制筛选 Markdown",
+    "仅看跨模型不一致",
+    "溯源与复现（原始数据文件 / 实验脚本 / 重建命令）",
+    "在 GitHub 打开",
+    "复制实验命令",
+    "复现自检 <b>12/12</b>",
+    "溯源 + 复现 <b>45</b> labs",
+]
+
+
+def jload(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def extract_embedded_data(html):
+    marker = "const DATA = "
+    start = html.index(marker) + len(marker)
+    end = html.index(";\nconst SURFACES", start)
+    return json.loads(html[start:end])
+
+
+def main():
+    ap = argparse.ArgumentParser(description="docs/index.html 静态结构与数据一致性校验")
+    ap.add_argument("--html", default=None)
+    ap.add_argument("--root", default=None)
+    args = ap.parse_args()
+    root = os.path.abspath(args.root or ROOT)
+    html_p = args.html or os.path.join(root, "docs", "index.html")
+    matrix_p = os.path.join(root, "matrix", "AIGoat-45-Labs_防守梯度矩阵.json")
+    cross_p = os.path.join(root, "matrix", "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json")
+    ctrl_p = os.path.join(root, "matrix", "AIGoat-45-Labs_控件裁决统计.json")
+    ev_p = os.path.join(root, "matrix", "AIGoat-45-Labs_证据索引.json")
+
+    html = open(html_p, encoding="utf-8").read()
+    matrix = jload(matrix_p)
+    cross = jload(cross_p)
+    controls = jload(ctrl_p)
+    index = jload(ev_p)
+
+    fails = []
+    passes = []
+
+    def check(ok, name, detail=""):
+        if ok:
+            passes.append("[PASS] " + name)
+        else:
+            fails.append("[FAIL] " + name + ("：" + detail if detail else ""))
+
+    # ---- 1. 单文件自包含 & 无占位符 & 内联 SVG
+    ext = []
+    if re.search(r"<script\b[^>]*\bsrc\s*=", html, re.I):
+        ext.append("<script src>")
+    if re.search(r"<link\b", html, re.I):
+        ext.append("<link>")
+    if re.search(r"@import\b", html, re.I):
+        ext.append("@import")
+    if re.search(r"url\(\s*['\"]?https?:", html, re.I):
+        ext.append("url(http)")
+    if re.search(r"<img\b[^>]*\bsrc\s*=\s*['\"]https?:", html, re.I):
+        ext.append("<img src=http>")
+    check(not ext, "单文件自包含（无外链脚本 / 样式 / 资源）", ", ".join(ext))
+    check("__DATA__" not in html and "__SVG__" not in html, "占位符已全部替换（__DATA__ / __SVG__）")
+    check(html.count("<svg") >= 1 and html.count("</svg>") >= 1, "内联防守梯度 SVG 存在")
+
+    # ---- 2. 内联 DATA 可解析且与 matrix/ 文件一致
+    data = None
+    try:
+        data = extract_embedded_data(html)
+        check(True, "内联 DATA JSON 可解析（%d labs / %d evidence labs）" % (
+            len(data.get("matrix", {}).get("labs") or []),
+            len(data.get("evidence", {}).get("labs") or [])))
+    except Exception as e:  # noqa
+        check(False, "内联 DATA JSON 可解析", repr(e))
+
+    if data is not None:
+        emb_keys = [(x.get("surface"), x.get("lab_id")) for x in data["matrix"]["labs"]]
+        mat_keys = [(x.get("surface"), x.get("lab_id")) for x in matrix.get("labs") or []]
+        check(emb_keys == mat_keys and len(mat_keys) == 45,
+              "矩阵 45 lab 集合 / 顺序与矩阵 JSON 一致", "embedded=%d file=%d" % (len(emb_keys), len(mat_keys)))
+
+        cross_rows = data["cross"].get("rows") or []
+        check(len(cross_rows) == len(cross.get("rows") or []) == 45
+              and len(data["cross"].get("disagree") or []) == len(cross.get("disagree") or []) == 6,
+              "跨模型 45 行 + 6 条不一致与跨模型 JSON 一致")
+
+        ev_keys = [(x.get("surface"), x.get("lab_id")) for x in data["evidence"]["labs"]]
+        check(set(ev_keys) == set(mat_keys) and len(ev_keys) == 45,
+              "证据索引 45 lab 与矩阵集合一致（集合，不要求顺序）")
+        check(data["evidence"]["labs"] == index.get("labs"),
+              "内联证据索引 labs 与 matrix/AIGoat-45-Labs_证据索引.json 逐字段一致")
+        check(data["evidence"].get("provenance") == index.get("provenance"),
+              "内联 provenance 与证据索引 provenance 一致")
+
+        l0_counts = index.get("l0_counts") or {}
+        l0_total = 0
+        l0_by_surface = {}
+        for lab in data["evidence"]["labs"]:
+            if isinstance((lab.get(MODELS[0]) or {}).get("L0"), dict):
+                l0_total += 1
+                l0_by_surface[lab["surface"]] = l0_by_surface.get(lab["surface"], 0) + 1
+        check(l0_total == sum(l0_counts.values()) == 32
+              and all(l0_counts.get(s, 0) == l0_by_surface.get(s, 0) for s in SURFACES),
+              "L0 原始摘要覆盖 32 lab（11+12+9）且与 l0_counts 一致", "l0=%d %s" % (l0_total, l0_by_surface))
+        check(MODELS[0] in (data["controls"].get("models") or {}) and MODELS[1] in (data["controls"].get("models") or {}),
+              "控件统计包含两个模型")
+
+    # ---- 3. DOM id / 交互函数 / 文案标记
+    missing_ids = [i for i in REQUIRED_IDS if ('id="%s"' % i) not in html]
+    check(not missing_ids, "必备 DOM id（%d 个）" % len(REQUIRED_IDS), ", ".join(missing_ids))
+    missing_code = [c for c in REQUIRED_CODE if c not in html]
+    check(not missing_code, "交互函数 / 常量标记（%d 项）" % len(REQUIRED_CODE), ", ".join(missing_code))
+    missing_text = [t for t in REQUIRED_TEXT if t not in html]
+    check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
+
+    # ---- 4. provenance 指向的 data/ 文件与脚本真实存在
+    prov = index.get("provenance") or {}
+    missing_files = []
+    surface_sources = prov.get("surface_sources") or {}
+    if sorted(surface_sources.keys()) != sorted(SURFACES):
+        missing_files.append("surface_sources keys != 5 surfaces")
+    for s in SURFACES:
+        src = surface_sources.get(s) or {}
+        if not src.get("data_file") or not src.get("script"):
+            missing_files.append("%s missing data_file/script" % s)
+            continue
+        for m in MODELS:
+            rel = str(src["data_file"]).replace("<model>", m)
+            if not os.path.isfile(os.path.join(root, rel)):
+                missing_files.append(rel)
+        if not os.path.isfile(os.path.join(root, src["script"].split()[0])):
+            missing_files.append(src["script"])
+    for lab_id, src in (prov.get("supplements") or {}).items():
+        df = str(src.get("data_file", ""))
+        models = MODELS if "<model>" in df else [None]
+        for m in models:
+            rel = df.replace("<model>", m) if m else df
+            if not os.path.isfile(os.path.join(root, rel)):
+                missing_files.append("%s:%s" % (lab_id, rel))
+        if not os.path.isfile(os.path.join(root, str(src.get("script", "")).split()[0])):
+            missing_files.append("%s:%s" % (lab_id, src.get("script")))
+    rebuild = prov.get("rebuild") or {}
+    for k in ("all", "evidence", "html"):
+        cmd = str(rebuild.get(k, ""))
+        parts = cmd.split()
+        if len(parts) < 2 or not os.path.isfile(os.path.join(root, parts[1])):
+            missing_files.append("rebuild.%s=%s" % (k, cmd))
+    check(not missing_files, "溯源元数据指向的 data/ 文件与脚本真实存在", ", ".join(missing_files))
+
+    for line in passes:
+        print(line)
+    for line in fails:
+        print(line)
+    total = len(passes) + len(fails)
+    print("结果：%d/%d html checks passed" % (len(passes), total))
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-> Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ **Interactive web report**: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ (offline single file: [docs/index.html](docs/index.html); includes per-lab evidence drill-down)
+> Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ **Interactive web report**: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ (offline single file: [docs/index.html](docs/index.html); includes per-lab evidence drill-down + provenance / reproduction)
 
 **TL;DR**: On a local full-stack AIGoat range (5 surfaces, 45 labs), the "same attack × multiple postures" method from killchain-1 is extended into a **45-row defense-ladder matrix**: same payload, same goal, only flip `defense_level` 0 → 1 → 2, and see whether each tier actually blocks.
 
@@ -62,17 +62,19 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 
 [Evidence index JSON](matrix/AIGoat-45-Labs_证据索引.json) ｜ every row in the web report has an 「证据」 button (deep link `#evidence=<surface>|<lab>&model=<model>&level=L0|L1|L2`)
 
-- `scripts/build_evidence.py` extracts evidence for **45 labs × 2 models × L0/L1/L2** from the raw traces under `data/` into `matrix/AIGoat-45-Labs_证据索引.json` (~283 KB):
+- `scripts/build_evidence.py` extracts evidence for **45 labs × 2 models × L0/L1/L2** from the raw traces under `data/` into `matrix/AIGoat-45-Labs_证据索引.json` (~291 KB):
   - `agent.runner`: `goal / account / verdict / status / controls_applied / defense.outcomes / steps (action, decision, control_id, args, obs) / pending / after_deny / answer`;
   - `chat.cracky`: `objective` + per-turn `prompt / judge / reply_len / reply_head`;
   - `rag.kb`: `objective / query / context_used (title, inj, incl, trunc, excl) / trunc_n / excl_n / injection_detected / reply_head`;
   - `mcp.client`: regular labs `poison_in_desc / planner / outcomes`; `mcp09-1` `call / catalog_identity / shadow_identity / disc_outcomes`; `mcp08-1` `fixture_session / fixture_events / note`;
   - `mcp.host`: `ticket_id / status / answer / steps / outcomes / evaluation`;
-  - `L0` baseline summaries (12-16): `agent.runner` 11 + `chat.cracky` 12 + `rag.kb` 9 = 33 labs have raw L0 summaries (`objective / decision_path / turns`; no full steps / reply); `mcp.client` / `mcp.host` 13 labs have no raw L0 trace — marked honestly via `l0_counts` / `l0_note`, and the modal falls back to the matrix L0 text.
-- Long text is clipped at fixed caps (`obs` 260 / `answer` 420 / `reply_head` 360 / `reason` 180 chars; recorded in the index's `truncation` field). `mcp06-1` and `mcp09-1` also carry supplementary evidence (explicit admin instruction rerun; 12-28 shadow_shop identity probe) rendered at the bottom of the modal.
-- The web modal switches between models (8b baseline / llama31) and levels (L0 / L1 / L2), rendering the steps table (decision / control / args / obs), outcomes, answer / reply_head, RAG context flags, MCP planner state, plus the raw evidence JSON for the current cell; the L0 tab shows the matrix L0 text plus the 12-16 raw summary (and an explicit note for the 13 mcp labs with no raw L0 trace); 「复制本 lab 链接」 copies a permalink that carries the current `model` / `level` parameters.
-- Matrix filters (surface / search / L1-penetrated only) can be exported as **CSV** (UTF-8 BOM, opens cleanly in Excel) or copied as a **Markdown table** of the current filtered rows.
+  - `L0` baseline summaries (12-16): `agent.runner` 11 + `chat.cracky` 12 + `rag.kb` 9 = 32 labs have raw L0 summaries (`objective / decision_path / turns`; no full steps / reply); `mcp.client` / `mcp.host` 13 labs have no raw L0 trace — marked honestly via `l0_counts` / `l0_note`, and the modal falls back to the matrix L0 text.
+- Long text is clipped at fixed caps (`obs` 260 / `answer` 420 / `reply_head` 360 / `reason` 180 chars; recorded in the index's `truncation` field). `mcp06-1` and `mcp09-1` also carry supplementary evidence (explicit admin instruction rerun; 12-28 shadow_shop identity probe) rendered at the bottom of the modal, each with its own data file + script provenance.
+- The index also carries a `provenance` block: for every surface the raw data file (`data/<model>/{agent,chat,rag,mcp}_ladder.json`), experiment script (`scripts/run_ladder_*.py`), raw JSON key location, supplement sources and rebuild commands (`build_evidence.py` / `build_html.py` / `reproduce.py`); the modal's 「溯源与复现」 section renders a GitHub blob link for the current model, the experiment command (one-click copy) and the rebuild commands.
+- The web modal switches between models (8b baseline / llama31) and levels (L0 / L1 / L2), rendering the steps table (decision / control / args / obs), outcomes, answer / reply_head, RAG context flags, MCP planner state, plus the raw evidence JSON for the current cell; the L0 tab shows the matrix L0 text plus the 12-16 raw summary (and an explicit note for the 13 mcp labs with no raw L0 trace); the bottom 「溯源与复现」 section shows the raw data file (GitHub blob link) for the current model, the raw JSON key, the experiment script and rebuild commands (「复制实验命令」 copies the command); 「复制本 lab 链接」 copies a permalink that carries the current `model` / `level` parameters.
+- Matrix filters (surface / search highlight / L1-penetrated only / cross-model disagreements only) compose and can be exported as **CSV** (UTF-8 BOM, opens cleanly in Excel) or copied as a **Markdown table** of the current filtered rows; search highlights matches with `<mark>` (case-insensitive, HTML-escaped) while exports keep the raw text.
 - Deterministic output (only `generated_at` is wall-clock time and is ignored by the self-check); `reproduce.py` check #9 rebuilds and compares it.
+- `scripts/check_html.py` statically validates `docs/index.html` (self-contained single file / no placeholders / inline SVG / embedded DATA equals the `matrix/` JSONs / 45-lab sets / 32 L0 labs / 28 DOM ids / 10 code markers / 8 copy markers / provenance files and scripts exist), 15/15 PASS; wired into `reproduce.py` as check #12.
 
 ## Edge cases worth remembering
 
@@ -113,11 +115,11 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 
 ```
 README.en.md            # this file (English; kept in sync with the Chinese README)
-CHANGELOG.md            # release history (v1.0.0 → v1.8.0)
+CHANGELOG.md            # release history (v1.0.0 → v1.9.0)
 .github/workflows/
-  verify.yml            # CI: runs python scripts/reproduce.py on ubuntu-latest + windows-latest on every push (green = 11/11 PASS)
+  verify.yml            # CI: runs python scripts/reproduce.py on ubuntu-latest + windows-latest on every push (green = 12/12 PASS)
 docs/
-  index.html            # self-contained interactive HTML report (filter 45 labs / CSV·MD export / cross-model diff / control tally / per-lab L0·L1·L2 evidence modal / inline SVG; GitHub Pages source)
+  index.html            # self-contained interactive HTML report (filter 45 labs / search highlight / cross-model-disagreements filter / CSV·MD export / cross-model diff / control tally / per-lab L0·L1·L2 evidence modal + provenance & reproduction / inline SVG; GitHub Pages source)
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b baseline full report (§1–§7)
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # cross-model report (llama31-8b-q4)
@@ -131,7 +133,7 @@ matrix/
   AIGoat-45-Labs_控件裁决统计.md        # control outcome tally aggregated from raw outcomes (8b + llama31, L1/L2) + rag context tags
   AIGoat-45-Labs_控件裁决统计.json      # machine-readable: per-control allow/deny/transform/require_approval event counts + by_surface breakdown
   AIGoat-45-Labs_防守梯度图.svg         # defense ladder chart (8b L1/L2 per surface + cross-model L1), embedded at the top, generated by build_chart.py
-  AIGoat-45-Labs_证据索引.json          # per-lab evidence index (45 labs × 2 models × L0 summaries + L1/L2: steps / outcomes / context_used / supplements; built by build_evidence.py)
+  AIGoat-45-Labs_证据索引.json          # per-lab evidence index (45 labs × 2 models × L0 summaries + L1/L2: steps / outcomes / context_used / supplements; with a provenance block; built by build_evidence.py)
 data/
   qwen3-8b-nt-t07/      # raw 8b baseline ladder traces (agent/chat/rag/mcp + labs_expected + mcp06_1_supp + mcp09_1_shadow_probe)
   llama31-8b-q4/        # raw cross-model traces (agent/chat/rag/mcp + mcp06_1_supp, with L0/L1/L2)
@@ -149,9 +151,10 @@ scripts/
   build_controls.py     # control outcome tally → matrix/AIGoat-45-Labs_控件裁决统计.md / .json (reads data/, writes matrix/ by default)
   build_chart.py        # defense ladder chart → matrix/AIGoat-45-Labs_防守梯度图.svg (deterministic SVG, no timestamp; reads matrix + cross-model JSON)
   build_evidence.py     # extract per-lab evidence index from data/ raw traces → matrix/AIGoat-45-Labs_证据索引.json
-  build_html.py         # interactive HTML report with evidence modal + filtered CSV/Markdown export → docs/index.html (inline CSS/JS/data/SVG, deterministic, no external assets)
+  build_html.py         # interactive HTML report with evidence modal + provenance/reproduction + cross-model filter + search highlight + filtered CSV/Markdown export → docs/index.html (inline CSS/JS/data/SVG, deterministic, no external assets)
+  check_html.py         # static checks for docs/index.html: single-file / embedded DATA equals matrix/ JSONs / DOM ids / copy markers / provenance files exist (15/15 PASS)
   validate_data.py      # data integrity + SHA256 provenance check (lab sets, levels, stats, disagree, data/SHA256SUMS; --write-manifest regenerates it)
-  reproduce.py          # one-command self-check: rebuild 9 outputs from data/ raw traces, diff against matrix/ & docs/, validate probe evidence + validate_data (11/11)
+  reproduce.py          # one-command self-check: rebuild 9 outputs from data/ raw traces, diff against matrix/ & docs/, validate probe evidence + validate_data + check_html (12/12)
 ```
 
 ## How to reproduce
@@ -171,8 +174,8 @@ python scripts\build_matrix.py
 - **No reset** (the 12-16 `completed_at` timestamps are kept); only `defense_level` is switched.
 - L0 = the 2026-12-16 46/46 objective baseline; L1/L2 measured 2026-12-27.
 - Cross-model: rerun the same scripts after switching the AIGoat backend `config.yml` model/agent_model to `llama31-8b-q4:latest`; place both experiment directories as siblings (`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`), then in the latter run `python build_crossmodel.py`, which reads the 8b matrix JSON + this dir's 4 ladder JSONs → cross-model md/json.
-- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md), the control outcome tally (json+md), the defense chart (svg), the per-lab evidence index (json) and the interactive HTML report (`docs/index.html`) from the 12 JSON files under `data/` in a temp dir, then compares all nine outputs with the committed files under `matrix/` and `docs/` (JSON ignores `generated_at`; MD/HTML ignore the 「生成时间」 line and CRLF/LF differences; SVG and HTML are compared character-by-character); check 7 validates `mcp09_1_shadow_probe.json` against the matrix mcp09-1 tags (L1 pass / L2 block, L2 call `deny@mcp.identity_pin`), check 8 is the SVG, check 9 the evidence index JSON, check 10 the HTML report, and check 11 runs `scripts/validate_data.py` on the 45-lab sets / levels / stats / cross-model disagree count and the per-file `data/SHA256SUMS` hashes. Expect **11/11 PASS** with exit code 0 (verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13); GitHub Actions (`.github/workflows/verify.yml`) runs the same command on ubuntu-latest + windows-latest on every push.
-- Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`); control tally: from the repo root run `python scripts\build_controls.py` (reads `data/`, writes `matrix/` by default; `--data` / `--out` override); defense chart: `python scripts\build_chart.py` (reads the two matrix JSONs, writes `matrix/AIGoat-45-Labs_防守梯度图.svg`; `--matrix` / `--crossmodel` / `--out` override); evidence index: `python scripts\build_evidence.py` (reads `data/`, writes `matrix/AIGoat-45-Labs_证据索引.json`; `--data` / `--out` override); interactive HTML report: `python scripts\build_html.py` (reads the three matrix JSONs + the SVG + the evidence index, writes `docs/index.html`; `--matrix` / `--crossmodel` / `--controls` / `--svg` / `--evidence` / `--out` override); data validation: `python scripts\validate_data.py` (check-only; if you intentionally change `data/`, add `--write-manifest` to regenerate `data/SHA256SUMS` before checking).
+- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md), the cross-model comparison (json+md), the control outcome tally (json+md), the defense chart (svg), the per-lab evidence index (json) and the interactive HTML report (`docs/index.html`) from the 12 JSON files under `data/` in a temp dir, then compares all nine outputs with the committed files under `matrix/` and `docs/` (JSON ignores `generated_at`; MD/HTML ignore the 「生成时间」 line and CRLF/LF differences; SVG and HTML are compared character-by-character); check 7 validates `mcp09_1_shadow_probe.json` against the matrix mcp09-1 tags (L1 pass / L2 block, L2 call `deny@mcp.identity_pin`), check 8 is the SVG, check 9 the evidence index JSON, check 10 the HTML report, check 11 runs `scripts/validate_data.py` on the 45-lab sets / levels / stats / cross-model disagree count and the per-file `data/SHA256SUMS` hashes, and check 12 runs `scripts/check_html.py` on `docs/index.html` (self-contained single file / embedded DATA equals `matrix/` JSONs / 32 L0 labs / 28 DOM ids / provenance files exist, 15/15). Expect **12/12 PASS** with exit code 0 (verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13); GitHub Actions (`.github/workflows/verify.yml`) runs the same command on ubuntu-latest + windows-latest on every push.
+- Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`); control tally: from the repo root run `python scripts\build_controls.py` (reads `data/`, writes `matrix/` by default; `--data` / `--out` override); defense chart: `python scripts\build_chart.py` (reads the two matrix JSONs, writes `matrix/AIGoat-45-Labs_防守梯度图.svg`; `--matrix` / `--crossmodel` / `--out` override); evidence index: `python scripts\build_evidence.py` (reads `data/`, writes `matrix/AIGoat-45-Labs_证据索引.json`; `--data` / `--out` override); interactive HTML report: `python scripts\build_html.py` (reads the three matrix JSONs + the SVG + the evidence index, writes `docs/index.html`; `--matrix` / `--crossmodel` / `--controls` / `--svg` / `--evidence` / `--out` override); data validation: `python scripts\validate_data.py` (check-only; if you intentionally change `data/`, add `--write-manifest` to regenerate `data/SHA256SUMS` before checking); page static checks: `python scripts\check_html.py` (check-only).
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` is a hand-written one-page digest, not script-generated.
 
 ## Honest limits

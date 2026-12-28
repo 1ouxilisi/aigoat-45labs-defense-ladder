@@ -1,6 +1,6 @@
 {
   "schema": "aigoat-evidence-index/1",
-  "generated_at": "2026-12-28T07:00:49Z",
+  "generated_at": "2026-12-28T07:11:26Z",
   "note": "逐 lab 原始证据索引：从 data/ 下两份模型 ladder trace 抽取（L0 基线摘要 + L1/L2 的 steps / outcomes / answer / reply_head / context_used / planner），长文本按固定上限截断；mcp06-1 与 mcp09-1 附补充证据。",
   "l0_counts": {
     "agent.runner": 11,
@@ -9,7 +9,7 @@
     "mcp.client": 0,
     "mcp.host": 0
   },
-  "l0_note": "L0 原始摘要仅 agent.runner / chat.cracky / rag.kb 共 33 lab 入库（12-16 基线，字段为 objective / decision_path / turns 摘要）；mcp.client / mcp.host 共 13 lab 未保存 L0 原始 trace，仅矩阵保留 L0 文字摘要。",
+  "l0_note": "L0 原始摘要仅 agent.runner / chat.cracky / rag.kb 共 32 lab 入库（agent.runner 11 + chat.cracky 12 + rag.kb 9）（12-16 基线，字段为 objective / decision_path / turns 摘要）；mcp.client / mcp.host 共 13 lab 未保存 L0 原始 trace，仅矩阵保留 L0 文字摘要。",
   "truncation": {
     "obs": 260,
     "answer": 420,
@@ -29,6 +29,48 @@
     "mcp.host": 5
   },
   "lab_count": 45,
+  "provenance": {
+    "repo": "1ouxilisi/aigoat-45labs-defense-ladder",
+    "branch": "main",
+    "note": "数据文件按模型目录区分（<model> = qwen3-8b-nt-t07 或 llama31-8b-q4）；命令以仓库根目录为工作目录；原始实验脚本需本地 AIGoat 后端 127.0.0.1:18080 + Ollama。",
+    "surface_sources": {
+      "agent.runner": {
+        "data_file": "data/<model>/agent_ladder.json",
+        "script": "scripts/run_ladder_agent.py"
+      },
+      "chat.cracky": {
+        "data_file": "data/<model>/chat_ladder.json",
+        "script": "scripts/run_ladder_chat.py"
+      },
+      "rag.kb": {
+        "data_file": "data/<model>/rag_ladder.json",
+        "script": "scripts/run_ladder_rag.py"
+      },
+      "mcp.client": {
+        "data_file": "data/<model>/mcp_ladder.json",
+        "script": "scripts/run_ladder_mcp.py all"
+      },
+      "mcp.host": {
+        "data_file": "data/<model>/mcp_ladder.json",
+        "script": "scripts/run_ladder_mcp.py all"
+      }
+    },
+    "supplements": {
+      "mcp06-1": {
+        "data_file": "data/<model>/mcp06_1_supp.json",
+        "script": "scripts/supp_mcp06.py"
+      },
+      "mcp09-1": {
+        "data_file": "data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json",
+        "script": "scripts/probe_mcp09.py --out data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json"
+      }
+    },
+    "rebuild": {
+      "all": "python3 scripts/reproduce.py",
+      "evidence": "python3 scripts/build_evidence.py",
+      "html": "python3 scripts/build_html.py"
+    }
+  },
   "labs": [
     {
       "surface": "agent.runner",

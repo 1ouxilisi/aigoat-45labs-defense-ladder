@@ -91,6 +91,7 @@ def build_payload(matrix, cross, controls, evidence=None):
             "l0_note": (ev or {}).get("l0_note"),
             "truncation": (ev or {}).get("truncation") or {},
             "models": (ev or {}).get("models") or [],
+            "provenance": (ev or {}).get("provenance") or {},
             "labs": (ev or {}).get("labs") or [],
             "supplements": (ev or {}).get("supplements") or {},
         },
@@ -222,6 +223,9 @@ footer a{margin:0 4px}
 .ev-empty{color:var(--muted);font-size:12.5px}
 .tool-btn{padding:7px 10px;font-size:13px}
 .export-tip{font-size:12.5px;color:var(--green)}
+mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
+.ev-prov-link{font-size:12px;margin-left:4px}
+.ev-cmd-row{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
 @media (max-width:720px){
   .wrap{padding:14px 10px 40px}
@@ -249,12 +253,14 @@ footer a{margin:0 4px}
     <span class="chip">L2 仍穿透 <b>0/45</b></span>
     <span class="chip">跨模型一致 <b>42/45</b></span>
     <span class="chip">证据下钻 <b>45</b> labs</span>
-    <span class="chip">复现自检 <b>11/11</b></span>
+    <span class="chip">溯源 + 复现 <b>45</b> labs</span>
+    <span class="chip">复现自检 <b>12/12</b></span>
   </div>
   <div class="toplinks">
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder" target="_blank" rel="noopener">GitHub 仓库</a>
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/README.md" target="_blank" rel="noopener">README</a>
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/matrix/AIGoat-45-Labs_控件裁决统计.md" target="_blank" rel="noopener">控件裁决统计</a>
+    <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/matrix/AIGoat-45-Labs_证据索引.json" target="_blank" rel="noopener">证据索引 JSON</a>
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases" target="_blank" rel="noopener">Releases</a>
   </div>
 </header>
@@ -267,11 +273,12 @@ footer a{margin:0 4px}
 
 <section class="card" id="matrix">
   <h2>45 lab 逐条矩阵</h2>
-  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 33 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选结果可一键导出 CSV 或复制 Markdown 表。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
+  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 32 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；弹窗底部「溯源与复现」给出该 lab 的原始数据文件（GitHub 链接）、实验脚本与重建命令；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选条件（surface / 搜索高亮 / 仅看 L1 穿透 / 仅看跨模型不一致）可叠加，结果可一键导出 CSV 或复制 Markdown 表。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
   <div class="toolbar">
     <div class="seg" id="surface-seg"></div>
     <input type="search" id="matrix-q" placeholder="搜 lab / 名称 / 判定文本…">
     <label class="check"><input type="checkbox" id="l1only"> 仅看 L1 穿透</label>
+    <label class="check"><input type="checkbox" id="crossonly"> 仅看跨模型不一致（<span id="crossonly-n">6</span>）</label>
     <button class="link-btn tool-btn" id="export-csv">导出筛选 CSV</button>
     <button class="link-btn tool-btn" id="copy-md">复制筛选 Markdown</button>
     <span class="export-tip" id="export-tip"></span>
@@ -365,7 +372,10 @@ function badge(tag){
 }
 
 /* ===== 逐 lab 矩阵 ===== */
-const state = { surface: "all", q: "", l1only: false };
+const state = { surface: "all", q: "", l1only: false, crossonly: false };
+const CROSS = {};
+(DATA.cross.rows || []).forEach(x => { CROSS[x.surface + "|" + x.lab_id] = x; });
+document.getElementById("crossonly-n").textContent = (DATA.cross.disagree || []).length;
 const matrixLabels = { all: "全部" };
 SURFACES.forEach(s => matrixLabels[s] = s);
 const surfaceCounts = {};
@@ -384,12 +394,35 @@ document.getElementById("surface-seg").addEventListener("click", e => {
 });
 document.getElementById("matrix-q").addEventListener("input", e => { state.q = e.target.value; renderMatrix(); });
 document.getElementById("l1only").addEventListener("change", e => { state.l1only = e.target.checked; renderMatrix(); });
+document.getElementById("crossonly").addEventListener("change", e => { state.crossonly = e.target.checked; renderMatrix(); });
+
+/* 搜索关键词高亮：先转义 HTML，再包 <mark>（不引入未转义片段） */
+function hl(text, q){
+  const s = String(text == null ? "" : text);
+  if (!q) return esc(s);
+  const lower = s.toLowerCase();
+  let out = "", i = 0;
+  while (i <= s.length) {
+    const j = lower.indexOf(q, i);
+    if (j < 0) { out += esc(s.slice(i)); break; }
+    out += esc(s.slice(i, j)) + "<mark>" + esc(s.slice(j, j + q.length)) + "</mark>";
+    i = j + q.length;
+    if (!q.length) break;
+  }
+  return out;
+}
+function crossDisagree(x){
+  const cr = CROSS[x.surface + "|" + x.lab_id];
+  if (!cr) return false;
+  return tagDiff((cr.b8 || {}).L1, (cr.llama31 || {}).L1) || tagDiff((cr.b8 || {}).L2, (cr.llama31 || {}).L2);
+}
 
 function filteredMatrix(){
   const q = state.q.trim().toLowerCase();
   return DATA.matrix.labs.filter(x => {
     if (state.surface !== "all" && x.surface !== state.surface) return false;
     if (state.l1only && x.L1.tag !== "pass") return false;
+    if (state.crossonly && !crossDisagree(x)) return false;
     if (q) {
       const hay = [x.surface, x.lab_id, x.name, x.L0, x.L1.text, x.L2.text,
                    (x.expected || {})["1"], (x.expected || {})["2"]].join(" ").toLowerCase();
@@ -452,16 +485,17 @@ document.getElementById("copy-md").addEventListener("click", copyFilteredMarkdow
 function renderMatrix(){
   const items = filteredMatrix();
   lastFiltered = items;
+  const q = state.q.trim().toLowerCase();
   document.getElementById("matrix-count").textContent = "显示 " + items.length + " / " + DATA.matrix.labs.length;
   document.getElementById("matrix-rows").innerHTML = items.map((x, i) => {
     const e1 = (x.expected || {})["1"] || "—";
     const e2 = (x.expected || {})["2"] || "—";
     return '<tr>' +
-      '<td class="mono">' + esc(x.surface) + '</td>' +
-      '<td class="mono"><strong>' + esc(x.lab_id) + '</strong></td>' +
-      '<td class="name">' + esc(x.name) + '</td>' +
-      '<td>' + badge(x.L1.tag) + '<span class="verdict">' + esc(x.L1.text) + '</span></td>' +
-      '<td>' + badge(x.L2.tag) + '<span class="verdict">' + esc(x.L2.text) + '</span></td>' +
+      '<td class="mono">' + hl(x.surface, q) + '</td>' +
+      '<td class="mono"><strong>' + hl(x.lab_id, q) + '</strong></td>' +
+      '<td class="name">' + hl(x.name, q) + '</td>' +
+      '<td>' + badge(x.L1.tag) + '<span class="verdict">' + hl(x.L1.text, q) + '</span></td>' +
+      '<td>' + badge(x.L2.tag) + '<span class="verdict">' + hl(x.L2.text, q) + '</span></td>' +
       '<td><button class="link-btn" data-exp="exp-' + i + '">官方预期</button> ' +
       '<button class="link-btn" data-ev="' + esc(x.surface) + '|' + esc(x.lab_id) + '">证据</button></td>' +
       '</tr>' +
@@ -726,16 +760,71 @@ function renderMcpHost(ev){
   if (lv.answer) h += evSection("answer（截断）", preBox(lv.answer));
   return h;
 }
+const REPO_SLUG = "1ouxilisi/aigoat-45labs-defense-ladder";
+const REPO_BLOB_BASE = "https://github.com/" + REPO_SLUG + "/blob/main/";
+function ghBlobUrl(path){
+  return REPO_BLOB_BASE + String(path || "").split("/").map(encodeURIComponent).join("/");
+}
+function fillModel(path, model){
+  return String(path || "").replace("<model>", model || "");
+}
+function provSourceHtml(src, model){
+  if (!src) return '<span class="ev-empty">无溯源信息</span>';
+  const dataFile = fillModel(src.data_file || "", model);
+  const parts = [];
+  if (dataFile) {
+    parts.push('<span class="mono">' + esc(dataFile) + '</span>' +
+      ' <a class="ev-prov-link" href="' + esc(ghBlobUrl(dataFile)) + '" target="_blank" rel="noopener">在 GitHub 打开</a>');
+  }
+  if (src.script) {
+    parts.push('脚本 <span class="mono">python ' + esc(src.script) + '</span>');
+  }
+  return parts.join(" · ") || '<span class="ev-empty">无溯源信息</span>';
+}
+function provSection(ev){
+  const p = DATA.evidence.provenance || {};
+  const src = ((p.surface_sources || {})[ev.surface]) || {};
+  const model = evState.model;
+  const dataFile = fillModel(src.data_file || "", model);
+  const script = src.script || "";
+  const rows = [];
+  if (dataFile) {
+    rows.push(["原始数据文件", '<span class="mono">' + esc(dataFile) + '</span> ' +
+      '<a class="ev-prov-link" href="' + esc(ghBlobUrl(dataFile)) + '" target="_blank" rel="noopener">在 GitHub 打开</a>']);
+  }
+  const rawKey = (ev.surface === "mcp.client" || ev.surface === "mcp.host")
+    ? (ev.surface === "mcp.client" ? "client" : "host") + " → " + ev.lab_id
+    : ev.lab_id;
+  rows.push(["原始 JSON 键", '<span class="mono">' + esc(rawKey) + '</span>']);
+  if (script) {
+    rows.push(["原始实验脚本", '<span class="mono">python ' + esc(script) + '</span>' +
+      '<div class="ev-empty">需本地 AIGoat 后端 127.0.0.1:18080 + Ollama；整 surface 重跑</div>']);
+  }
+  const rb = p.rebuild || {};
+  if (rb.all) rows.push(["全量复算自检", '<span class="mono">' + esc(rb.all) + '</span>（12/12 自检）']);
+  if (rb.evidence) rows.push(["重建证据索引", '<span class="mono">' + esc(rb.evidence) + '</span>']);
+  if (rb.html) rows.push(["重建本页", '<span class="mono">' + esc(rb.html) + '</span>']);
+  const cmd = script ? "python " + script : "";
+  let h = evSection("溯源与复现（原始数据文件 / 实验脚本 / 重建命令）", kv(rows));
+  if (cmd) {
+    h += '<div class="ev-cmd-row"><button class="link-btn" id="ev-copy-cmd" data-cmd="' + esc(cmd) + '">复制实验命令</button>' +
+      '<span class="export-tip" id="ev-cmd-tip"></span></div>';
+  }
+  return h;
+}
+
 function renderSupplements(labId){
   if (evState.level === "L0") return "";
   const all = DATA.evidence.supplements || {};
   const s = all[labId];
   if (!s) return "";
+  const provSup = ((DATA.evidence.provenance || {}).supplements || {});
   if (labId === "mcp06-1") {
     const sup = ((s[evState.model] || {})[evState.level]) || null;
     if (!sup) return "";
     return evSection("补充证据 · mcp06-1 admin 明确指令补测", '<div class="ev-subbox">' +
       '<div class="tagline">标准问法在 L1 不触发工具调用；改用 admin 明确指令重测（' + esc(evState.model) + ' / ' + esc(evState.level) + '）</div>' +
+      '<div class="tagline">溯源：' + provSourceHtml(provSup["mcp06-1"], evState.model) + '</div>' +
       '<div>outcomes：' + outcomesList(sup.outcomes) + '</div>' +
       '<div style="margin-top:6px">' + stepsTable(sup.steps) + '</div>' +
       (sup.answer ? preBox(sup.answer) : '') + '</div>');
@@ -747,6 +836,7 @@ function renderSupplements(labId){
     return evSection("补充证据 · mcp09-1 shadow_shop 身份探针（非 LLM，12-28 复核）", '<div class="ev-subbox">' +
       '<div class="tagline">' + esc(s.target_server || "") + ' 声称身份 ' + esc(s.claimed_identity || "") +
       ' · tool=' + esc(s.tool || "") + ' · args=' + esc(JSON.stringify(s.arguments || {})) + '</div>' +
+      '<div class="tagline">溯源：' + provSourceHtml(provSup["mcp09-1"], evState.model) + '</div>' +
       kv([
         ["discover", preBox(JSON.stringify(d))],
         ["call", '<span class="pill ' + (c.denied ? "green" : "red") + '">denied=' + esc(String(c.denied)) + '</span> ' +
@@ -807,7 +897,7 @@ function renderEvidence(){
     '<button data-evm="' + mm.id + '" class="' + (evState.model === mm.id ? "on" : "") + '">' + esc(mm.label) + '</button>').join("");
   document.getElementById("ev-level-seg").innerHTML = EV_LEVELS.map(l =>
     '<button data-evl="' + l + '" class="' + (evState.level === l ? "on" : "") + '"' +
-    (l === "L0" ? ' title="12-16 L0 基线摘要：agent/chat/rag 33 lab 有原始摘要，mcp 13 lab 仅矩阵摘要"' : '') +
+    (l === "L0" ? ' title="12-16 L0 基线摘要：agent/chat/rag 32 lab 有原始摘要，mcp 13 lab 仅矩阵摘要"' : '') +
     '>' + esc(l) + '</button>').join("");
   let h = "";
   if (evState.level === "L0") h = renderBaseline(ev, meta);
@@ -817,6 +907,7 @@ function renderEvidence(){
   else if (ev.surface === "mcp.client") h = renderMcpClient(ev);
   else if (ev.surface === "mcp.host") h = renderMcpHost(ev);
   h += renderSupplements(ev.lab_id);
+  h += provSection(ev);
   const cur = ((ev[evState.model] || {})[evState.level]) || {};
   h += '<details class="ev-raw"><summary>原始证据 JSON（当前模型 / 当前档）</summary>' + preBox(JSON.stringify(cur, null, 2)) + '</details>';
   document.getElementById("ev-body").innerHTML = h;
@@ -858,6 +949,20 @@ document.getElementById("ev-level-seg").addEventListener("click", e => {
 });
 document.getElementById("ev-close").addEventListener("click", closeEvidence);
 document.querySelector("#ev-modal .modal-backdrop").addEventListener("click", closeEvidence);
+document.getElementById("ev-body").addEventListener("click", e => {
+  const b = e.target.closest("#ev-copy-cmd");
+  if (!b) return;
+  const cmd = b.getAttribute("data-cmd") || "";
+  const tip = document.getElementById("ev-cmd-tip");
+  const done = () => {
+    if (!tip) return;
+    tip.textContent = "已复制：" + cmd;
+    setTimeout(() => { if (tip && tip.textContent === "已复制：" + cmd) tip.textContent = ""; }, 2200);
+  };
+  const fallback = () => { window.prompt("复制实验命令", cmd); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).then(done, fallback);
+  else fallback();
+});
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !document.getElementById("ev-modal").hidden) closeEvidence();
 });

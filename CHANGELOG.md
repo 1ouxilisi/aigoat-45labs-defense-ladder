@@ -1,11 +1,31 @@
 # Changelog / 更新记录
 
+## v1.9.0 — 2026-12-28
+
+### Added / 新增
+
+- Provenance in `matrix/AIGoat-45-Labs_证据索引.json` (~291 KB): new `provenance` block — for each surface the raw data file (`data/<model>/{agent,chat,rag,mcp}_ladder.json`), experiment script (`scripts/run_ladder_*.py`), raw JSON key location, supplement sources (`mcp06_1_supp.json` / `mcp09_1_shadow_probe.json`) and rebuild commands (`python3 scripts/reproduce.py` / `build_evidence.py` / `build_html.py`).
+- `docs/index.html` evidence modal: new 「溯源与复现」 section at the bottom of every lab view (either model, L0/L1/L2) — raw data path with a GitHub blob link for the current model, raw JSON key (`<lab_id>` or `client|host → <lab_id>`), experiment command + rebuild commands, and a 「复制实验命令」 button; the mcp06-1 / mcp09-1 supplement boxes also show their own data file + script provenance.
+- Matrix toolbar: new 「仅看跨模型不一致（6）」 checkbox composable with surface / search / L1-only filters and flowing through CSV / Markdown export; search now highlights matches with `<mark>` (case-insensitive, HTML-escaped) while exported values stay raw.
+- New `scripts/check_html.py` — pure-stdlib static validator for `docs/index.html` (single-file self-contained, no placeholders, inline SVG, embedded DATA equals the matrix / cross-model / controls / evidence JSON, 45-lab sets, 32 L0 labs, 28 DOM ids, 10 code markers, 8 copy markers, provenance data files / scripts exist on disk): 15/15 PASS; wired into `reproduce.py` as check #12 → **12/12 PASS**.
+- `docs/index.html` hero: new 「溯源 + 复现 45 labs」 chip, 复现自检 11/11 → 12/12; header links add 「证据索引 JSON」.
+
+### Fixed / 修复
+
+- Corrected the L0 raw-summary coverage count in README / README.en / CHANGELOG / HTML modal copy from 33 to **32** labs (`agent.runner` 11 + `chat.cracky` 12 + `rag.kb` 9 = 32; the index's `l0_counts` was already right).
+- `reproduce.py` step labels `[x/7]` → `[x/8]` to match the 8 rebuild steps.
+
+### Changed / 变更
+
+- README zh/en: evidence drill-down section documents provenance, 「溯源与复现」, the cross-model-disagreement filter and search highlight; layout lists `check_html.py`; self-check 11/11 → 12/12; version range → v1.9.0.
+- `reproduce.py` stays deterministic: evidence JSON ignores `generated_at`, HTML char-identical; check #12 validates the committed page structure without writing files.
+
 ## v1.8.0 — 2026-12-28
 
 ### Added / 新增
 
 - Evidence index now covers all three ladder levels — `matrix/AIGoat-45-Labs_证据索引.json` (45 labs × 2 models, ~283 KB):
-  - `L0` baseline summaries (12-16) embedded for 33 labs: `agent.runner` (`objective / exploit_triggered / decision_path`), `chat.cracky` (`objective / turns`), `rag.kb` (`objective`), each with a `note` stating L0 only keeps the 12-16 summary;
+  - `L0` baseline summaries (12-16) embedded for 32 labs: `agent.runner` (`objective / exploit_triggered / decision_path`), `chat.cracky` (`objective / turns`), `rag.kb` (`objective`), each with a `note` stating L0 only keeps the 12-16 summary;
   - `l0_counts` (`agent.runner` 11, `chat.cracky` 12, `rag.kb` 9, `mcp.client` 0, `mcp.host` 0) and `l0_note`: the 13 mcp labs have no raw L0 trace in `data/` and only keep the matrix L0 text.
 - `docs/index.html` evidence modal: level switcher is now **L0 / L1 / L2**; L0 shows the matrix L0 summary plus the 12-16 raw summary (decision_path table for agent, turns for chat, note for rag), and an explicit "未收录 L0 原始 trace" note + matrix L0 fallback for the 13 mcp labs; deep link `level=L0` supported.
 - `docs/index.html` matrix toolbar: **导出筛选 CSV** (UTF-8 BOM, 10 columns incl. L0 / expected L1+L2, respects current surface/search/L1-only filters) and **复制筛选 Markdown** (6-column Markdown table of the filtered rows), with inline success tips.

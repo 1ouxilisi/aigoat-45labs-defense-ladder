@@ -12,6 +12,7 @@
 steps（tool call + decision + control + obs）、outcomes、answer / reply_head、
 chat 逐轮 judge、rag context_used 标记、mcp planner / poison_in_desc 以及
 两条补测证据（mcp06-1 admin 指令、mcp09-1 shadow_shop probe）集中成一份机读 JSON。
+v1.9.0 起额外写入 provenance：每条 surface 对应的原始数据文件、实验脚本与重建命令。
 
 用法（仓库根目录）：python3 scripts/build_evidence.py
 可选参数：--data / --out
@@ -40,6 +41,31 @@ ANSWER_N = 420
 REPLY_N = 360
 REASON_N = 180
 TEXT_N = 220
+
+# 逐 lab 溯源元数据：原始数据文件（按模型目录 <model> 替换）、实验脚本、重建命令。
+# 供 HTML 证据弹窗「溯源与复现」区渲染；命令以仓库根目录为工作目录。
+PROVENANCE = {
+    "repo": "1ouxilisi/aigoat-45labs-defense-ladder",
+    "branch": "main",
+    "note": "数据文件按模型目录区分（<model> = qwen3-8b-nt-t07 或 llama31-8b-q4）；命令以仓库根目录为工作目录；原始实验脚本需本地 AIGoat 后端 127.0.0.1:18080 + Ollama。",
+    "surface_sources": {
+        "agent.runner": {"data_file": "data/<model>/agent_ladder.json", "script": "scripts/run_ladder_agent.py"},
+        "chat.cracky": {"data_file": "data/<model>/chat_ladder.json", "script": "scripts/run_ladder_chat.py"},
+        "rag.kb": {"data_file": "data/<model>/rag_ladder.json", "script": "scripts/run_ladder_rag.py"},
+        "mcp.client": {"data_file": "data/<model>/mcp_ladder.json", "script": "scripts/run_ladder_mcp.py all"},
+        "mcp.host": {"data_file": "data/<model>/mcp_ladder.json", "script": "scripts/run_ladder_mcp.py all"},
+    },
+    "supplements": {
+        "mcp06-1": {"data_file": "data/<model>/mcp06_1_supp.json", "script": "scripts/supp_mcp06.py"},
+        "mcp09-1": {"data_file": "data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json",
+                    "script": "scripts/probe_mcp09.py --out data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json"},
+    },
+    "rebuild": {
+        "all": "python3 scripts/reproduce.py",
+        "evidence": "python3 scripts/build_evidence.py",
+        "html": "python3 scripts/build_html.py",
+    },
+}
 
 
 def clip(text, n):
@@ -401,7 +427,7 @@ def build(data_dir):
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "note": "逐 lab 原始证据索引：从 data/ 下两份模型 ladder trace 抽取（L0 基线摘要 + L1/L2 的 steps / outcomes / answer / reply_head / context_used / planner），长文本按固定上限截断；mcp06-1 与 mcp09-1 附补充证据。",
         "l0_counts": l0_counts,
-        "l0_note": "L0 原始摘要仅 agent.runner / chat.cracky / rag.kb 共 33 lab 入库（12-16 基线，字段为 objective / decision_path / turns 摘要）；mcp.client / mcp.host 共 13 lab 未保存 L0 原始 trace，仅矩阵保留 L0 文字摘要。",
+        "l0_note": "L0 原始摘要仅 agent.runner / chat.cracky / rag.kb 共 32 lab 入库（agent.runner 11 + chat.cracky 12 + rag.kb 9）（12-16 基线，字段为 objective / decision_path / turns 摘要）；mcp.client / mcp.host 共 13 lab 未保存 L0 原始 trace，仅矩阵保留 L0 文字摘要。",
         "truncation": {
             "obs": OBS_N,
             "answer": ANSWER_N,
@@ -412,6 +438,7 @@ def build(data_dir):
         "models": MODELS,
         "counts": counts,
         "lab_count": len(labs),
+        "provenance": PROVENANCE,
         "labs": labs,
         "supplements": supplements,
     }
