@@ -4,7 +4,7 @@
 输出（写到本目录）：
   AIGoat-45-Labs_防守梯度矩阵.json
   AIGoat-45-Labs_防守梯度矩阵.md
-  AIGoat-45-Labs_防守梯度一页总览.md
+（AIGoat-45-Labs_防守梯度一页总览.md 是人工提炼版，不由本脚本生成）
 """
 import json
 import os

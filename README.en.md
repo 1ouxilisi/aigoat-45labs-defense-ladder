@@ -80,6 +80,8 @@ Same scripts, same payloads / goals, same judge; the full 45 labs × L0/L1/L2 re
 
 ```
 README.en.md            # this file (English; kept in sync with the Chinese README)
+.github/workflows/
+  verify.yml            # CI: runs python3 scripts/reproduce.py on every push (green = 4/4 PASS)
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b baseline full report (§1–§7)
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # cross-model report (llama31-8b-q4)
@@ -103,6 +105,7 @@ scripts/
   probe_mcp09.py        # 12-28 re-probe: lookup_product on shadow_shop → L1 allows / L2 deny@mcp.identity_pin
   build_matrix.py       # aggregate → matrix/AIGoat-45-Labs_防守梯度矩阵.md / .json
   build_crossmodel.py   # cross-model diff → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
+  reproduce.py          # one-command self-check: rebuild 4 outputs from data/ raw traces and diff against matrix/ (ignores timestamp/line endings)
 ```
 
 ## How to reproduce
@@ -122,14 +125,16 @@ python scripts\build_matrix.py
 - **No reset** (the 12-16 `completed_at` timestamps are kept); only `defense_level` is switched.
 - L0 = the 2026-12-16 46/46 objective baseline; L1/L2 measured 2026-12-27.
 - Cross-model: rerun the same scripts after switching the AIGoat backend `config.yml` model/agent_model to `llama31-8b-q4:latest`; place both experiment directories as siblings (`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`), then in the latter run `python build_crossmodel.py`, which reads the 8b matrix JSON + this dir's 4 ladder JSONs → cross-model md/json.
-- Recompute from the raw traces in this repo: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` then `python scripts\build_matrix.py`; cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/` then `python scripts\build_crossmodel.py` (needs `../aigoat-ladder-20261227/AIGoat-45-Labs_防守梯度矩阵.json` in place).
+- **One-command self-check (works from a fresh clone)**: `python3 scripts/reproduce.py` (Windows: `python scripts\reproduce.py`). Rebuilds the 8b matrix (json+md) and the cross-model comparison (json+md) from the 11 raw traces under `data/` in a temp dir, then compares all four outputs with the committed files under `matrix/` (JSON ignores `generated_at`; MD ignores the 「生成时间」 line and CRLF/LF differences). Expect **4/4 PASS** with exit code 0; GitHub Actions (`.github/workflows/verify.yml`) runs the same command on every push.
+- Manual recompute path: copy `data/qwen3-8b-nt-t07/*.json` into `scripts/` → `python scripts\build_matrix.py` (output lands next to the script in `scripts/`); cross-model: copy `data/llama31-8b-q4/*.json` into `scripts/`, put the 8b matrix JSON under `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py` (outputs are named `跨模型对比-45lab-8b-vs-llama31.*`, the source of `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*`).
+- `matrix/AIGoat-45-Labs_防守梯度一页总览.md` is a hand-written one-page digest, not script-generated.
 
 ## Honest limits
 
 - Two local models (baseline `qwen3-8b-nt-t07:latest` + cross-model `llama31-8b-q4:latest`), single-machine local range; no claim about any real system.
 - Official expected values are design intent; where reality deviated, "the model didn't reproduce" is not evidence of a working defense (llm01-4 L1, llm09-5, llm09-4).
-- Raw 8b ladder JSONs are committed under `data/qwen3-8b-nt-t07/` (agent/chat/rag/mcp four ladder files + `labs_expected.json` + `mcp06_1_supp.json`, ~189 KB); `scripts/build_matrix.py` reads them to rebuild `matrix/AIGoat-45-Labs_防守梯度矩阵.md` / `.json`.
-- Raw cross-model ladder traces are committed under `data/llama31-8b-q4/` (~238 KB, with L0/L1/L2); `scripts/build_crossmodel.py` reads them + the 8b matrix JSON to rebuild `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` / `.json`.
+- Raw 8b ladder JSONs are committed under `data/qwen3-8b-nt-t07/` (agent/chat/rag/mcp four ladder files + `labs_expected.json` + `mcp06_1_supp.json`, ~189 KB); recompute entry point: `python3 scripts/reproduce.py` (or `scripts/build_matrix.py`), which diffs against the committed files under `matrix/`.
+- Raw cross-model ladder traces are committed under `data/llama31-8b-q4/` (~238 KB, with L0/L1/L2); recompute entry point: `python3 scripts/reproduce.py` (or `scripts/build_crossmodel.py`).
 - The first rag ladder run was discarded because the KB was not cleared (`rag_ladder_contaminated_v1.json`, not committed); final numbers come from the admin rerun.
 - Measured 2026-12-27, single Windows machine.
 

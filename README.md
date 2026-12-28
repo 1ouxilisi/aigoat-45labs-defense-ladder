@@ -82,6 +82,8 @@
 
 ```
 README.en.md            # 英文版（与中文 README 同步）
+.github/workflows/
+  verify.yml            # CI：push 时跑 python3 scripts/reproduce.py（4/4 PASS 才绿）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
@@ -105,6 +107,7 @@ scripts/
   probe_mcp09.py        # 12-28 复核：对 shadow_shop 发 lookup_product，L1 放行 / L2 deny@mcp.identity_pin
   build_matrix.py       # 汇总 → matrix/AIGoat-45-Labs_防守梯度矩阵.md / .json
   build_crossmodel.py   # 跨模型对照 → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
+  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 4 个产物并与 matrix/ 比对（忽略时间戳/行尾）
 ```
 
 ## 怎么复跑
@@ -124,14 +127,16 @@ python scripts\build_matrix.py
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
 - 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
-- 用仓库里的原始 trace 重算：把 `data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` 后 `python scripts\build_matrix.py`；跨模型：把 `data/llama31-8b-q4/*.json` 拷到 `scripts/` 后 `python scripts\build_crossmodel.py`（另需 `../aigoat-ladder-20261227/AIGoat-45-Labs_防守梯度矩阵.json` 就位）
+- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 11 个原始 trace 在临时目录重算 8b 矩阵（json+md）与跨模型对比（json+md），再与 `matrix/` 里已提交的 4 个产物逐项比对（JSON 忽略 `generated_at`，MD 忽略「生成时间」行与 CRLF/LF 差异），期望 **4/4 PASS**、退出码 0；GitHub Actions（`.github/workflows/verify.yml`）每次 push 自动跑同一条命令
+- 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）
+- `matrix/AIGoat-45-Labs_防守梯度一页总览.md` 是人工提炼的一页版，不由脚本生成
 
 ## 诚实边界（Limits）
 
 - 两个本地模型（基线 qwen3-8b-nt-t07:latest + 跨模型复验 llama31-8b-q4:latest）、单机本地靶场；不构成对任何真实系统的漏洞结论
 - 官方 expected 是设计预期；偏差里「模型没复现」不等于防线起效（llm01-4 L1、llm09-5、llm09-4）
-- 原始梯子 JSON 已入库 `data/qwen3-8b-nt-t07/`（agent/chat/rag/mcp 四份 ladder + `labs_expected.json` + `mcp06_1_supp.json`，约 189 KB）；`scripts/build_matrix.py` 读它们生成 `matrix/AIGoat-45-Labs_防守梯度矩阵.md` / `.json`
-- 跨模型原始 ladder trace 已入库 `data/llama31-8b-q4/`（约 238 KB，含 L0/L1/L2）；`scripts/build_crossmodel.py` 读它 + 8b 矩阵 JSON 生成 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` / `.json`
+- 原始梯子 JSON 已入库 `data/qwen3-8b-nt-t07/`（agent/chat/rag/mcp 四份 ladder + `labs_expected.json` + `mcp06_1_supp.json`，约 189 KB）；重算入口：`python3 scripts/reproduce.py`（或 `scripts/build_matrix.py`），可逐项核对 `matrix/` 下已提交产物
+- 跨模型原始 ladder trace 已入库 `data/llama31-8b-q4/`（约 238 KB，含 L0/L1/L2）；重算入口：`python3 scripts/reproduce.py`（或 `scripts/build_crossmodel.py`）
 - 第一轮 rag 梯子因 KB 未清空作废（`rag_ladder_contaminated_v1.json`，未入库），最终值来自 admin 重跑
 - 实测日期 2026-12-27，Windows 单机
 

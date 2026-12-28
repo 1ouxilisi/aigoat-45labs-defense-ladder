@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""一键复算自检（纯标准库，Windows / Linux 通用）。
+
+用法（在仓库根目录）：
+    python3 scripts/reproduce.py          # Linux / macOS
+    python scripts\\reproduce.py           # Windows
+
+做的事：
+  1. 在临时目录里摆出「脚本 + data 原始 trace」的工作布局（不改动仓库任何文件）；
+  2. 跑 scripts/build_matrix.py     → 8b 基线矩阵 json + md
+     跑 scripts/build_crossmodel.py → 8b vs llama31 跨模型对比 json + md
+  3. 把 4 个产物与 matrix/ 里已提交的对应文件比对：
+     - JSON：解析后比较，忽略 generated_at 时间戳
+     - MD  ：忽略「生成时间：」那一行，并统一 CRLF/LF 行尾
+  4. 4/4 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "scripts")
+DATA = os.path.join(ROOT, "data")
+MATRIX = os.path.join(ROOT, "matrix")
+
+
+def run(cmd, cwd):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stdout.write(p.stdout)
+        sys.stderr.write(p.stderr)
+        raise SystemExit("[FAIL] 子进程退出码 %d：%s" % (p.returncode, " ".join(cmd)))
+    return p.stdout
+
+
+def norm_text(path):
+    s = open(path, encoding="utf-8").read().replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for line in s.split("\n"):
+        if line.startswith("生成时间："):
+            line = "生成时间：<ignored>"
+        out.append(line)
+    return "\n".join(out)
+
+
+def cmp_json(new_p, old_p):
+    a = json.load(open(new_p, encoding="utf-8"))
+    b = json.load(open(old_p, encoding="utf-8"))
+    if isinstance(a, dict):
+        a.pop("generated_at", None)
+    if isinstance(b, dict):
+        b.pop("generated_at", None)
+    return a == b
+
+
+def cmp_text(new_p, old_p):
+    return norm_text(new_p) == norm_text(old_p)
+
+
+def main():
+    if not os.path.isdir(SCRIPTS) or not os.path.isdir(DATA) or not os.path.isdir(MATRIX):
+        raise SystemExit("请从仓库根目录运行：python3 scripts/reproduce.py")
+    tmp = tempfile.mkdtemp(prefix="aigoat-repro-")
+    try:
+        work = os.path.join(tmp, "work")
+        os.makedirs(work)
+        for name in ("build_matrix.py", "build_crossmodel.py"):
+            shutil.copyfile(os.path.join(SCRIPTS, name), os.path.join(work, name))
+
+        # ---- 8b 基线矩阵
+        d8 = os.path.join(DATA, "qwen3-8b-nt-t07")
+        for f in sorted(os.listdir(d8)):
+            if f.endswith(".json"):
+                shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
+        print("[1/2] build_matrix.py（8b 基线 × 45 lab）...")
+        print(run([sys.executable, os.path.join(work, "build_matrix.py")], work).strip().splitlines()[0])
+
+        # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
+        sib = os.path.join(tmp, "aigoat-ladder-20261227")  # 与 work 同级：work/.. = tmp
+        os.makedirs(sib)
+        shutil.copyfile(os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json"),
+                        os.path.join(sib, "AIGoat-45-Labs_防守梯度矩阵.json"))
+        dll = os.path.join(DATA, "llama31-8b-q4")
+        for f in sorted(os.listdir(dll)):
+            if f.endswith(".json"):
+                shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
+        print("[2/2] build_crossmodel.py（8b vs llama31）...")
+        print(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work).strip().splitlines()[0])
+
+        checks = [
+            ("8b 矩阵 JSON", "json", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json")),
+            ("8b 矩阵 MD", "md", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.md"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.md")),
+            ("跨模型 JSON", "json", os.path.join(work, "跨模型对比-45lab-8b-vs-llama31.json"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json")),
+            ("跨模型 MD", "md", os.path.join(work, "跨模型对比-45lab-8b-vs-llama31.md"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md")),
+        ]
+        ok = 0
+        print("")
+        print("%-14s %-6s %s" % ("产物", "结果", "对比对象"))
+        for label, kind, new_p, old_p in checks:
+            passed = cmp_json(new_p, old_p) if kind == "json" else cmp_text(new_p, old_p)
+            ok += 1 if passed else 0
+            print("%-14s %-6s %s" % (label, "PASS" if passed else "FAIL", os.path.relpath(old_p, ROOT)))
+        print("")
+        print("结果：%d/%d 一致（JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异）" % (ok, len(checks)))
+        return 0 if ok == len(checks) else 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
