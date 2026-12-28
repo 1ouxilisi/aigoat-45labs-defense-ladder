@@ -1,5 +1,7 @@
 # AIGoat 45 Labs 防守梯度矩阵 · 同一攻击 × L0 / L1 / L2
 
+[![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml)
+
 > English version: [README.en.md](README.en.md)
 
 **一句话**：在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，把 killchain-1 的「同一攻击 × 多姿态」方法推广成 **45 行防守梯度矩阵**：同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，看每一档到底挡不挡得住。

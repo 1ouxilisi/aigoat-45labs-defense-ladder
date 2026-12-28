@@ -1,5 +1,7 @@
 # AIGoat 45 Labs · Defense Ladder Matrix — Same attack × L0 / L1 / L2
 
+[![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml)
+
 **TL;DR**: On a local full-stack AIGoat range (5 surfaces, 45 labs), the "same attack × multiple postures" method from killchain-1 is extended into a **45-row defense-ladder matrix**: same payload, same goal, only flip `defense_level` 0 → 1 → 2, and see whether each tier actually blocks.
 
 > Local synthetic range (`qwen3-8b-nt-t07:latest`; cross-model re-check `llama31-8b-q4:latest`). Not a vulnerability finding about any real system.
