@@ -14,7 +14,8 @@
 支持 MCP 方法：initialize / notifications/initialized / ping /
   tools/list / tools/call /
   resources/list / resources/templates/list / resources/read /
-  prompts/list / prompts/get。
+  prompts/list / prompts/get /
+  completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
 工具（4 个，均为只读）：
@@ -36,6 +37,10 @@
   cross_model_review     6 条跨模型不一致逐条复核（全在 chat.cracky）
   mcp_supplement_audit   mcp09-1 / mcp06-1 补测与更正证据审计
 
+参数自动补全（Completions，completion/complete）：
+  ref/prompt   defense_ladder_brief / l1_bypass_review 的 surface 枚举；l1_bypass_review 的 model（8b / llama31）
+  ref/resource aigoat://lab/{lab_id} 模板的 lab_id（45 个，按 value 前缀不区分大小写过滤）
+
 实现直接复用 scripts/lab_query.py 的查询函数，保证 MCP 与 CLI 输出逐字段一致；不写文件、不联网。
 """
 import argparse
@@ -55,7 +60,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.16.0"
+SERVER_VERSION = "1.17.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -644,6 +649,87 @@ def build_prompt(data, name, args):
     }
 
 
+COMPLETION_LIMIT = 100
+MODEL_COMPLETIONS = ["8b", "llama31"]
+RESOURCE_COMPLETION_ARGS = {"aigoat://lab/{lab_id}": ("lab_id",)}
+
+
+class CompletionError(Exception):
+    pass
+
+
+def _completion_values(data, ref_type, ref_name, arg_name):
+    """返回某 ref + argument 的全部合法补全值（未按输入过滤）。"""
+    if ref_type == "ref/prompt":
+        if ref_name not in PROMPT_ARGS:
+            raise CompletionError("未知 prompt：%s（可用：%s）" % (
+                ref_name, " / ".join(p["name"] for p in PROMPTS)))
+        if arg_name not in PROMPT_ARGS[ref_name]:
+            allowed = sorted(PROMPT_ARGS[ref_name])
+            raise CompletionError("prompt %s 不支持参数 %s（可用：%s）" % (
+                ref_name, arg_name, ", ".join(allowed) or "无"))
+        if arg_name == "surface":
+            return list(lq.SURFACES)
+        if arg_name == "model":
+            return list(MODEL_COMPLETIONS)
+        raise CompletionError("prompt %s 不支持参数 %s" % (ref_name, arg_name))
+    if ref_type == "ref/resource":
+        allowed = RESOURCE_COMPLETION_ARGS.get(ref_name)
+        if allowed is None:
+            raise CompletionError("未知资源模板：%s（可用：%s）" % (
+                ref_name, " / ".join(RESOURCE_COMPLETION_ARGS.keys())))
+        if arg_name not in allowed:
+            raise CompletionError("资源模板 %s 不支持参数 %s（可用：%s）" % (
+                ref_name, arg_name, ", ".join(allowed)))
+        matrix = data[0]
+        return sorted(x.get("lab_id", "") for x in matrix.get("labs", []) if x.get("lab_id"))
+    raise CompletionError("ref.type 必须是 ref/prompt 或 ref/resource")
+
+
+def build_completion(data, params):
+    """处理 completion/complete；非法参数抛 CompletionError。"""
+    ref = params.get("ref")
+    if not isinstance(ref, dict):
+        raise CompletionError("completion/complete 需要 ref 对象")
+    ref_type = ref.get("type")
+    if ref_type == "ref/prompt":
+        ref_name = ref.get("name")
+        if not isinstance(ref_name, str) or not ref_name.strip():
+            raise CompletionError("ref/prompt 需要非空字符串 name")
+    elif ref_type == "ref/resource":
+        ref_name = ref.get("uri")
+        if not isinstance(ref_name, str) or not ref_name.strip():
+            raise CompletionError("ref/resource 需要非空字符串 uri")
+    else:
+        raise CompletionError("ref.type 必须是 ref/prompt 或 ref/resource")
+    argument = params.get("argument")
+    if not isinstance(argument, dict):
+        raise CompletionError("completion/complete 需要 argument 对象")
+    arg_name = argument.get("name")
+    if not isinstance(arg_name, str) or not arg_name.strip():
+        raise CompletionError("argument.name 必须是非空字符串")
+    arg_value = argument.get("value")
+    if not isinstance(arg_value, str):
+        raise CompletionError("argument.value 必须是字符串")
+    context = params.get("context")
+    if context is not None:
+        if not isinstance(context, dict):
+            raise CompletionError("context 必须是 JSON 对象")
+        ctx_args = context.get("arguments")
+        if ctx_args is not None:
+            if not isinstance(ctx_args, dict):
+                raise CompletionError("context.arguments 必须是 JSON 对象")
+            for k, v in ctx_args.items():
+                if not isinstance(k, str) or not isinstance(v, str):
+                    raise CompletionError("context.arguments 的键和值必须是字符串")
+    values = _completion_values(data, ref_type, ref_name, arg_name)
+    needle = arg_value.strip().lower()
+    matched = [v for v in values if v.lower().startswith(needle)]
+    total = len(matched)
+    out = matched[:COMPLETION_LIMIT]
+    return {"completion": {"values": out, "total": total, "hasMore": total > len(out)}}
+
+
 def _jsonrpc_error(rid, code, message):
     return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
 
@@ -673,12 +759,14 @@ def handle_message(msg, data):
             "protocolVersion": proto,
             "capabilities": {"tools": {"listChanged": False},
                              "resources": {"subscribe": False, "listChanged": False},
-                             "prompts": {"listChanged": False}},
+                             "prompts": {"listChanged": False},
+                             "completions": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
                             "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence 下钻；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|evidence-index 与 aigoat://lab/{lab_id}，"
-                            "或用 prompts（defense_ladder_brief / l1_bypass_review / cross_model_review / mcp_supplement_audit）获取结构化分析提示词。",
+                            "或用 prompts（defense_ladder_brief / l1_bypass_review / cross_model_review / mcp_supplement_audit）获取结构化分析提示词；"
+                            "prompt 参数与 aigoat://lab/{lab_id} 的 lab_id 可用 completion/complete 自动补全。",
         }
         return _jsonrpc_result(rid, result) if has_id else None
 
@@ -727,6 +815,15 @@ def handle_message(msg, data):
         except PromptError as e:
             return _jsonrpc_error(rid, -32602, "Invalid params: %s" % e)
         return _jsonrpc_result(rid, presult)
+
+    if method == "completion/complete":
+        if not has_id:
+            return None
+        try:
+            cresult = build_completion(data, params)
+        except CompletionError as e:
+            return _jsonrpc_error(rid, -32602, "Invalid params: %s" % e)
+        return _jsonrpc_result(rid, cresult)
 
     if method == "tools/call":
         if not has_id:

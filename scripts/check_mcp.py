@@ -13,6 +13,8 @@
     resources/read 逐字段等于 matrix/ 原始 JSON / CLI 输出、未知资源 -32002、缺参 -32602
   - prompts：initialize capabilities、prompts/list（4 个提示词与参数 schema）、prompts/get 内容与过滤、
     未知 prompt / 未知参数 / 非法枚举 / 非字符串参数 → -32602
+  - completions：initialize capabilities、completion/complete 对 prompt 参数（surface / model）与
+    资源模板 lab_id 的前缀补全（含大小写与空值）、非法 ref / argument / context → -32602
   - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
@@ -134,6 +136,37 @@ def main():
     id_p_badtype = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"surface": 5}}, rid=83)
     id_p_badmodel = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"model": "gpt-4"}}, rid=84)
     id_p_args_nonobj = add("prompts/get", {"name": "cross_model_review", "arguments": []}, rid=85)
+    # completions
+    lab_tpl = "aigoat://lab/{lab_id}"
+    def comp(ref, argument, rid=None, context=None, notification=False):
+        params = {"ref": ref, "argument": argument}
+        if context is not None:
+            params["context"] = context
+        return add("completion/complete", params, rid=rid, notification=notification)
+    comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": "m"}, notification=True)
+    id_c_surf_m = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": "m"}, rid=90)
+    id_c_surf_empty = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=91)
+    id_c_model_empty = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "model", "value": ""}, rid=92)
+    id_c_model_ll = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "model", "value": "ll"}, rid=93)
+    id_c_lab_mcp = comp({"type": "ref/resource", "uri": lab_tpl}, {"name": "lab_id", "value": "mcp0"}, rid=94)
+    id_c_lab_empty = comp({"type": "ref/resource", "uri": lab_tpl}, {"name": "lab_id", "value": ""}, rid=95)
+    id_c_lab_upper = comp({"type": "ref/resource", "uri": lab_tpl}, {"name": "lab_id", "value": "LLM03"}, rid=96)
+    id_c_err_noref = add("completion/complete", {}, rid=97)
+    id_c_err_refbad = comp("x", {"name": "surface", "value": ""}, rid=98)
+    id_c_err_reftype = comp({"type": "ref/bogus", "name": "x"}, {"name": "surface", "value": ""}, rid=99)
+    id_c_err_pnoname = comp({"type": "ref/prompt"}, {"name": "surface", "value": ""}, rid=100)
+    id_c_err_punknown = comp({"type": "ref/prompt", "name": "nope"}, {"name": "surface", "value": ""}, rid=101)
+    id_c_err_parg = comp({"type": "ref/prompt", "name": "cross_model_review"}, {"name": "surface", "value": ""}, rid=102)
+    id_c_err_rmissuri = comp({"type": "ref/resource"}, {"name": "lab_id", "value": ""}, rid=103)
+    id_c_err_runknown = comp({"type": "ref/resource", "uri": "aigoat://dataset/summary"}, {"name": "lab_id", "value": ""}, rid=104)
+    id_c_err_rarg = comp({"type": "ref/resource", "uri": lab_tpl}, {"name": "bogus", "value": ""}, rid=105)
+    id_c_err_narg = add("completion/complete", {"ref": {"type": "ref/prompt", "name": "l1_bypass_review"}}, rid=106)
+    id_c_err_argname = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"value": ""}, rid=107)
+    id_c_err_argnoval = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface"}, rid=108)
+    id_c_err_argtype = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": 5}, rid=109)
+    id_c_err_ctx = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=110, context="x")
+    id_c_err_ctxargs = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=111, context={"arguments": []})
+    id_c_err_ctxval = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=112, context={"arguments": {"surface": 5}})
     # invalid JSON / invalid request interleaved, then still alive
     raw("{not json")
     id_invalid_req = add("ping", rid=None)  # placeholder replaced below
@@ -161,7 +194,7 @@ def main():
             null_errors.append(r)
         else:
             by_id[r.get("id")] = r
-    resp_count_ok = (len(responses) == len(lines) - 1)  # minus notification (invalid JSON still gets an error response)
+    resp_count_ok = (len(responses) == len(lines) - 2)  # minus 2 notifications (invalid JSON still gets an error response)
 
     def res(rid):
         return by_id.get(rid) or {}
@@ -209,7 +242,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.16.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.17.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -454,8 +487,9 @@ def main():
     caps2 = init.get("capabilities") or {}
     check(caps2.get("prompts") == {"listChanged": False}
           and caps2.get("resources") == {"subscribe": False, "listChanged": False}
-          and isinstance(caps2.get("tools"), dict),
-          "initialize capabilities 声明 tools + resources + prompts（listChanged=false）", caps2)
+          and isinstance(caps2.get("tools"), dict)
+          and caps2.get("completions") == {},
+          "initialize capabilities 声明 tools + resources + prompts + completions（listChanged=false）", caps2)
 
     plist = result(70).get("prompts") or []
     pnames = [x.get("name") for x in plist]
@@ -586,6 +620,79 @@ def main():
     e85 = res(85).get("error") or {}
     check(e85.get("code") == -32602 and "对象" in e85.get("message", ""),
           "prompts/get arguments 非对象 → -32602", res(85))
+
+    # ---- completions
+    def completion_obj(rid):
+        r = res(rid)
+        if r.get("error"):
+            return None
+        return (r.get("result") or {}).get("completion")
+
+    def cval(rid):
+        c = completion_obj(rid)
+        return c.get("values") if isinstance(c, dict) else None
+
+    all_labs = sorted(x["lab_id"] for x in raw_matrix["labs"])
+    mcp0_labs = [x for x in all_labs if x.lower().startswith("mcp0")]
+    llm03_labs = [x for x in all_labs if x.lower().startswith("llm03")]
+
+    c90 = completion_obj(90)
+    check(c90 == {"values": ["mcp.client", "mcp.host"], "total": 2, "hasMore": False},
+          "completion/complete prompt surface 前缀 m → mcp.client / mcp.host（total/hasMore 正确）", res(90))
+    check(cval(91) == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+          and completion_obj(91).get("total") == 5,
+          "completion/complete prompt surface 空值 → 5 个 surface 全量（固定顺序）", res(91))
+    check(cval(92) == ["8b", "llama31"] and completion_obj(92).get("total") == 2,
+          "completion/complete prompt model 空值 → 8b / llama31", res(92))
+    check(cval(93) == ["llama31"],
+          "completion/complete prompt model 前缀 ll → llama31", res(93))
+    check(cval(94) == mcp0_labs and completion_obj(94).get("total") == len(mcp0_labs)
+          and len(mcp0_labs) > 0 and completion_obj(94).get("hasMore") is False,
+          "completion/complete 资源模板 lab_id 前缀 mcp0 → 只含 mcp0*（动态重算一致）", [res(94), mcp0_labs])
+    check(cval(95) == all_labs and len(cval(95) or []) == 45 and completion_obj(95).get("total") == 45,
+          "completion/complete 资源模板 lab_id 空值 → 45 个 lab（排序去重）", {"n": len(cval(95) or [])})
+    check(cval(96) == llm03_labs and len(llm03_labs) == 3,
+          "completion/complete 资源模板 lab_id 前缀 LLM03（不区分大小写）→ llm03-1/2/3", res(96))
+
+    e97 = res(97).get("error") or {}
+    e98 = res(98).get("error") or {}
+    check(e97.get("code") == -32602 and "ref" in e97.get("message", "")
+          and e98.get("code") == -32602 and "ref" in e98.get("message", ""),
+          "completion/complete 缺 ref / ref 非对象 → -32602", [res(97), res(98)])
+    e99 = res(99).get("error") or {}
+    check(e99.get("code") == -32602 and "ref.type" in e99.get("message", ""),
+          "completion/complete 非法 ref.type → -32602", res(99))
+    e100 = res(100).get("error") or {}
+    check(e100.get("code") == -32602 and "name" in e100.get("message", ""),
+          "completion/complete ref/prompt 缺 name → -32602", res(100))
+    e101 = res(101).get("error") or {}
+    check(e101.get("code") == -32602 and "未知 prompt" in e101.get("message", ""),
+          "completion/complete 未知 prompt → -32602", res(101))
+    e102 = res(102).get("error") or {}
+    check(e102.get("code") == -32602 and "不支持参数" in e102.get("message", ""),
+          "completion/complete prompt 不支持的参数 → -32602", res(102))
+    e103 = res(103).get("error") or {}
+    check(e103.get("code") == -32602 and "uri" in e103.get("message", ""),
+          "completion/complete ref/resource 缺 uri → -32602", res(103))
+    e104 = res(104).get("error") or {}
+    check(e104.get("code") == -32602 and "未知资源模板" in e104.get("message", ""),
+          "completion/complete 非模板资源 uri → -32602（未知资源模板）", res(104))
+    e105 = res(105).get("error") or {}
+    check(e105.get("code") == -32602 and "不支持参数" in e105.get("message", ""),
+          "completion/complete 资源模板不支持的参数 → -32602", res(105))
+    errs_arg = [res(i).get("error") or {} for i in (106, 107, 108, 109)]
+    check(all(e.get("code") == -32602 for e in errs_arg)
+          and "argument" in errs_arg[0].get("message", "")
+          and "argument.name" in errs_arg[1].get("message", "")
+          and "argument.value" in errs_arg[2].get("message", "")
+          and "argument.value" in errs_arg[3].get("message", ""),
+          "completion/complete 缺 argument / 缺 name / 缺 value / 非字符串 value → -32602", errs_arg)
+    errs_ctx = [res(i).get("error") or {} for i in (110, 111, 112)]
+    check(all(e.get("code") == -32602 for e in errs_ctx)
+          and "context" in errs_ctx[0].get("message", "")
+          and "context.arguments" in errs_ctx[1].get("message", "")
+          and "context.arguments" in errs_ctx[2].get("message", ""),
+          "completion/complete context / context.arguments 非法 → -32602", errs_ctx)
 
     # ---- JSON-RPC errors + resilience
     e37 = res(37).get("error") or {}

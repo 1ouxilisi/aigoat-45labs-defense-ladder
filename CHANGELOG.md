@@ -1,5 +1,20 @@
 # Changelog / 更新记录
 
+## v1.17.0 — 2026-12-28
+
+### Added / 新增
+
+- **MCP Completions** in `scripts/aigoat_mcp.py`: `initialize` now declares `capabilities.completions = {}` alongside `tools`, `resources`, `prompts`.
+  - `completion/complete` supports `ref/prompt` for prompt arguments (`defense_ladder_brief` / `l1_bypass_review` → `surface`; `l1_bypass_review` → `model`) and `ref/resource` for the `aigoat://lab/{lab_id}` template → `lab_id` (all 45 labs).
+  - Prefix filtering on `argument.value` (case-insensitive, canonical values returned); result `{completion: {values, total, hasMore}}` capped at 100 values.
+  - Errors (`-32602`): missing/non-object `ref`, invalid `ref.type`, missing `ref/prompt.name` or `ref/resource.uri`, unknown prompt/template, unsupported argument for the ref, missing or non-string `argument.name` / `argument.value`, non-object `context` / `context.arguments` or non-string context values.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **67 → 84** checks (capabilities `completions`, prompt `surface`/`model` prefixes & empty values, lab_id prefix/empty/case-fold, 10 error-path groups); `SERVER_VERSION` / `serverInfo.version` 1.16.0 → **1.17.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 now documents all four capabilities (tools + resources + prompts + completions) and `completion/complete`; `scripts/check_html.py` copy markers 32 → **34** (`completion/complete`, `ref/prompt`), still **20/20 PASS** (46 DOM ids / 20 code markers / 34 copy markers).
+- README zh/en add the completions table and protocol/error notes; `check_mcp` counts 67/67 → 84/84; version range → v1.17.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.16.0 — 2026-12-28
 
 ### Added / 新增
