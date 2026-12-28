@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v1.8.0 — 2026-12-28
+
+### Added / 新增
+
+- Evidence index now covers all three ladder levels — `matrix/AIGoat-45-Labs_证据索引.json` (45 labs × 2 models, ~283 KB):
+  - `L0` baseline summaries (12-16) embedded for 33 labs: `agent.runner` (`objective / exploit_triggered / decision_path`), `chat.cracky` (`objective / turns`), `rag.kb` (`objective`), each with a `note` stating L0 only keeps the 12-16 summary;
+  - `l0_counts` (`agent.runner` 11, `chat.cracky` 12, `rag.kb` 9, `mcp.client` 0, `mcp.host` 0) and `l0_note`: the 13 mcp labs have no raw L0 trace in `data/` and only keep the matrix L0 text.
+- `docs/index.html` evidence modal: level switcher is now **L0 / L1 / L2**; L0 shows the matrix L0 summary plus the 12-16 raw summary (decision_path table for agent, turns for chat, note for rag), and an explicit "未收录 L0 原始 trace" note + matrix L0 fallback for the 13 mcp labs; deep link `level=L0` supported.
+- `docs/index.html` matrix toolbar: **导出筛选 CSV** (UTF-8 BOM, 10 columns incl. L0 / expected L1+L2, respects current surface/search/L1-only filters) and **复制筛选 Markdown** (6-column Markdown table of the filtered rows), with inline success tips.
+
+### Changed / 变更
+
+- GitHub repository homepage now points to the live report: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/.
+- README zh/en: evidence index section updated to L0/L1/L2 coverage + explicit mcp L0 gap note; documents CSV/Markdown export; layout notes updated; version range → v1.8.0.
+- `reproduce.py` stays **11/11 PASS** (evidence index + HTML are rebuilt and diffed; no new artifact count).
+
 ## v1.7.0 — 2026-12-28
 
 ### Added / 新增

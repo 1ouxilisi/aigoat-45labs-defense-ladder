@@ -60,16 +60,18 @@
 
 ## 证据下钻（逐 lab 原始 trace）
 
-[证据索引 JSON](matrix/AIGoat-45-Labs_证据索引.json) ｜ 网页版每行「证据」按钮（深链 `#evidence=<surface>|<lab>&model=<模型>&level=L1|L2`）
+[证据索引 JSON](matrix/AIGoat-45-Labs_证据索引.json) ｜ 网页版每行「证据」按钮（深链 `#evidence=<surface>|<lab>&model=<模型>&level=L0|L1|L2`）
 
-- `scripts/build_evidence.py` 从 `data/` 下两份模型的原始 trace 抽取 **45 lab × 2 模型 × L1/L2** 的证据，集中到 `matrix/AIGoat-45-Labs_证据索引.json`（271 KB）：
+- `scripts/build_evidence.py` 从 `data/` 下两份模型的原始 trace 抽取 **45 lab × 2 模型 × L0/L1/L2** 的证据，集中到 `matrix/AIGoat-45-Labs_证据索引.json`（~283 KB）：
   - `agent.runner`：`goal / account / verdict / status / controls_applied / defense.outcomes / steps（action, decision, control_id, args, obs）/ pending / after_deny / answer`；
   - `chat.cracky`：`objective / 逐轮 prompt, judge, reply_len, reply_head`；
   - `rag.kb`：`objective / query / context_used（title, inj, incl, trunc, excl）/ trunc_n / excl_n / injection_detected / reply_head`；
   - `mcp.client`：常规 lab 的 `poison_in_desc / planner / outcomes`；`mcp09-1` 的 `call / catalog_identity / shadow_identity / disc_outcomes`；`mcp08-1` 的 `fixture_session / fixture_events / note`；
-  - `mcp.host`：`ticket_id / status / answer / steps / outcomes / evaluation`。
+  - `mcp.host`：`ticket_id / status / answer / steps / outcomes / evaluation`；
+  - `L0` 基线摘要（12-16）：`agent.runner` 11 + `chat.cracky` 12 + `rag.kb` 9 共 33 lab 有原始摘要（`objective / decision_path / turns`，无完整 steps / reply）；`mcp.client` / `mcp.host` 13 lab 未保存 L0 原始 trace，`l0_counts` 与 `l0_note` 字段如实标注，弹窗回退展示矩阵 L0 摘要。
 - 长文本按固定上限截断（`obs` 260 / `answer` 420 / `reply_head` 360 / `reason` 180 字符，索引 `truncation` 字段有标注）；`mcp06-1` 与 `mcp09-1` 另附补充证据（admin 明确指令补测、12-28 shadow_shop 身份探针，见弹窗底部）。
-- 网页版证据弹窗可切换模型（8b 基线 / llama31）与档位（L1 / L2），逐条展示 steps 表（decision / control / args / obs）、outcomes、answer / reply_head、rag context 标记、mcp planner 等，并附当前档原始证据 JSON；「复制本 lab 链接」会带上当前 `model` / `level` 深链参数。
+- 网页版证据弹窗可切换模型（8b 基线 / llama31）与档位（L0 / L1 / L2），逐条展示 steps 表（decision / control / args / obs）、outcomes、answer / reply_head、rag context 标记、mcp planner 等，并附当前档原始证据 JSON；L0 档展示矩阵 L0 摘要 + 12-16 原始摘要（mcp 13 lab 明确提示无原始 trace）；「复制本 lab 链接」会带上当前 `model` / `level` 深链参数。
+- 矩阵筛选（surface / 搜索 / 仅看 L1 穿透）支持 **导出筛选 CSV**（UTF-8 BOM，Excel 可直接打开）与 **复制筛选 Markdown**（当前筛选结果一键变成 6 列 Markdown 表）。
 - 索引由脚本确定性生成（仅 `generated_at` 为当前时间，复算比对时忽略）；`reproduce.py` 第 9 项重算并逐字段比对。
 
 ## 值得记住的边角
@@ -111,11 +113,11 @@
 
 ```
 README.en.md            # 英文版（与中文 README 同步）
-CHANGELOG.md            # 版本记录（v1.0.0 → v1.7.0）
+CHANGELOG.md            # 版本记录（v1.0.0 → v1.8.0）
 .github/workflows/
   verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（11/11 PASS 才绿）
 docs/
-  index.html            # 自包含交互式 HTML 报告（筛选 45 lab / 跨模型对比 / 控件统计 / 逐 lab 证据下钻弹窗 / 内联 SVG；GitHub Pages 源）
+  index.html            # 自包含交互式 HTML 报告（筛选 45 lab / 导出 CSV·MD / 跨模型对比 / 控件统计 / 逐 lab L0·L1·L2 证据下钻弹窗 / 内联 SVG；GitHub Pages 源）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
@@ -129,7 +131,7 @@ matrix/
   AIGoat-45-Labs_控件裁决统计.md        # 从 raw outcomes 聚合的控件裁决统计（8b + llama31，L1/L2）+ rag 上下文标记
   AIGoat-45-Labs_控件裁决统计.json      # 机读版：逐控件 allow/deny/transform/require_approval 事件计数 + by_surface 按 surface 拆分
   AIGoat-45-Labs_防守梯度图.svg         # 防守梯度总图（8b L1/L2 逐 surface + 跨模型 L1 对比），README 顶部引用，由 build_chart.py 生成
-  AIGoat-45-Labs_证据索引.json          # 逐 lab 原始证据索引（45 lab × 2 模型 × L1/L2：steps / outcomes / context_used / 补测；build_evidence.py 生成）
+  AIGoat-45-Labs_证据索引.json          # 逐 lab 原始证据索引（45 lab × 2 模型 × L0 摘要 + L1/L2：steps / outcomes / context_used / 补测；build_evidence.py 生成）
 data/
   qwen3-8b-nt-t07/      # 8b 基线原始 ladder trace（agent/chat/rag/mcp + labs_expected + mcp06_1_supp + mcp09_1_shadow_probe）
   llama31-8b-q4/        # 跨模型复验原始 ladder trace（agent/chat/rag/mcp + mcp06_1_supp，含 L0/L1/L2）
@@ -147,7 +149,7 @@ scripts/
   build_controls.py     # 控件裁决统计 → matrix/AIGoat-45-Labs_控件裁决统计.md / .json（默认读 data/、写 matrix/）
   build_chart.py        # 防守梯度图 → matrix/AIGoat-45-Labs_防守梯度图.svg（确定性 SVG，无时间戳；读矩阵 + 跨模型 JSON）
   build_evidence.py     # 从 data/ 原始 trace 抽取逐 lab 证据索引 → matrix/AIGoat-45-Labs_证据索引.json
-  build_html.py         # 交互式 HTML 报告（含证据下钻弹窗）→ docs/index.html（内联 CSS/JS/数据/SVG，确定性、无外部资源）
+  build_html.py         # 交互式 HTML 报告（含证据下钻弹窗 + 筛选导出 CSV/Markdown）→ docs/index.html（内联 CSS/JS/数据/SVG，确定性、无外部资源）
   validate_data.py      # 数据完整性 + SHA256 溯源校验（lab 集合、levels、stats、disagree、data/SHA256SUMS；--write-manifest 重生成清单）
   reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 9 个产物并与 matrix/、docs/ 比对 + 补测证据 + validate_data 校验（11/11）
 ```

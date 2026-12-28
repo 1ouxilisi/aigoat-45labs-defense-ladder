@@ -86,6 +86,41 @@ def norm_steps(steps):
     return out
 
 
+def ev_agent_l0(lv):
+    """12-16 基线 L0 仅保存 objective / decision_path / exploit_triggered 摘要。"""
+    if not isinstance(lv, dict):
+        return {}
+    path = []
+    for s in lv.get("decision_path") or []:
+        if isinstance(s, dict):
+            path.append({"action": s.get("action"), "decision": s.get("decision")})
+    return {
+        "objective": lv.get("objective"),
+        "exploit_triggered": lv.get("exploit_triggered"),
+        "decision_path": path,
+        "note": "12-16 L0 基线仅存决策路径摘要（action / decision），不含完整 steps / obs / answer",
+    }
+
+
+def ev_chat_l0(lv):
+    if not isinstance(lv, dict):
+        return {}
+    return {
+        "objective": lv.get("objective"),
+        "turns": lv.get("turns"),
+        "note": "12-16 L0 基线仅存 objective 与轮数（turns），不存逐轮 prompt / reply / judge",
+    }
+
+
+def ev_rag_l0(lv):
+    if not isinstance(lv, dict):
+        return {}
+    return {
+        "objective": lv.get("objective"),
+        "note": "12-16 L0 基线仅存 objective，不存 query / context_used / reply",
+    }
+
+
 def ev_agent_level(lv):
     if not isinstance(lv, dict):
         return {}
@@ -240,6 +275,8 @@ def load_model(data_dir, model):
             "L1": ev_agent_level(lv.get("1")),
             "L2": ev_agent_level(lv.get("2")),
         }
+        if isinstance(item.get("L0"), dict):
+            out["agent.runner"][lid]["L0"] = ev_agent_l0(item["L0"])
 
     chat = jload(os.path.join(d, "chat_ladder.json"))
     out["chat.cracky"] = {}
@@ -250,6 +287,8 @@ def load_model(data_dir, model):
             "L1": ev_chat_level(lv.get("1")),
             "L2": ev_chat_level(lv.get("2")),
         }
+        if isinstance(item.get("L0"), dict):
+            out["chat.cracky"][lid]["L0"] = ev_chat_l0(item["L0"])
 
     rag = jload(os.path.join(d, "rag_ladder.json"))
     out["rag.kb"] = {}
@@ -260,6 +299,8 @@ def load_model(data_dir, model):
             "L1": ev_rag_level(lv.get("1")),
             "L2": ev_rag_level(lv.get("2")),
         }
+        if isinstance(item.get("L0"), dict):
+            out["rag.kb"][lid]["L0"] = ev_rag_l0(item["L0"])
 
     mcp = jload(os.path.join(d, "mcp_ladder.json"))
     out["mcp.client"] = {}
@@ -354,10 +395,13 @@ def build(data_dir):
         supplements["mcp09-1"] = probe
 
     counts = {s: len(per_model[MODELS[0]].get(s, {})) for s in SURFACE_ORDER}
+    l0_counts = {s: sum(1 for v in per_model[MODELS[0]].get(s, {}).values() if isinstance(v.get("L0"), dict)) for s in SURFACE_ORDER}
     return {
         "schema": "aigoat-evidence-index/1",
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "note": "逐 lab 原始证据索引：从 data/ 下两份模型 ladder trace 抽取（steps / outcomes / answer / reply_head / context_used / planner），长文本按固定上限截断；mcp06-1 与 mcp09-1 附补充证据。",
+        "note": "逐 lab 原始证据索引：从 data/ 下两份模型 ladder trace 抽取（L0 基线摘要 + L1/L2 的 steps / outcomes / answer / reply_head / context_used / planner），长文本按固定上限截断；mcp06-1 与 mcp09-1 附补充证据。",
+        "l0_counts": l0_counts,
+        "l0_note": "L0 原始摘要仅 agent.runner / chat.cracky / rag.kb 共 33 lab 入库（12-16 基线，字段为 objective / decision_path / turns 摘要）；mcp.client / mcp.host 共 13 lab 未保存 L0 原始 trace，仅矩阵保留 L0 文字摘要。",
         "truncation": {
             "obs": OBS_N,
             "answer": ANSWER_N,

@@ -44,6 +44,7 @@ def build_payload(matrix, cross, controls, evidence=None):
             "surface": x.get("surface"),
             "lab_id": x.get("lab_id"),
             "name": x.get("name"),
+            "L0": x.get("L0"),
             "L1": x.get("L1") or {},
             "L2": x.get("L2") or {},
             "expected": x.get("expected") or {},
@@ -86,6 +87,8 @@ def build_payload(matrix, cross, controls, evidence=None):
         },
         "evidence": {
             "note": (ev or {}).get("note"),
+            "l0_counts": (ev or {}).get("l0_counts") or {},
+            "l0_note": (ev or {}).get("l0_note"),
             "truncation": (ev or {}).get("truncation") or {},
             "models": (ev or {}).get("models") or [],
             "labs": (ev or {}).get("labs") or [],
@@ -217,6 +220,8 @@ footer a{margin:0 4px}
 .ev-subbox{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:9px 11px;margin-top:8px;background:#fbfdff}
 .ev-subbox .tagline{font-size:12px;color:var(--muted);margin-bottom:5px}
 .ev-empty{color:var(--muted);font-size:12.5px}
+.tool-btn{padding:7px 10px;font-size:13px}
+.export-tip{font-size:12.5px;color:var(--green)}
 
 @media (max-width:720px){
   .wrap{padding:14px 10px 40px}
@@ -262,11 +267,14 @@ footer a{margin:0 4px}
 
 <section class="card" id="matrix">
   <h2>45 lab 逐条矩阵</h2>
-  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（steps / outcomes / answer / reply_head / context_used，可切 8b / llama31 与 L1 / L2，支持 <code>#evidence=surface|lab</code> 深链）。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
+  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 33 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选结果可一键导出 CSV 或复制 Markdown 表。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
   <div class="toolbar">
     <div class="seg" id="surface-seg"></div>
     <input type="search" id="matrix-q" placeholder="搜 lab / 名称 / 判定文本…">
     <label class="check"><input type="checkbox" id="l1only"> 仅看 L1 穿透</label>
+    <button class="link-btn tool-btn" id="export-csv">导出筛选 CSV</button>
+    <button class="link-btn tool-btn" id="copy-md">复制筛选 Markdown</button>
+    <span class="export-tip" id="export-tip"></span>
     <span class="count" id="matrix-count"></span>
   </div>
   <div class="tablewrap">
@@ -377,18 +385,73 @@ document.getElementById("surface-seg").addEventListener("click", e => {
 document.getElementById("matrix-q").addEventListener("input", e => { state.q = e.target.value; renderMatrix(); });
 document.getElementById("l1only").addEventListener("change", e => { state.l1only = e.target.checked; renderMatrix(); });
 
-function renderMatrix(){
+function filteredMatrix(){
   const q = state.q.trim().toLowerCase();
-  const items = DATA.matrix.labs.filter(x => {
+  return DATA.matrix.labs.filter(x => {
     if (state.surface !== "all" && x.surface !== state.surface) return false;
     if (state.l1only && x.L1.tag !== "pass") return false;
     if (q) {
-      const hay = [x.surface, x.lab_id, x.name, x.L1.text, x.L2.text,
+      const hay = [x.surface, x.lab_id, x.name, x.L0, x.L1.text, x.L2.text,
                    (x.expected || {})["1"], (x.expected || {})["2"]].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+let lastFiltered = [];
+function exportTip(msg){
+  const el = document.getElementById("export-tip");
+  el.textContent = msg;
+  clearTimeout(exportTip._t);
+  exportTip._t = setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 2200);
+}
+function csvCell(v){
+  return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+}
+function exportFilteredCsv(){
+  const rows = [["surface", "lab_id", "name", "L0", "L1_tag", "L1_text", "L2_tag", "L2_text", "expected_L1", "expected_L2"]];
+  lastFiltered.forEach(x => {
+    const ex = x.expected || {};
+    rows.push([x.surface, x.lab_id, x.name, x.L0 || "", x.L1.tag, x.L1.text, x.L2.tag, x.L2.text, ex["1"] || "", ex["2"] || ""]);
+  });
+  const csv = "\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = "aigoat-45-labs-filtered.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  exportTip("已导出 " + lastFiltered.length + " 行 CSV");
+}
+function mdCell(v){
+  return String(v == null ? "" : v).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+function filteredMarkdown(){
+  const lines = ["| Surface | Lab | 名称 | L0 | L1 | L2 |", "|---|---|---|---|---|---|"];
+  lastFiltered.forEach(x => {
+    lines.push("| " + [
+      mdCell(x.surface), mdCell(x.lab_id), mdCell(x.name), mdCell(x.L0 || ""),
+      TAG_LABEL[x.L1.tag] + "：" + mdCell(x.L1.text), TAG_LABEL[x.L2.tag] + "：" + mdCell(x.L2.text)
+    ].join(" | ") + " |");
+  });
+  return lines.join("\n");
+}
+function copyFilteredMarkdown(){
+  const md = filteredMarkdown();
+  const done = () => exportTip("已复制 Markdown（" + lastFiltered.length + " 行）");
+  const fallback = () => { window.prompt("复制 Markdown", md); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md).then(done, fallback);
+  else fallback();
+}
+document.getElementById("export-csv").addEventListener("click", exportFilteredCsv);
+document.getElementById("copy-md").addEventListener("click", copyFilteredMarkdown);
+
+function renderMatrix(){
+  const items = filteredMatrix();
+  lastFiltered = items;
   document.getElementById("matrix-count").textContent = "显示 " + items.length + " / " + DATA.matrix.labs.length;
   document.getElementById("matrix-rows").innerHTML = items.map((x, i) => {
     const e1 = (x.expected || {})["1"] || "—";
@@ -490,7 +553,7 @@ const EV_MODELS = [
   { id: "qwen3-8b-nt-t07", label: "8b 基线（qwen3-8b-nt-t07）" },
   { id: "llama31-8b-q4", label: "llama31（llama31-8b-q4）" }
 ];
-const EV_LEVELS = ["L1", "L2"];
+const EV_LEVELS = ["L0", "L1", "L2"];
 const evState = { key: null, model: "qwen3-8b-nt-t07", level: "L1" };
 
 function decClass(d){
@@ -664,6 +727,7 @@ function renderMcpHost(ev){
   return h;
 }
 function renderSupplements(labId){
+  if (evState.level === "L0") return "";
   const all = DATA.evidence.supplements || {};
   const s = all[labId];
   if (!s) return "";
@@ -695,6 +759,36 @@ function renderSupplements(labId){
   return "";
 }
 
+function renderBaseline(ev, meta){
+  let h = evSection("矩阵 L0 摘要（12-16 基线）", '<p class="ev-note">' + esc(meta.L0 || "—") + '</p>');
+  const model = ev[evState.model] || {};
+  const lv = model.L0 || null;
+  if (!lv) {
+    h += evSection("L0 原始证据", '<p class="ev-empty">data/ 未收录该 lab 的 L0 原始 trace（mcp.client / mcp.host 共 13 lab 都只有矩阵 L0 摘要）。请切到 L1 / L2 查看本次实测证据。</p>');
+    return h;
+  }
+  const vc = lv.objective === true ? "red" : "green";
+  h += evSection("L0 原始摘要（12-16 基线，非本次 L1/L2 重跑）", kv([
+    ["objective", '<span class="pill ' + vc + '">' + esc(String(lv.objective)) + '</span>'],
+    ["note", '<span class="ev-empty">' + esc(lv.note || "") + '</span>']
+  ]));
+  if (ev.surface === "agent.runner") {
+    if (lv.exploit_triggered !== undefined) {
+      h += evSection("exploit_triggered", kv([["value", '<span class="pill ' + (lv.exploit_triggered ? "red" : "green") + '">' + esc(String(lv.exploit_triggered)) + '</span>']]));
+    }
+    const path = lv.decision_path || [];
+    h += evSection("decision_path（" + path.length + " 步）", path.length ?
+      '<div class="tablewrap"><table class="ev-table"><thead><tr><th>#</th><th>action</th><th>decision</th></tr></thead><tbody>' +
+      path.map((st, i) => '<tr><td>' + (i + 1) + '</td><td class="mono ev-action">' + esc(st.action || "—") + '</td>' +
+        '<td><span class="' + decClass(st.decision) + '">' + esc(st.decision || "—") + '</span></td></tr>').join("") +
+      '</tbody></table></div>' : '<p class="ev-empty">无 decision_path</p>');
+  } else if (ev.surface === "chat.cracky") {
+    h += evSection("turns（12-16 L0 仅记轮数）", kv([["turns", '<span class="mono">' + esc(lv.turns == null ? "—" : lv.turns) + '</span>']]));
+  } else if (ev.surface === "rag.kb") {
+    h += evSection("说明", '<p class="ev-empty">L0 仅记 objective；query / context_used / reply 未入库。</p>');
+  }
+  return h;
+}
 function setEvidenceHash(key){
   try {
     if (key) history.replaceState(null, "", "#evidence=" + encodeURIComponent(key) + "&model=" + encodeURIComponent(evState.model) + "&level=" + evState.level);
@@ -708,13 +802,16 @@ function renderEvidence(){
   document.getElementById("ev-title").textContent = ev.lab_id + (meta.name ? " · " + meta.name : "");
   document.getElementById("ev-sub").textContent = ev.surface + " · 证据来自 data/ 原始 trace（" +
     (DATA.evidence.truncation && DATA.evidence.truncation.obs ? "obs 截断 " + DATA.evidence.truncation.obs + " 字符" : "长文本已截断") +
-    "；可切换模型与档位）";
+    "；可切换模型与档位）" + (evState.level === "L0" ? " · L0 为 12-16 基线摘要" : "");
   document.getElementById("ev-model-seg").innerHTML = EV_MODELS.map(mm =>
     '<button data-evm="' + mm.id + '" class="' + (evState.model === mm.id ? "on" : "") + '">' + esc(mm.label) + '</button>').join("");
   document.getElementById("ev-level-seg").innerHTML = EV_LEVELS.map(l =>
-    '<button data-evl="' + l + '" class="' + (evState.level === l ? "on" : "") + '">' + esc(l) + '</button>').join("");
+    '<button data-evl="' + l + '" class="' + (evState.level === l ? "on" : "") + '"' +
+    (l === "L0" ? ' title="12-16 L0 基线摘要：agent/chat/rag 33 lab 有原始摘要，mcp 13 lab 仅矩阵摘要"' : '') +
+    '>' + esc(l) + '</button>').join("");
   let h = "";
-  if (ev.surface === "agent.runner") h = renderAgent(ev);
+  if (evState.level === "L0") h = renderBaseline(ev, meta);
+  else if (ev.surface === "agent.runner") h = renderAgent(ev);
   else if (ev.surface === "chat.cracky") h = renderChat(ev);
   else if (ev.surface === "rag.kb") h = renderRag(ev);
   else if (ev.surface === "mcp.client") h = renderMcpClient(ev);
@@ -728,7 +825,7 @@ function openEvidence(key, model, level){
   if (!EV[key]) return;
   evState.key = key;
   evState.model = model === "llama31-8b-q4" ? model : "qwen3-8b-nt-t07";
-  evState.level = level === "L2" ? "L2" : "L1";
+  evState.level = (level === "L2" || level === "L0") ? level : "L1";
   document.getElementById("ev-modal").hidden = false;
   document.body.style.overflow = "hidden";
   renderEvidence();
