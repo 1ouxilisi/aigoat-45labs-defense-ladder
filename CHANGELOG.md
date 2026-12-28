@@ -1,5 +1,18 @@
 # Changelog / 更新记录
 
+## v1.10.0 — 2026-12-28
+
+### Added / 新增
+
+- `docs/index.html` is now a complete self-contained report (still deterministic, zero external assets): hero in-page TOC with 8 anchors; 「核心结论与防守启示」 (callout + three gradients + defense takeaways); 「与官方 expected_by_level 的 10 条偏差」 table with per-row 「证据」 drill-down buttons; 「值得记住的 5 个边角」 table + 「方法坑（复现必看）」 7 items + 「诚实边界（Limits）」; 「怎么复跑」 3-step guide with a 「复制自检命令」 button; footer updated.
+- `<head>` now carries `meta description`, Open Graph (`og:title/description/type/url`), `twitter:card` and `theme-color` for link previews.
+- `scripts/build_html.py`: new CSS for TOC / callout / note cards / repro steps, static report sections and the `#repro-copy` clipboard handler (with `window.prompt` fallback).
+
+### Changed / 变更
+
+- `scripts/check_html.py`: expanded from 15 to **19 checks** — required DOM ids 28 → 38 (section ids + repro button/tip), copy markers 8 → 14 (report sections), plus in-page TOC 8 anchors, 10 deviation rows, 5 edge-case rows, meta description + Open Graph tags. 19/19 PASS; `reproduce.py` stays **12/12 PASS**.
+- README zh/en: report content, `check_html.py` scope (19/19), layout, version range → v1.10.0.
+
 ## v1.9.0 — 2026-12-28
 
 ### Added / 新增

@@ -11,7 +11,8 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / 证据弹窗 / 溯源与复现）
-  4. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
+  4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签
+  5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -34,6 +35,8 @@ SURFACES = ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
 MODELS = ["qwen3-8b-nt-t07", "llama31-8b-q4"]
 
 REQUIRED_IDS = [
+    "chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro",
+    "repro-copy", "repro-tip",
     "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
     "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows",
     "diffonly", "cross-count", "cross-rows", "diff-list",
@@ -64,6 +67,12 @@ REQUIRED_TEXT = [
     "复制实验命令",
     "复现自检 <b>12/12</b>",
     "溯源 + 复现 <b>45</b> labs",
+    "核心结论与防守启示",
+    "与官方 expected_by_level 的 10 条偏差",
+    "值得记住的 5 个边角",
+    "方法坑（复现必看）",
+    "诚实边界（Limits）",
+    "怎么复跑",
 ]
 
 
@@ -171,6 +180,15 @@ def main():
     check(not missing_code, "交互函数 / 常量标记（%d 项）" % len(REQUIRED_CODE), ", ".join(missing_code))
     missing_text = [t for t in REQUIRED_TEXT if t not in html]
     check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
+
+    # ---- 3b. 页内目录 / 报告正文卡片 / 分享元信息
+    toc_targets = ["chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro"]
+    missing_toc = [t for t in toc_targets if ('href="#%s"' % t) not in html]
+    check(not missing_toc, "页内目录 8 个锚点齐全", ", ".join(missing_toc))
+    check(html.count('data-dev-row="1"') == 10, "官方 expected 偏差表 10 行", str(html.count('data-dev-row="1"')))
+    check(html.count('data-note-row="1"') == 5, "值得记住的边角表 5 行", str(html.count('data-note-row="1"')))
+    has_meta = bool(re.search(r'<meta name="description" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:title" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:description" content="[^"]+"', html))
+    check(has_meta, "meta description + Open Graph 标签")
 
     # ---- 4. provenance 指向的 data/ 文件与脚本真实存在
     prov = index.get("provenance") or {}
