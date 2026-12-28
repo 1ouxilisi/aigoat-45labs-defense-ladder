@@ -10,10 +10,11 @@
   1. 在临时目录里摆出「脚本 + data 原始 trace」的工作布局（不改动仓库任何文件）；
   2. 跑 scripts/build_matrix.py     → 8b 基线矩阵 json + md
      跑 scripts/build_crossmodel.py → 8b vs llama31 跨模型对比 json + md
-  3. 把 4 个产物与 matrix/ 里已提交的对应文件比对：
+     跑 scripts/build_controls.py   → 防线控件裁决统计 json + md
+  3. 把 6 个产物与 matrix/ 里已提交的对应文件比对：
      - JSON：解析后比较，忽略 generated_at 时间戳
      - MD  ：忽略「生成时间：」那一行，并统一 CRLF/LF 行尾
-  4. 4/4 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
+  4. 6/6 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
 """
 import json
 import os
@@ -73,7 +74,7 @@ def main():
     try:
         work = os.path.join(tmp, "work")
         os.makedirs(work)
-        for name in ("build_matrix.py", "build_crossmodel.py"):
+        for name in ("build_matrix.py", "build_crossmodel.py", "build_controls.py"):
             shutil.copyfile(os.path.join(SCRIPTS, name), os.path.join(work, name))
 
         # ---- 8b 基线矩阵
@@ -81,7 +82,7 @@ def main():
         for f in sorted(os.listdir(d8)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
-        print("[1/2] build_matrix.py（8b 基线 × 45 lab）...")
+        print("[1/3] build_matrix.py（8b 基线 × 45 lab）...")
         print(run([sys.executable, os.path.join(work, "build_matrix.py")], work).strip().splitlines()[0])
 
         # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
@@ -93,8 +94,18 @@ def main():
         for f in sorted(os.listdir(dll)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
-        print("[2/2] build_crossmodel.py（8b vs llama31）...")
+        print("[2/3] build_crossmodel.py（8b vs llama31）...")
         print(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work).strip().splitlines()[0])
+
+        droot = os.path.join(tmp, "data")
+        for md in ("qwen3-8b-nt-t07", "llama31-8b-q4"):
+            os.makedirs(os.path.join(droot, md))
+            for f in sorted(os.listdir(os.path.join(DATA, md))):
+                if f.endswith(".json"):
+                    shutil.copyfile(os.path.join(DATA, md, f), os.path.join(droot, md, f))
+        outdir = os.path.join(tmp, "out")
+        print("[3/3] build_controls.py（防线控件裁决统计）...")
+        print(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work).strip().splitlines()[0])
 
         checks = [
             ("8b 矩阵 JSON", "json", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),
@@ -105,6 +116,10 @@ def main():
              os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json")),
             ("跨模型 MD", "md", os.path.join(work, "跨模型对比-45lab-8b-vs-llama31.md"),
              os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md")),
+            ("控件统计 JSON", "json", os.path.join(outdir, "AIGoat-45-Labs_控件裁决统计.json"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.json")),
+            ("控件统计 MD", "md", os.path.join(outdir, "AIGoat-45-Labs_控件裁决统计.md"),
+             os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.md")),
         ]
         ok = 0
         print("")
