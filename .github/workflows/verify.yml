@@ -6,13 +6,17 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Syntax-check all scripts
-        run: python3 -m py_compile scripts/*.py
+        run: python -m compileall -q scripts
       - name: Recompute matrices from raw traces and compare
-        run: python3 scripts/reproduce.py
+        run: python scripts/reproduce.py
