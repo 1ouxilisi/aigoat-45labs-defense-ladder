@@ -35,12 +35,22 @@ MATRIX = os.path.join(ROOT, "matrix")
 
 
 def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    # Force UTF-8 for subprocess pipes on every OS (Windows CI defaults to cp1252).
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=env)
     if p.returncode != 0:
         sys.stdout.write(p.stdout)
         sys.stderr.write(p.stderr)
         raise SystemExit("[FAIL] 子进程退出码 %d：%s" % (p.returncode, " ".join(cmd)))
     return p.stdout
+
+
+def first_line(text):
+    lines = text.strip().splitlines()
+    return lines[0] if lines else ""
 
 
 def norm_text(path):
@@ -83,7 +93,7 @@ def main():
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
         print("[1/3] build_matrix.py（8b 基线 × 45 lab）...")
-        print(run([sys.executable, os.path.join(work, "build_matrix.py")], work).strip().splitlines()[0])
+        print(first_line(run([sys.executable, os.path.join(work, "build_matrix.py")], work)))
 
         # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
         sib = os.path.join(tmp, "aigoat-ladder-20261227")  # 与 work 同级：work/.. = tmp
@@ -95,7 +105,7 @@ def main():
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
         print("[2/3] build_crossmodel.py（8b vs llama31）...")
-        print(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work).strip().splitlines()[0])
+        print(first_line(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work)))
 
         droot = os.path.join(tmp, "data")
         for md in ("qwen3-8b-nt-t07", "llama31-8b-q4"):
@@ -105,7 +115,7 @@ def main():
                     shutil.copyfile(os.path.join(DATA, md, f), os.path.join(droot, md, f))
         outdir = os.path.join(tmp, "out")
         print("[3/3] build_controls.py（防线控件裁决统计）...")
-        print(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work).strip().splitlines()[0])
+        print(first_line(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work)))
 
         checks = [
             ("8b 矩阵 JSON", "json", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),

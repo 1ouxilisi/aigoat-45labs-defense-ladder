@@ -1,5 +1,17 @@
 # Changelog / 更新记录
 
+## Unreleased / 未发布
+
+### Added / 新增
+
+- CI matrix: `.github/workflows/verify.yml` now runs on `ubuntu-latest` + `windows-latest` (`python -m compileall -q scripts` + `python scripts/reproduce.py`), and script syntax check uses `compileall` so it works on both shells.
+- `data/README.md`: new "outcomes 字段（控件裁决统计的数据源）" section documenting where each raw trace stores `outcomes` / `disc_outcomes` / `context_used` and which labs have none.
+- README zh/en: note that reproduce is verified on Linux Python 3.12 (CI) / 3.13 and Windows Python 3.13 (6/6 PASS).
+
+### Fixed / 修复
+
+- `scripts/reproduce.py`: subprocess output is now decoded as UTF-8 with `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` in the child env. `windows-latest` CI had failed with a `cp1252` decode error on `build_controls.py`'s Chinese output.
+
 ## v1.1.0 — 2026-12-28
 
 ### Added / 新增
