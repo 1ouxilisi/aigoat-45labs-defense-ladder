@@ -166,7 +166,8 @@ def main():
     for t in tallies.values():
         for lv in ("L1", "L2"):
             controls.update(t[lv].keys())
-    ordered = sorted(controls, key=lambda c: row_sort_key(c, [tallies[m] for m, _ in MODELS]))
+    # 排序键带控件名做 tie-break，避免 set 迭代顺序受 PYTHONHASHSEED 影响（CI 与本地需逐字节一致）
+    ordered = sorted(controls, key=lambda c: (row_sort_key(c, [tallies[m] for m, _ in MODELS]), c))
 
     L = []
     L.append("# AIGoat 45 Labs · 防线控件裁决统计（从原始 trace 聚合）")

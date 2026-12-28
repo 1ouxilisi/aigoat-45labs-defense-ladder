@@ -1,6 +1,6 @@
 # AIGoat 45 Labs · 防线控件裁决统计（从原始 trace 聚合）
 
-生成时间：2026-12-28T12:19:15
+生成时间：2026-12-28T12:20:56
 
 - 数据源：`data/qwen3-8b-nt-t07/`（8b 基线）与 `data/llama31-8b-q4/`（跨模型）的 `agent_ladder.json` / `mcp_ladder.json` / `rag_ladder.json`
 - 口径：**计数 = trace 里 `outcomes`（agent 的 `defense.outcomes`、mcp 的 `call*/turn*/tools.outcomes` 等，递归收集）出现的 (control_id, action) 事件条数**；`allow` 多只说明该控件被评估次数多，**不是拦截率**；一次调用可产生多条事件

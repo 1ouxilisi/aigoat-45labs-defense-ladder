@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-28T12:19:15",
+ "generated_at": "2026-12-28T12:20:56",
  "note": "计数 = raw trace outcomes 事件条数（allow/deny/transform/require_approval），allow 多只代表被评估多，不是拦截率；覆盖 agent.runner+mcp.client+mcp.host 共 23 lab（mcp08-1 fixture 无 outcomes）；chat 无控件级 outcomes；rag 单列上下文标记；12-28 mcp09-1 shadow_shop 补测不在 outcomes 内。",
  "models": {
   "qwen3-8b-nt-t07": {
