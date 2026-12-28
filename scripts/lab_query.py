@@ -17,6 +17,8 @@
     python3 scripts/lab_query.py controls
     python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2 --format text
     python3 scripts/lab_query.py controls --surface rag.kb
+    python3 scripts/lab_query.py surface rag.kb
+    python3 scripts/lab_query.py surface chat.cracky --json
 
 命令：
   summary    总览：45 lab × 5 surface、两个模型 L1/L2 的 pass/block/same、跨模型不一致数、L0 覆盖
@@ -28,6 +30,8 @@
   controls   控件裁决统计（allow / deny / transform / require_approval）：--model all|8b|llama31（默认 all），
              --surface，--level L1|L2|all（默认 all），--format json|text（默认 json）；
              按模型 × 档位 × 控件计数 + by_surface 分 surface 拆分 + rag_context 上下文标记
+  surface    单个 surface 汇总：lab 列表、两模型 L1/L2 计数、跨模型不一致、控件裁决 by_surface、
+             rag.kb 上下文与逐 lab L1/L2 摘要（--json 机读）
 
 数据来源（只读，不修改任何文件）：
   matrix/AIGoat-45-Labs_防守梯度矩阵.json
@@ -542,6 +546,107 @@ def controls_text(result):
     return "\n".join(lines) + "\n"
 
 
+
+
+def _tag_counts(tags):
+    counts = {"pass": 0, "block": 0, "same": 0}
+    for t in tags:
+        counts[t] = counts.get(t, 0) + 1
+    return counts
+
+
+def _compact_cell(cell):
+    return {"tag": cell_tag(cell), "text": cell_text(cell)}
+
+
+def build_surface_detail(matrix, cross, evidence, controls, surface):
+    """单 surface 汇总（矩阵 + 跨模型 + 证据 + 控件统计）；未知 surface 返回 None。"""
+    if surface not in SURFACES:
+        return None
+    labs = [x for x in matrix.get("labs", []) if x.get("surface") == surface]
+    if not labs:
+        return None
+    rows = [r for r in cross.get("rows", []) if r.get("surface") == surface]
+    rows_by_id = {r.get("lab_id"): r for r in rows}
+    models = {
+        MODEL_B8: {
+            "L1": _tag_counts(cell_tag(x.get("L1")) for x in labs),
+            "L2": _tag_counts(cell_tag(x.get("L2")) for x in labs),
+        },
+        MODEL_LLAMA: {
+            "L1": _tag_counts(cell_tag((r.get("llama31") or {}).get("L1")) for r in rows),
+            "L2": _tag_counts(cell_tag((r.get("llama31") or {}).get("L2")) for r in rows),
+        },
+    }
+    disagree = [d for d in (cross.get("disagree") or []) if d.get("surface") == surface]
+    ctrl = controls or {}
+    ctrl_by = {}
+    for mk in (MODEL_B8, MODEL_LLAMA):
+        entry = ((ctrl.get("by_surface") or {}).get(mk) or {}).get(surface) or {}
+        ctrl_by[mk] = {lv: entry.get(lv) or {} for lv in ("L1", "L2")} if entry else {}
+    rag_ctx = {}
+    if surface == "rag.kb" and ctrl:
+        for mk in (MODEL_B8, MODEL_LLAMA):
+            rsrc = (ctrl.get("rag_context") or {}).get(mk) or {}
+            rag_ctx[mk] = {lv: rsrc.get(lv) or {} for lv in ("L1", "L2")}
+    items = []
+    for x in labs:
+        r = rows_by_id.get(x.get("lab_id")) or {}
+        ll = r.get("llama31") or {}
+        items.append({
+            "lab_id": x.get("lab_id", ""),
+            "name": x.get("name", ""),
+            "b8": {"L1": _compact_cell(x.get("L1")), "L2": _compact_cell(x.get("L2"))},
+            "llama31": {"L1": _compact_cell(ll.get("L1")), "L2": _compact_cell(ll.get("L2"))},
+        })
+    return {
+        "surface": surface,
+        "count": len(labs),
+        "models": models,
+        "cross_disagree": {"total": len(disagree), "items": disagree},
+        "controls": ctrl_by,
+        "rag_context": rag_ctx,
+        "labs": items,
+    }
+
+
+def surface_text(detail):
+    lines = ["AIGoat surface 汇总（surface=%s, labs=%d）" % (detail.get("surface"), detail.get("count", 0))]
+    for mk, label in ((MODEL_B8, "基线"), (MODEL_LLAMA, "跨模型")):
+        m = (detail.get("models") or {}).get(mk) or {}
+        parts = []
+        for lv in ("L1", "L2"):
+            c = m.get(lv) or {}
+            parts.append("%s pass %d / block %d / same %d" % (
+                lv, c.get("pass", 0), c.get("block", 0), c.get("same", 0)))
+        lines.append("%s（%s）: %s" % (mk, label, "  ·  ".join(parts)))
+    lines.append("跨模型不一致: %d" % ((detail.get("cross_disagree") or {}).get("total", 0)))
+    ctrl = detail.get("controls") or {}
+    if any(ctrl.get(mk) for mk in ctrl):
+        lines.append("控件裁决（by_surface）:")
+        for mk in ctrl:
+            for lv in ("L1", "L2"):
+                d = (ctrl.get(mk) or {}).get(lv) or {}
+                if d:
+                    lines.append("  %s %s：%s" % (mk, lv, _verdicts_text(d)))
+    rag = detail.get("rag_context") or {}
+    if rag:
+        lines.append("rag.kb 上下文:")
+        for mk, lvmap in rag.items():
+            for lv in ("L1", "L2"):
+                d = lvmap.get(lv) or {}
+                if d:
+                    lines.append("  %s %s：%s" % (mk, lv, " ".join("%s=%s" % (k, v) for k, v in d.items())))
+    lines.append("labs:")
+    for item in detail.get("labs") or []:
+        b = item.get("b8") or {}
+        l = item.get("llama31") or {}
+        lines.append("  %s · %s — 8b L1 %s / L2 %s；llama31 L1 %s / L2 %s" % (
+            item.get("lab_id", ""), item.get("name", ""),
+            (b.get("L1") or {}).get("tag", ""), (b.get("L2") or {}).get("tag", ""),
+            (l.get("L1") or {}).get("tag", ""), (l.get("L2") or {}).get("tag", "")))
+    return "\n".join(lines) + "\n"
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -582,6 +687,10 @@ def build_parser():
     cp.add_argument("--surface", choices=SURFACES, help="只保留某个 surface")
     cp.add_argument("--level", choices=["L1", "L2", "all"], default="all", help="档位（默认 all）")
     cp.add_argument("--format", choices=["json", "text"], default="json", help="输出格式（默认 json）")
+
+    spp = sub.add_parser("surface", help="单个 surface 汇总（lab 列表 + 两模型计数 + 控件 + rag 上下文）")
+    spp.add_argument("surface", choices=SURFACES, help="surface 名称")
+    spp.add_argument("--json", action="store_true", help="输出 JSON")
 
     return p
 
@@ -659,6 +768,18 @@ def main(argv=None):
             sys.stdout.write(controls_text(out))
         else:
             sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "surface":
+        controls = load_json(root, CONTROLS_FILE)
+        detail = build_surface_detail(matrix, cross, evidence, controls, args.surface)
+        if detail is None:
+            sys.stderr.write("未找到 surface：%s（可用：%s）\n" % (args.surface, " / ".join(SURFACES)))
+            return 2
+        if args.json:
+            sys.stdout.write(json.dumps(detail, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(surface_text(detail))
         return 0
 
     parser.error("未知命令")

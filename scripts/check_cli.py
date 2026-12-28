@@ -6,7 +6,7 @@
     python3 scripts/check_cli.py
     python scripts\\check_cli.py
 
-检查 lab_query.py 的 summary / list / show / evidence / controls 五个子命令与
+检查 lab_query.py 的 summary / list / show / evidence / controls / surface 六个子命令与
 matrix/ 下已提交 JSON 的一致性：
   - summary 数字 = 矩阵 / 跨模型 / 证据索引独立重算结果；
   - list 过滤（surface / level / status / model / q / diff）逐行等于独立重算；
@@ -15,6 +15,8 @@ matrix/ 下已提交 JSON 的一致性：
   - evidence 与证据索引逐字段相等，无原始证据（mcp L0）时返回非零；
   - controls 默认 / model·surface·level 过滤 / text 摘要 / 非法参数 / 确定性与
     matrix/AIGoat-45-Labs_控件裁决统计.json 一致；
+  - surface 各 surface 的计数 / 跨模型不一致 / by_surface 控件 / rag.kb 上下文 /
+    text 摘要 / 非法参数 / 确定性与矩阵·跨模型·控件统计一致；
   - 非法参数 / 未知 lab 返回非零；输出确定性、不含 generated_at。
 
 退出码 0 = 全部通过；1 = 有失败项。
@@ -358,6 +360,71 @@ def main():
     c.check(p1.returncode == 2 and p2.returncode == 2 and p3.returncode == 2
             and p1.stdout == "" and p2.stdout == "" and p3.stdout == "",
             "controls 非法参数：--surface / --level / --model exit 2", (p1.returncode, p2.returncode, p3.returncode))
+
+    # ---- surface
+    ct_rag = jrun("controls", "--surface", "rag.kb", "--level", "L1")
+    sd = jrun("surface", "rag.kb", "--json")
+    rag = ctrl.get("rag_context") or {}
+    rag_labs = [x for x in labs if x.get("surface") == "rag.kb"]
+    c.check(sd.get("surface") == "rag.kb" and sd.get("count") == len(rag_labs) == 9
+            and sd.get("models", {}).get(MODEL_B8, {}).get("L1", {}).get("pass") == 6
+            and sd.get("models", {}).get(MODEL_B8, {}).get("L1", {}).get("block") == 3
+            and sd.get("models", {}).get(MODEL_LLAMA, {}).get("L2", {}).get("pass") == 0
+            and sd.get("cross_disagree") == {"total": 0, "items": []}
+            and sd.get("rag_context") == rag
+            and sd.get("controls") == {MODEL_B8: {}, MODEL_LLAMA: {}}
+            and len(sd.get("labs") or []) == 9
+            and all(set(x["b8"].keys()) == {"L1", "L2"} and set(x["llama31"].keys()) == {"L1", "L2"}
+                    for x in sd.get("labs") or []),
+            "surface rag.kb：count 9 / 两模型计数 / cross 0 / rag_context = 原始统计 / 逐 lab L1·L2",
+            (sd.get("count"), sd.get("models")))
+
+    sd_chat = jrun("surface", "chat.cracky", "--json")
+    chat_rows = [r for r in crows if r.get("surface") == "chat.cracky"]
+    chat_ll_p2 = sum(1 for r in chat_rows if tag_of((r.get("llama31") or {}).get("L2")) == "pass")
+    c.check(sd_chat.get("count") == 12
+            and sd_chat.get("cross_disagree", {}).get("total") == 6
+            and len(sd_chat.get("cross_disagree", {}).get("items") or []) == 6
+            and all(x.get("surface") == "chat.cracky" for x in sd_chat["cross_disagree"]["items"])
+            and sd_chat.get("models", {}).get(MODEL_B8, {}).get("L1") == {"pass": 9, "block": 3, "same": 0}
+            and sd_chat.get("models", {}).get(MODEL_LLAMA, {}).get("L2", {}).get("pass") == chat_ll_p2 == 3
+            and sd_chat.get("rag_context") == {}
+            and sd_chat.get("controls") == {MODEL_B8: {}, MODEL_LLAMA: {}},
+            "surface chat.cracky：count 12 / 跨模型不一致 6 条 / llama L2 pass 3 / 无 controls 与 rag_context",
+            (sd_chat.get("count"), sd_chat.get("cross_disagree", {}).get("total")))
+
+    sd_ag = jrun("surface", "agent.runner", "--json")
+    raw_ag = ctrl.get("by_surface") or {}
+    exp_ag_ctrl = {mk: raw_ag[mk]["agent.runner"] for mk in (MODEL_B8, MODEL_LLAMA)}
+    c.check(sd_ag.get("count") == 11 and sd_ag.get("controls") == exp_ag_ctrl
+            and sd_ag.get("rag_context") == {}
+            and sd_ag.get("cross_disagree") == {"total": 0, "items": []},
+            "surface agent.runner：count 11 / controls.by_surface 等于原始统计", sd_ag.get("controls"))
+
+    p = run("surface", "rag.kb")
+    slines = p.stdout.splitlines()
+    c.check(p.returncode == 0 and slines[0] == "AIGoat surface 汇总（surface=rag.kb, labs=9）"
+            and any("qwen3-8b-nt-t07（基线）" in ln and "L1 pass 6 / block 3 / same 0" in ln for ln in slines)
+            and "rag.kb 上下文:" in slines and "控件裁决（by_surface）:" not in slines
+            and "labs:" in slines and sum(1 for ln in slines if ln.startswith("  llm")) == 9,
+            "surface rag.kb 文本：标题 / 计数 / rag 上下文 / 9 行 lab 列表", slines[:3])
+
+    p = run("surface", "chat.cracky")
+    tlines = p.stdout.splitlines()
+    c.check(p.returncode == 0 and tlines[0] == "AIGoat surface 汇总（surface=chat.cracky, labs=12）"
+            and "跨模型不一致: 6" in tlines
+            and "rag.kb 上下文:" not in p.stdout and "控件裁决（by_surface）:" not in p.stdout
+            and sum(1 for ln in tlines if ln.startswith("  llm")) == 12,
+            "surface chat.cracky 文本：跨模型不一致 6 / 无 rag·控件段 / 12 行 lab 列表", tlines[:3])
+
+    a = run("surface", "agent.runner", "--json").stdout
+    b = run("surface", "agent.runner", "--json").stdout
+    c.check(a == b and "generated_at" not in a,
+            "surface 输出确定性：两次运行一致且无 generated_at")
+
+    p = run("surface", "bogus")
+    c.check(p.returncode == 2 and p.stdout == "" and "invalid choice" in p.stderr,
+            "surface 非法参数：unknown surface exit 2", (p.returncode, p.stderr.strip()[:80]))
 
     # ---- invalid args
     p1 = run("list", "--surface", "bogus")

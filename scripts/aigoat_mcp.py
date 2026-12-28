@@ -23,17 +23,18 @@
   completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
-工具（5 个，均为只读）：
+工具（6 个，均为只读）：
   aigoat_summary   总览统计（45 lab / 5 surface / 两模型 L1·L2 / 6 条跨模型不一致 / L0 覆盖）
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
   aigoat_evidence  某 lab × 模型 × 档位的原始证据 JSON（含 supplement 如存在）
   aigoat_controls  控件裁决统计（allow/deny/transform/require_approval，按 model / surface / level 过滤；json|text）
+  aigoat_surface   单 surface 汇总（lab 列表、两模型 L1/L2 计数、跨模型不一致、by_surface 控件、rag.kb 上下文；json|text）
   每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
   openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
   （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
 
-资源（Resources，10 个静态资源 + 1 个 lab 模板，只读）：
+资源（Resources，10 个静态资源 + 2 个动态模板，只读）：
   aigoat://dataset/summary             总览统计（application/json，同 aigoat_summary format=json）
   aigoat://dataset/matrix              45 lab 防守梯度矩阵原始 JSON
   aigoat://dataset/crossmodel          8b vs llama31 跨模型对比原始 JSON
@@ -45,6 +46,7 @@
   aigoat://overview/defense-ladder     防守梯度一页总览 Markdown（text/markdown）
   aigoat://chart/defense-ladder        防守梯度 SVG 总图（image/svg+xml）
   aigoat://lab/{lab_id}                单 lab 详情模板（application/json，同 aigoat_show format=json）
+  aigoat://surface/{surface}           单 surface 汇总模板（application/json，同 aigoat_surface format=json）
 
 提示词（Prompts，prompts/list + prompts/get）：
   defense_ladder_brief   45 lab 防守梯度简报（可选参数 surface）
@@ -55,6 +57,7 @@
 参数自动补全（Completions，completion/complete）：
   ref/prompt   defense_ladder_brief / l1_bypass_review 的 surface 枚举；l1_bypass_review 的 model（8b / llama31）
   ref/resource aigoat://lab/{lab_id} 模板的 lab_id（45 个，按 value 前缀不区分大小写过滤）
+  ref/resource aigoat://surface/{surface} 模板的 surface（5 个，按 value 前缀不区分大小写过滤）
 
 实现直接复用 scripts/lab_query.py 的查询函数，保证 MCP 与 CLI 输出逐字段一致；不写文件、不联网。
 """
@@ -77,7 +80,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.22.0"
+SERVER_VERSION = "1.23.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -212,6 +215,20 @@ CONTROLS_OUTPUT_SCHEMA = {
     "required": ["model", "surface", "level", "note", "models", "by_surface", "rag_context"],
 }
 
+SURFACE_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "surface": {"type": "string", "enum": list(lq.SURFACES)},
+        "count": {"type": "integer"},
+        "models": {"type": "object"},
+        "cross_disagree": {"type": "object"},
+        "controls": {"type": "object"},
+        "rag_context": {"type": "object"},
+        "labs": {"type": "array", "items": {"type": "object"}},
+    },
+    "required": ["surface", "count", "models", "cross_disagree", "controls", "rag_context", "labs"],
+}
+
 TOOLS = [
     {
         "name": "aigoat_summary",
@@ -323,6 +340,27 @@ TOOLS = [
         },
         "outputSchema": CONTROLS_OUTPUT_SCHEMA,
     },
+    {
+        "name": "aigoat_surface",
+        "description": "按 surface（agent.runner / chat.cracky / rag.kb / mcp.client / mcp.host）汇总：lab 数、两模型 L1/L2 pass·block·same、跨模型不一致、控件裁决 by_surface、rag.kb 上下文标记与逐 lab L1/L2 摘要；format=json|text。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "surface": {"type": "string", "enum": list(lq.SURFACES),
+                            "description": "surface 名称（必填）"},
+                "format": {"type": "string", "enum": ["json", "text"], "default": "json",
+                           "description": "输出格式（默认 json）"},
+            },
+            "required": ["surface"],
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "AIGoat 单 surface 汇总",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": SURFACE_OUTPUT_SCHEMA,
+    },
 ]
 
 ALLOWED_ARGS = {
@@ -331,6 +369,7 @@ ALLOWED_ARGS = {
     "aigoat_show": {"lab_id", "format"},
     "aigoat_evidence": {"lab_id", "model", "level"},
     "aigoat_controls": {"model", "surface", "level", "format"},
+    "aigoat_surface": {"surface", "format"},
 }
 
 RESOURCES = [
@@ -429,8 +468,15 @@ RESOURCE_TEMPLATES = [
         "description": "单个 lab 的完整对照：两模型 L0/L1/L2、官方 expected、跨模型不一致 review、补测清单（同 aigoat_show format=json）。",
         "mimeType": "application/json",
     },
+    {
+        "uriTemplate": "aigoat://surface/{surface}",
+        "name": "surface-detail",
+        "description": "单个 surface 汇总：lab 数、两模型 L1/L2 计数、跨模型不一致、控件裁决 by_surface、rag.kb 上下文与逐 lab L1/L2 摘要（同 aigoat_surface format=json）。",
+        "mimeType": "application/json",
+    },
 ]
 LAB_RESOURCE_PREFIX = "aigoat://lab/"
+SURFACE_RESOURCE_PREFIX = "aigoat://surface/"
 
 
 class ResourceNotFound(Exception):
@@ -480,7 +526,15 @@ def read_resource(data, uri):
         if detail is None:
             raise ResourceNotFound("未找到 lab：%s（矩阵共 %d 个 lab）" % (lab_id, len(matrix.get("labs", []))))
         return _resource_payload(uri, detail)
-    raise ResourceNotFound("未知资源：%s（可用：%s 或 aigoat://lab/{lab_id}）" % (
+    if uri.startswith(SURFACE_RESOURCE_PREFIX):
+        surface = uri[len(SURFACE_RESOURCE_PREFIX):]
+        if not surface or "/" in surface or surface not in lq.SURFACES:
+            raise ResourceNotFound("无效或未知 surface URI：%s（可用：%s）" % (uri, " / ".join(lq.SURFACES)))
+        detail = lq.build_surface_detail(matrix, cross, evidence, extras.get("controls"), surface)
+        if detail is None:
+            raise ResourceNotFound("未找到 surface：%s" % surface)
+        return _resource_payload(uri, detail)
+    raise ResourceNotFound("未知资源：%s（可用：%s 或 aigoat://lab/{lab_id} / aigoat://surface/{surface}）" % (
         uri, " / ".join(r["uri"] for r in RESOURCES)))
 
 
@@ -657,12 +711,34 @@ def call_controls(args, data):
     return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
 
 
+def call_surface(args, data):
+    err = _check_args("aigoat_surface", args)
+    if err:
+        return tool_error(err)
+    try:
+        surface = _enum_arg(args, "surface", lq.SURFACES)
+        fmt = _enum_arg(args, "format", ["json", "text"], "json")
+    except ValueError as e:
+        return tool_error(str(e))
+    if surface is None:
+        return tool_error("缺少必需参数 surface（可用：%s）" % " / ".join(lq.SURFACES))
+    matrix, cross, evidence = data[:3]
+    extras = data[3] if len(data) > 3 else {}
+    detail = lq.build_surface_detail(matrix, cross, evidence, extras.get("controls"), surface)
+    if detail is None:
+        return tool_error("未找到 surface：%s" % surface)
+    if fmt == "text":
+        return tool_ok(lq.surface_text(detail), detail)
+    return tool_ok(json.dumps(detail, ensure_ascii=False, indent=2) + "\n", detail)
+
+
 CALLERS = {
     "aigoat_summary": call_summary,
     "aigoat_list": call_list,
     "aigoat_show": call_show,
     "aigoat_evidence": call_evidence,
     "aigoat_controls": call_controls,
+    "aigoat_surface": call_surface,
 }
 
 PROMPTS = [
@@ -949,7 +1025,10 @@ def build_prompt(data, name, args):
 
 COMPLETION_LIMIT = 100
 MODEL_COMPLETIONS = ["8b", "llama31"]
-RESOURCE_COMPLETION_ARGS = {"aigoat://lab/{lab_id}": ("lab_id",)}
+RESOURCE_COMPLETION_ARGS = {
+    "aigoat://lab/{lab_id}": ("lab_id",),
+    "aigoat://surface/{surface}": ("surface",),
+}
 
 
 class CompletionError(Exception):
@@ -979,6 +1058,8 @@ def _completion_values(data, ref_type, ref_name, arg_name):
         if arg_name not in allowed:
             raise CompletionError("资源模板 %s 不支持参数 %s（可用：%s）" % (
                 ref_name, arg_name, ", ".join(allowed)))
+        if ref_name == "aigoat://surface/{surface}":
+            return list(lq.SURFACES)
         matrix = data[0]
         return sorted(x.get("lab_id", "") for x in matrix.get("labs", []) if x.get("lab_id"))
     raise CompletionError("ref.type 必须是 ref/prompt 或 ref/resource")
@@ -1061,10 +1142,10 @@ def handle_message(msg, data):
                              "completions": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
-                            "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls 下钻；"
+                            "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface 下钻；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|controls|evidence-index、"
                             "aigoat://report/defense-ladder|crossmodel|mcp09-1-correction、aigoat://overview/defense-ladder、"
-                            "aigoat://chart/defense-ladder 与 aigoat://lab/{lab_id}，"
+                            "aigoat://chart/defense-ladder、aigoat://lab/{lab_id} 与 aigoat://surface/{surface}，"
                             "或用 prompts（defense_ladder_brief / l1_bypass_review / cross_model_review / mcp_supplement_audit）获取结构化分析提示词；"
                             "prompt 参数与 aigoat://lab/{lab_id} 的 lab_id 可用 completion/complete 自动补全。"
                             "每个工具都带 annotations 与 outputSchema，成功调用的 structuredContent 严格符合 outputSchema。",

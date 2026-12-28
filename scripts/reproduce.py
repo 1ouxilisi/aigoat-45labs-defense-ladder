@@ -268,7 +268,7 @@ def main():
             ok += 1 if passed else 0
             print("%-18s %-6s %s" % (label, "PASS" if passed else "FAIL", os.path.relpath(old_p, ROOT)))
         print("")
-        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致；第 9 项：证据索引 JSON 忽略 generated_at；第 10 项：HTML 报告逐字符一致；第 11 项：数据完整性 + SHA256 清单；第 12 项：HTML 页面结构 + 数据一致性静态校验；第 13 项：命令行查询 lab_query.py（summary / list / show / evidence / controls）与数据一致；第 14 项：MCP stdio 服务 aigoat_mcp.py 与 CLI 输出一致）" % (ok, len(checks)))
+        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致；第 9 项：证据索引 JSON 忽略 generated_at；第 10 项：HTML 报告逐字符一致；第 11 项：数据完整性 + SHA256 清单；第 12 项：HTML 页面结构 + 数据一致性静态校验；第 13 项：命令行查询 lab_query.py（summary / list / show / evidence / controls / surface）与数据一致；第 14 项：MCP stdio 服务 aigoat_mcp.py 与 CLI 输出一致）" % (ok, len(checks)))
         return 0 if ok == len(checks) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

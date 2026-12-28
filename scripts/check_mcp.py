@@ -8,18 +8,18 @@
 
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
-  - tools/list：5 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls）与 inputSchema
-  - 工具注解与结构化输出：4 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
+  - tools/list：6 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface）与 inputSchema
+  - 工具注解与结构化输出：6 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
     idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
-    成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence 与 text 同源，
+    成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence / controls / surface 与 text 同源，
     且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
   - resources：initialize capabilities、resources/list（10 静态资源：5 JSON + 4 Markdown + 1 SVG）、
-    resources/templates/list（lab 模板）、resources/read 逐字段等于 matrix/ 原始 JSON / report·overview·chart 文件原文 /
+    resources/templates/list（lab + surface 两个模板）、resources/read 逐字段等于 matrix/ 原始 JSON / report·overview·chart 文件原文 /
     CLI 输出、未知资源 -32002、缺参 -32602
   - prompts：initialize capabilities、prompts/list（4 个提示词与参数 schema）、prompts/get 内容与过滤、
     未知 prompt / 未知参数 / 非法枚举 / 非字符串参数 → -32602
   - completions：initialize capabilities、completion/complete 对 prompt 参数（surface / model）与
-    资源模板 lab_id 的前缀补全（含大小写与空值）、非法 ref / argument / context → -32602
+    资源模板 lab_id / surface 的前缀补全（含大小写与空值）、非法 ref / argument / context → -32602
   - HTTP transport：--http 启动 Streamable HTTP（POST /mcp，application/json）：initialize、通知 202、
     tools/call 与 prompts/get 与 completion/complete 和 stdio 结果逐字段等价、批量请求、JSON-RPC 错误仍 200、
     非法 JSON 400、非法 MCP-Protocol-Version 400、错误 Content-Type 415、非对象 JSON 400、
@@ -27,7 +27,7 @@
   - HTTP hardening：Origin 白名单（evil / null 403，127.0.0.1 / localhost 同源放行，无 Origin 放行）、
     --http-token 与 AIGOAT_MCP_TOKEN 两种 Bearer 鉴权（缺失/错误 401 + WWW-Authenticate: Bearer + -32001，
     正确 200；启动日志不回显 token）
-  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
+  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
   - JSON-RPC 错误：-32601 未知方法、-32602 非法 params、-32700 非法 JSON、-32600 非法请求
@@ -126,6 +126,12 @@ def main():
     id_err_ctrl_model = tool("aigoat_controls", {"model": "gpt-4"}, rid=44)
     id_err_ctrl_arg = tool("aigoat_controls", {"bogus": 1}, rid=64)
     id_err_ctrl_level = tool("aigoat_controls", {"level": "L9"}, rid=65)
+    id_surf_default = tool("aigoat_surface", {"surface": "rag.kb"}, rid=66)
+    id_surf_text = tool("aigoat_surface", {"surface": "chat.cracky", "format": "text"}, rid=67)
+    id_surf_ag = tool("aigoat_surface", {"surface": "agent.runner"}, rid=68)
+    id_err_surf_missing = tool("aigoat_surface", {}, rid=69)
+    id_err_surf_bogus = tool("aigoat_surface", {"surface": "bogus"}, rid=86)
+    id_err_surf_arg = tool("aigoat_surface", {"surface": "rag.kb", "bogus": 1}, rid=87)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
     # resources
@@ -148,6 +154,10 @@ def main():
     id_res_missing_uri = add("resources/read", {}, rid=60)
     id_res_bad_uri = add("resources/read", {"uri": 123}, rid=61)
     id_res_subscribe = add("resources/subscribe", {"uri": "aigoat://dataset/summary"}, rid=62)
+    id_res_surf_rag = add("resources/read", {"uri": "aigoat://surface/rag.kb"}, rid=88)
+    id_res_surf_chat = add("resources/read", {"uri": "aigoat://surface/chat.cracky"}, rid=89)
+    id_res_surf_missing = add("resources/read", {"uri": "aigoat://surface/nope"}, rid=113)
+    id_res_surf_empty = add("resources/read", {"uri": "aigoat://surface/"}, rid=114)
     # prompts
     id_prompts = add("prompts/list", rid=70)
     id_p_brief = add("prompts/get", {"name": "defense_ladder_brief"}, rid=71)
@@ -167,6 +177,7 @@ def main():
     id_p_args_nonobj = add("prompts/get", {"name": "cross_model_review", "arguments": []}, rid=85)
     # completions
     lab_tpl = "aigoat://lab/{lab_id}"
+    surf_tpl = "aigoat://surface/{surface}"
     def comp(ref, argument, rid=None, context=None, notification=False):
         params = {"ref": ref, "argument": argument}
         if context is not None:
@@ -196,6 +207,10 @@ def main():
     id_c_err_ctx = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=110, context="x")
     id_c_err_ctxargs = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=111, context={"arguments": []})
     id_c_err_ctxval = comp({"type": "ref/prompt", "name": "l1_bypass_review"}, {"name": "surface", "value": ""}, rid=112, context={"arguments": {"surface": 5}})
+    id_c_surf_res_r = comp({"type": "ref/resource", "uri": surf_tpl}, {"name": "surface", "value": "r"}, rid=115)
+    id_c_surf_res_empty = comp({"type": "ref/resource", "uri": surf_tpl}, {"name": "surface", "value": ""}, rid=116)
+    id_c_surf_res_upper = comp({"type": "ref/resource", "uri": surf_tpl}, {"name": "surface", "value": "M"}, rid=117)
+    id_c_err_surf_rarg = comp({"type": "ref/resource", "uri": surf_tpl}, {"name": "lab_id", "value": "m"}, rid=118)
     # invalid JSON / invalid request interleaved, then still alive
     raw("{not json")
     id_invalid_req = add("ping", rid=None)  # placeholder replaced below
@@ -311,7 +326,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.22.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.23.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -321,8 +336,8 @@ def main():
           "notifications/initialized 不产生响应；ping 返回 {}", res(2))
     tools = result(4).get("tools") or []
     names = [t.get("name") for t in tools]
-    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls"],
-          "tools/list 返回 5 个工具且顺序正确", names)
+    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface"],
+          "tools/list 返回 6 个工具且顺序正确", names)
     by_name = {t.get("name"): t for t in tools}
     sch_sum = ((by_name.get("aigoat_summary") or {}).get("inputSchema") or {})
     sch_list = ((by_name.get("aigoat_list") or {}).get("inputSchema") or {})
@@ -351,6 +366,18 @@ def main():
         {"model": cprops.get("model"), "surface": cprops.get("surface"), "level": cprops.get("level")},
     )
 
+    surf_sch = ((by_name.get("aigoat_surface") or {}).get("inputSchema") or {})
+    sprops = surf_sch.get("properties") or {}
+    check(
+        surf_sch.get("type") == "object" and surf_sch.get("additionalProperties") is False
+        and surf_sch.get("required") == ["surface"]
+        and sprops.get("surface", {}).get("enum") == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+        and sprops.get("format", {}).get("enum") == ["json", "text"]
+        and sprops.get("format", {}).get("default") == "json",
+        "aigoat_surface inputSchema：required surface 枚举 5 个 + format json|text 默认 json + additionalProperties=false",
+        surf_sch,
+    )
+
     def validates(tool_name, structured):
         sch = (by_name.get(tool_name) or {}).get("outputSchema")
         return _validate(sch, structured)
@@ -358,16 +385,16 @@ def main():
     anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
     check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
               and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
-          "tools/list annotations：5 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+          "tools/list annotations：6 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
     titles = [anns[n].get("title") for n in names]
-    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 5,
-          "tools/list annotations.title：5 个工具均有唯一中文标题", titles)
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 6,
+          "tools/list annotations.title：6 个工具均有唯一中文标题", titles)
     out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
     check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
               and isinstance(s.get("required"), list)
               and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
               for s in out_schemas.values()),
-          "tools/list outputSchema：5 个工具均声明 object schema 且 required ⊂ properties",
+          "tools/list outputSchema：6 个工具均声明 object schema 且 required ⊂ properties",
           {k: list(v.keys()) for k, v in out_schemas.items()})
 
     # ---- summary
@@ -581,6 +608,50 @@ def main():
           "aigoat_controls 错误路径：非法 model / 未知参数 / 非法 level → isError",
           [text_of(44)[:40], text_of(64)[:40], text_of(65)[:40]])
 
+    # ---- surface
+    sc_s66 = result(66).get("structuredContent") or {}
+    try:
+        s66 = json.loads(text_of(66))
+    except Exception:
+        s66 = None
+    cp = cli("surface", "rag.kb", "--json")
+    raw_rag = raw_controls.get("rag_context") or {}
+    check(s66 == sc_s66 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc_s66.get("surface") == "rag.kb" and sc_s66.get("count") == 9
+          and (sc_s66.get("models") or {}).get("qwen3-8b-nt-t07", {}).get("L1") == {"pass": 6, "block": 3, "same": 0}
+          and (sc_s66.get("models") or {}).get("llama31-8b-q4", {}).get("L2") == {"pass": 0, "block": 9, "same": 0}
+          and sc_s66.get("cross_disagree") == {"total": 0, "items": []}
+          and sc_s66.get("controls") == {"qwen3-8b-nt-t07": {}, "llama31-8b-q4": {}}
+          and sc_s66.get("rag_context") == raw_rag
+          and len(sc_s66.get("labs") or []) == 9,
+          "aigoat_surface 默认 surface=rag.kb（json）：与 CLI surface --json 一致，rag_context 等于原始统计",
+          list(sc_s66.keys()) if sc_s66 else result(66))
+    sc_s67 = result(67).get("structuredContent") or {}
+    cp = cli("surface", "chat.cracky")
+    check(text_of(67) == cp.stdout and sc_s67.get("surface") == "chat.cracky" and sc_s67.get("count") == 12
+          and (sc_s67.get("cross_disagree") or {}).get("total") == 6
+          and len((sc_s67.get("cross_disagree") or {}).get("items") or []) == 6
+          and (sc_s67.get("models") or {}).get("llama31-8b-q4", {}).get("L2", {}).get("pass") == 3
+          and sc_s67.get("rag_context") == {}
+          and sc_s67.get("controls") == {"qwen3-8b-nt-t07": {}, "llama31-8b-q4": {}},
+          "aigoat_surface surface=chat.cracky format=text：文本与 CLI 逐字符一致，structuredContent 含 6 条不一致",
+          text_of(67)[:140])
+    sc_s68 = result(68).get("structuredContent") or {}
+    raw_bs = raw_controls.get("by_surface") or {}
+    exp_s68_ctrl = {mk: raw_bs[mk]["agent.runner"] for mk in ("qwen3-8b-nt-t07", "llama31-8b-q4")}
+    check(sc_s68.get("surface") == "agent.runner" and sc_s68.get("count") == 11
+          and sc_s68.get("controls") == exp_s68_ctrl and sc_s68.get("rag_context") == {}
+          and sc_s68.get("cross_disagree") == {"total": 0, "items": []},
+          "aigoat_surface surface=agent.runner：controls.by_surface 等于原始统计，无 rag_context",
+          sc_s68.get("controls"))
+    errs_s = (validates("aigoat_surface", sc_s66) + validates("aigoat_surface", sc_s67)
+              + validates("aigoat_surface", sc_s68))
+    check(not errs_s, "aigoat_surface structuredContent（rag.kb / chat.cracky / agent.runner）符合 outputSchema", errs_s[:5])
+    check(is_err(69) and "surface" in text_of(69) and is_err(86) and "surface" in text_of(86)
+          and is_err(87) and "未知参数" in text_of(87),
+          "aigoat_surface 错误路径：缺 surface / 非法 surface / 未知参数 → isError",
+          [text_of(69)[:40], text_of(86)[:40], text_of(87)[:40]])
+
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
     check(is_err(31) and "status" in text_of(31), "aigoat_list diff=true + status → isError", text_of(31))
@@ -589,7 +660,7 @@ def main():
     check(is_err(34) and "未知参数" in text_of(34), "aigoat_summary 未知参数 → isError", text_of(34))
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
-    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65)
+    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65, 69, 86, 87)
     check(all(is_err(rid) and "structuredContent" not in result(rid) for rid in err_ids),
           "isError 工具结果不携带 structuredContent（仅成功结果返回）",
           [rid for rid in err_ids if "structuredContent" in result(rid)])
@@ -621,10 +692,12 @@ def main():
     )
     rtpl = result(51).get("resourceTemplates") or []
     check(
-        len(rtpl) == 1 and rtpl[0].get("uriTemplate") == "aigoat://lab/{lab_id}"
-        and rtpl[0].get("name") == "lab-detail" and rtpl[0].get("mimeType") == "application/json"
-        and bool(rtpl[0].get("description")),
-        "resources/templates/list 返回 aigoat://lab/{lab_id} 模板", rtpl,
+        len(rtpl) == 2
+        and [t.get("uriTemplate") for t in rtpl] == ["aigoat://lab/{lab_id}", "aigoat://surface/{surface}"]
+        and [t.get("name") for t in rtpl] == ["lab-detail", "surface-detail"]
+        and [t.get("mimeType") for t in rtpl] == ["application/json", "application/json"]
+        and all(bool(t.get("description")) for t in rtpl),
+        "resources/templates/list 返回 lab 与 surface 两个模板（顺序、名称、mimeType、描述正确）", rtpl,
     )
 
     def res_payload(rid, expected_uri):
@@ -711,6 +784,26 @@ def main():
     check(lab2_obj == json.loads(cp.stdout) and lab2_obj.get("surface") == "chat.cracky",
           "resources/read aigoat://lab/llm03-3 与 CLI show --json 一致（chat.cracky）",
           lab2_c if lab2_c else result(57))
+
+    cp = cli("surface", "rag.kb", "--json")
+    surf_obj, surf_c = res_payload(88, "aigoat://surface/rag.kb")
+    check(surf_obj == json.loads(cp.stdout) and surf_obj.get("surface") == "rag.kb"
+          and surf_obj.get("count") == 9 and (surf_obj.get("rag_context") or {}) == raw_rag,
+          "resources/read aigoat://surface/rag.kb 与 CLI surface --json 一致（含 rag_context）",
+          surf_c if surf_c else result(88))
+
+    cp = cli("surface", "chat.cracky", "--json")
+    surf2_obj, surf2_c = res_payload(89, "aigoat://surface/chat.cracky")
+    check(surf2_obj == json.loads(cp.stdout) and surf2_obj.get("surface") == "chat.cracky"
+          and (surf2_obj.get("cross_disagree") or {}).get("total") == 6,
+          "resources/read aigoat://surface/chat.cracky 与 CLI surface --json 一致（6 条不一致）",
+          surf2_c if surf2_c else result(89))
+
+    e_surf_missing = res(113).get("error") or {}
+    e_surf_empty = res(114).get("error") or {}
+    check(e_surf_missing.get("code") == -32002 and "surface" in e_surf_missing.get("message", "")
+          and e_surf_empty.get("code") == -32002 and "surface" in e_surf_empty.get("message", ""),
+          "resources/read 模板未知 / 空 surface → -32002 + 明确提示", [res(113), res(114)])
 
     e_unknown = res(58).get("error") or {}
     check(e_unknown.get("code") == -32002 and "未知资源" in e_unknown.get("message", ""),
@@ -898,6 +991,13 @@ def main():
           "completion/complete 资源模板 lab_id 空值 → 45 个 lab（排序去重）", {"n": len(cval(95) or [])})
     check(cval(96) == llm03_labs and len(llm03_labs) == 3,
           "completion/complete 资源模板 lab_id 前缀 LLM03（不区分大小写）→ llm03-1/2/3", res(96))
+    check(cval(115) == ["rag.kb"] and completion_obj(115).get("total") == 1,
+          "completion/complete surface 模板前缀 r → rag.kb", res(115))
+    check(cval(116) == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+          and completion_obj(116).get("total") == 5 and completion_obj(116).get("hasMore") is False,
+          "completion/complete surface 模板空值 → 5 个 surface 全量（固定顺序）", res(116))
+    check(cval(117) == ["mcp.client", "mcp.host"] and completion_obj(117).get("total") == 2,
+          "completion/complete surface 模板前缀 M（不区分大小写）→ mcp.client / mcp.host", res(117))
 
     e97 = res(97).get("error") or {}
     e98 = res(98).get("error") or {}
@@ -923,8 +1023,10 @@ def main():
     check(e104.get("code") == -32602 and "未知资源模板" in e104.get("message", ""),
           "completion/complete 非模板资源 uri → -32602（未知资源模板）", res(104))
     e105 = res(105).get("error") or {}
-    check(e105.get("code") == -32602 and "不支持参数" in e105.get("message", ""),
-          "completion/complete 资源模板不支持的参数 → -32602", res(105))
+    e118 = res(118).get("error") or {}
+    check(e105.get("code") == -32602 and "不支持参数" in e105.get("message", "")
+          and e118.get("code") == -32602 and "不支持参数" in e118.get("message", ""),
+          "completion/complete 资源模板（lab / surface）不支持的参数 → -32602", [res(105), res(118)])
     errs_arg = [res(i).get("error") or {} for i in (106, 107, 108, 109)]
     check(all(e.get("code") == -32602 for e in errs_arg)
           and "argument" in errs_arg[0].get("message", "")
@@ -1022,7 +1124,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.22.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.23.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

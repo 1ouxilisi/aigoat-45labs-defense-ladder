@@ -1,5 +1,24 @@
 # Changelog / 更新记录
 
+## v1.23.0 — 2026-12-28
+
+### Added / 新增
+
+- **Per-surface summary in `scripts/lab_query.py`**: new sixth subcommand `surface <surface> [--json]`.
+  - Output object (`build_surface_detail`): `{surface, count, models, cross_disagree, controls, rag_context, labs}` — per-surface lab count, both models' L1/L2 pass/block/same counts, surface-filtered cross-model disagreements, `controls.by_surface` slice, `rag.kb` context flags, and per-lab L1/L2 compact summaries.
+  - Default output is a readable Chinese text summary (`surface_text`: counts per model / level, disagreement count, control verdicts, rag context flags, lab list); `--json` returns the machine-readable object. Invalid surface exits 2 with empty stdout.
+- **MCP tool `aigoat_surface`** (6th tool, `tools/list` order: summary / list / show / evidence / controls / surface): required `surface` enum (5 values) + optional `format` (`json` / `text`, default `json`); shares `lq.build_surface_detail` / `lq.surface_text` with the CLI so both stay byte-identical; adds `SURFACE_OUTPUT_SCHEMA`, read-only annotations title 「AIGoat 单 surface 汇总」, and `structuredContent` for both formats.
+- **MCP resource template `aigoat://surface/{surface}`**: returns the same JSON object as `aigoat_surface` `format=json`; unknown / empty surface returns `-32002`; `resources/templates/list` now exposes two templates (lab + surface).
+- **Completion for surface template**: `completion/complete` on `ref/resource` `aigoat://surface/{surface}` argument `surface` suggests the 5 surfaces in fixed order, prefix-filtered case-insensitively; unsupported arguments → `-32602`.
+
+### Changed / 变更
+
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` 1.22.0 → **1.23.0**; docstring updated (6 tools, 2 templates, surface completion); `initialize.instructions` mentions `aigoat_surface` and `aigoat://surface/{surface}`.
+- `scripts/check_cli.py`: 34 → **41** checks (surface rag.kb / chat.cracky / agent.runner JSON assertions, CLI/MCP shared counts and rag context, text summaries, determinism, invalid surface exit 2).
+- `scripts/check_mcp.py`: 140 → **152** checks (surface inputSchema, default rag.kb JSON equals CLI, chat.cracky text parity + 6 disagreements, agent.runner controls parity, outputSchema validation, missing / invalid surface and unknown argument isError, surface template reads + `-32002` errors, surface completion prefix/empty/case and unsupported argument).
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 4 adds `lab_query.py surface rag.kb`, step 5 documents 6 tools incl. `aigoat_surface`, 2 resource templates, and surface completion; `scripts/check_html.py` copy markers 45 → **48**, still **20/20 PASS**; `docs/index.html` 323,945 bytes.
+- `scripts/reproduce.py` summary line lists `surface`; README zh/en document the surface CLI / MCP tool / template / completion and updated counts; `reproduce.py` still **14/14 PASS**.
+
 ## v1.22.0 — 2026-12-28
 
 ### Added / 新增
