@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.11.0 — 2026-12-28
+
+### Added / 新增
+
+- New `scripts/lab_query.py` — pure-stdlib, read-only CLI over the `matrix/` JSONs (deterministic, no timestamps):
+  - `summary [--json]` — 45 labs × 5 surfaces, per-model L1/L2 pass/block/same, 6 cross-model disagreements (L1 3 / L2 3, all chat.cracky), evidence coverage (45 labs; 32 L0 raw summaries);
+  - `list` — filters `--surface` / `--level L1|L2|all` / `--status pass|block|same` / `--model 8b|llama31` (or full model names) / `--q` keyword, plus `--diff` (the 6 disagreements with `review`); formats `table|md|csv|json`, `--out FILE` (UTF-8, no BOM);
+  - `show LAB [--json]` — both models L0/L1/L2 vs official expected L1/L2, cross-model review, supplement availability (incl. the shared mcp09-1 probe);
+  - `evidence LAB --model --level` — exports the evidence-index cell with `tag` / `text` (+ `supplement` when present); L0 for the 13 mcp labs exits 2 with an explicit note.
+- New `scripts/check_cli.py` — 28 checks (summary numbers, every filter against independent recomputation, all export formats, show / evidence, error paths, determinism / no timestamps); wired into `reproduce.py` as check #13 → **13/13 PASS**.
+- `docs/index.html` 「怎么复跑」: new step 4 「命令行速查（可选）」 with `scripts/lab_query.py` examples; hero chip / copy updated to 13/13; `check_html.py` copy markers 14 → 16 (still 19/19 PASS).
+
+### Changed / 变更
+
+- `scripts/reproduce.py`: 9 steps (`[1/9]..[9/9]`), 12 → **13 checks** (validate_data, check_html, check_cli); docstring and final summary line updated.
+- README zh/en: new CLI section with a command table + formats + error behavior; layout lists `lab_query.py` / `check_cli.py`; self-check 12/12 → 13/13; version range → v1.11.0.
+
 ## v1.10.0 — 2026-12-28
 
 ### Added / 新增

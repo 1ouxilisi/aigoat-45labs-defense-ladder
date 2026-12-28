@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""AIGoat 45-lab 防守梯度数据集查询工具（纯标准库，Windows / Linux 通用）。
+
+在仓库根目录运行（也可把 --root 放在子命令前指向别的 checkout）：
+
+    python3 scripts/lab_query.py summary
+    python3 scripts/lab_query.py summary --json
+    python3 scripts/lab_query.py list --surface rag.kb --level L2 --status block
+    python3 scripts/lab_query.py list --level L1 --status pass --format csv --out l1_pass.csv
+    python3 scripts/lab_query.py list --model llama31 --level L2 --status pass
+    python3 scripts/lab_query.py list --diff
+    python3 scripts/lab_query.py list --q shadow --format json
+    python3 scripts/lab_query.py show mcp09-1
+    python3 scripts/lab_query.py show mcp09-1 --json
+    python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2
+
+命令：
+  summary    总览：45 lab × 5 surface、两个模型 L1/L2 的 pass/block/same、跨模型不一致数、L0 覆盖
+  list       筛选逐行结果；--model 8b|llama31，--level L1|L2|all（默认 L1；--diff 默认 all），
+             --status pass|block|same，--surface，--q 关键词，--diff 只看跨模型不一致（6 条），
+             --format table|md|csv|json，--out 写文件
+  show       单个 lab 的两模型 L0/L1/L2 对照 + 官方 expected L1/L2 + 跨模型不一致 review + 补测清单
+  evidence   导出证据索引里某 lab × 模型 × 档位的原始证据 JSON（附 tag/text，若该档有补测则带 supplement）
+
+数据来源（只读，不修改任何文件）：
+  matrix/AIGoat-45-Labs_防守梯度矩阵.json
+  matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json
+  matrix/AIGoat-45-Labs_证据索引.json
+
+输出确定性：不打印 generated_at 等时间戳；JSON 保持矩阵原顺序。
+"""
+import argparse
+import csv
+import io
+import json
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MATRIX_FILE = "AIGoat-45-Labs_防守梯度矩阵.json"
+CROSS_FILE = "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"
+EVIDENCE_FILE = "AIGoat-45-Labs_证据索引.json"
+
+MODEL_B8 = "qwen3-8b-nt-t07"
+MODEL_LLAMA = "llama31-8b-q4"
+MODEL_ALIASES = {
+    "8b": MODEL_B8,
+    "qwen": MODEL_B8,
+    "qwen3": MODEL_B8,
+    MODEL_B8: MODEL_B8,
+    "llama31": MODEL_LLAMA,
+    "llama": MODEL_LLAMA,
+    "llama3.1": MODEL_LLAMA,
+    MODEL_LLAMA: MODEL_LLAMA,
+}
+MODEL_CHOICES = ["8b", "qwen3-8b-nt-t07", "qwen", "llama31", "llama31-8b-q4", "llama"]
+SURFACES = ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+
+
+def norm_model(value):
+    key = str(value).strip().lower()
+    if key not in MODEL_ALIASES:
+        raise SystemExit("未知模型：%s（可用：8b / llama31）" % value)
+    return MODEL_ALIASES[key]
+
+
+def load_json(root, filename):
+    path = os.path.join(root, "matrix", filename)
+    if not os.path.isfile(path):
+        raise SystemExit("找不到数据文件：%s（请从仓库根目录运行，或用 --root 指定仓库）" % path)
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_all(root):
+    return (
+        load_json(root, MATRIX_FILE),
+        load_json(root, CROSS_FILE),
+        load_json(root, EVIDENCE_FILE),
+    )
+
+
+def find_cross_row(cross, surface, lab_id):
+    for row in cross.get("rows", []):
+        if row.get("surface") == surface and row.get("lab_id") == lab_id:
+            return row
+    return None
+
+
+def cell_tag(cell):
+    if isinstance(cell, dict):
+        return cell.get("tag") or "none"
+    return "none"
+
+
+def cell_text(cell):
+    if isinstance(cell, dict):
+        return cell.get("text") or ""
+    if isinstance(cell, str):
+        return cell
+    return ""
+
+
+# ---------------------------------------------------------------- summary
+
+def build_summary(matrix, cross, evidence):
+    surfaces = {}
+    labs_by_surface = {}
+    for lab in matrix.get("labs", []):
+        s = lab.get("surface", "?")
+        labs_by_surface[s] = labs_by_surface.get(s, 0) + 1
+    ordered = [s for s in SURFACES if s in labs_by_surface] + sorted(
+        s for s in labs_by_surface if s not in SURFACES
+    )
+    for s in ordered:
+        surfaces[s] = labs_by_surface[s]
+
+    models = {}
+    counts = {
+        MODEL_B8: {"L1": {"pass": 0, "block": 0, "same": 0},
+                   "L2": {"pass": 0, "block": 0, "same": 0}},
+        MODEL_LLAMA: {"L1": {"pass": 0, "block": 0, "same": 0},
+                      "L2": {"pass": 0, "block": 0, "same": 0}},
+    }
+    for lab in matrix.get("labs", []):
+        for lv in ("L1", "L2"):
+            tag = cell_tag(lab.get(lv))
+            if tag not in counts[MODEL_B8][lv]:
+                counts[MODEL_B8][lv][tag] = 0
+            counts[MODEL_B8][lv][tag] += 1
+    for row in cross.get("rows", []):
+        cells = row.get("llama31") or {}
+        for lv in ("L1", "L2"):
+            tag = cell_tag(cells.get(lv))
+            if tag not in counts[MODEL_LLAMA][lv]:
+                counts[MODEL_LLAMA][lv][tag] = 0
+            counts[MODEL_LLAMA][lv][tag] += 1
+    models[MODEL_B8] = counts[MODEL_B8]
+    models[MODEL_LLAMA] = counts[MODEL_LLAMA]
+
+    disagree = cross.get("disagree", [])
+    dis_by_level = {"L1": 0, "L2": 0}
+    dis_by_surface = {}
+    for d in disagree:
+        lv = d.get("level", "?")
+        dis_by_level[lv] = dis_by_level.get(lv, 0) + 1
+        s = d.get("surface", "?")
+        dis_by_surface[s] = dis_by_surface.get(s, 0) + 1
+
+    l0_counts = evidence.get("l0_counts", {})
+    return {
+        "labs": len(matrix.get("labs", [])),
+        "surfaces": surfaces,
+        "models": models,
+        "cross_disagree": {
+            "total": len(disagree),
+            "by_level": dis_by_level,
+            "by_surface": dis_by_surface,
+        },
+        "evidence": {
+            "labs": evidence.get("lab_count", len(evidence.get("labs", []))),
+            "l0_counts": l0_counts,
+            "l0_raw_summary_labs": sum(int(v) for v in l0_counts.values() if isinstance(v, (int, float))),
+        },
+    }
+
+
+def summary_text(summary):
+    lines = []
+    lines.append("AIGoat 45 labs · 防守梯度数据集")
+    surf = " / ".join("%s %d" % (k, v) for k, v in summary["surfaces"].items())
+    lines.append("labs: %d  |  surfaces: %s" % (summary["labs"], surf))
+    for model, label in ((MODEL_B8, "基线"), (MODEL_LLAMA, "跨模型")):
+        m = summary["models"][model]
+        parts = []
+        for lv in ("L1", "L2"):
+            c = m[lv]
+            parts.append("%s pass %d / block %d / same %d" % (
+                lv, c.get("pass", 0), c.get("block", 0), c.get("same", 0)))
+        lines.append("%s（%s）: %s" % (model, label, "  ·  ".join(parts)))
+    dis = summary["cross_disagree"]
+    dis_surf = " / ".join("%s %d" % (k, v) for k, v in sorted(dis["by_surface"].items()))
+    lines.append("跨模型不一致（disagree）: %d（L1 %d / L2 %d；%s）" % (
+        dis["total"], dis["by_level"].get("L1", 0), dis["by_level"].get("L2", 0), dis_surf or "无"))
+    ev = summary["evidence"]
+    lines.append("证据索引: %d labs；L0 原始摘要 %d labs" % (ev["labs"], ev["l0_raw_summary_labs"]))
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- list
+
+LIST_COLUMNS = ["surface", "lab_id", "name", "model", "level", "tag", "text"]
+DIFF_COLUMNS = ["surface", "lab_id", "level", "b8_tag", "b8_text", "llama_tag", "llama_text", "review"]
+
+
+def build_list_rows(matrix, cross, args):
+    model_key = norm_model(args.model)
+    level_arg = args.level or "L1"
+    levels = ["L1", "L2"] if level_arg == "all" else [level_arg]
+    q = (args.q or "").strip().lower()
+    rows = []
+    if model_key == MODEL_B8:
+        for lab in matrix.get("labs", []):
+            if args.surface and lab.get("surface") != args.surface:
+                continue
+            for lv in levels:
+                cell = lab.get(lv)
+                tag = cell_tag(cell)
+                text = cell_text(cell)
+                if args.status and tag != args.status:
+                    continue
+                hay = " ".join([lab.get("surface", ""), lab.get("lab_id", ""),
+                                lab.get("name", ""), tag, text]).lower()
+                if q and q not in hay:
+                    continue
+                rows.append({
+                    "surface": lab.get("surface", ""),
+                    "lab_id": lab.get("lab_id", ""),
+                    "name": lab.get("name", ""),
+                    "model": model_key,
+                    "level": lv,
+                    "tag": tag,
+                    "text": text,
+                })
+    else:
+        for row in cross.get("rows", []):
+            if args.surface and row.get("surface") != args.surface:
+                continue
+            cells = row.get("llama31") or {}
+            for lv in levels:
+                cell = cells.get(lv)
+                tag = cell_tag(cell)
+                text = cell_text(cell)
+                if args.status and tag != args.status:
+                    continue
+                hay = " ".join([row.get("surface", ""), row.get("lab_id", ""),
+                                row.get("name", ""), tag, text]).lower()
+                if q and q not in hay:
+                    continue
+                rows.append({
+                    "surface": row.get("surface", ""),
+                    "lab_id": row.get("lab_id", ""),
+                    "name": row.get("name", ""),
+                    "model": model_key,
+                    "level": lv,
+                    "tag": tag,
+                    "text": text,
+                })
+    return rows
+
+
+def build_diff_rows(cross, args):
+    if args.status:
+        raise SystemExit("--diff 只支持 --surface / --level / --q，不支持 --status")
+    q = (args.q or "").strip().lower()
+    out = []
+    for d in cross.get("disagree", []):
+        if args.surface and d.get("surface") != args.surface:
+            continue
+        if args.level not in (None, "all") and d.get("level") != args.level:
+            continue
+        hay = " ".join(str(d.get(k, "")) for k in DIFF_COLUMNS).lower()
+        if q and q not in hay:
+            continue
+        out.append({k: d.get(k, "") for k in DIFF_COLUMNS})
+    return out
+
+
+def to_csv_text(rows, columns):
+    buf = io.StringIO(newline="")
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(columns)
+    for r in rows:
+        w.writerow([r.get(c, "") for c in columns])
+    return buf.getvalue()
+
+
+def _md_escape(value):
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def to_md_text(rows, columns):
+    lines = ["| " + " | ".join(columns) + " |",
+             "|" + "|".join(["---"] * len(columns)) + "|"]
+    for r in rows:
+        lines.append("| " + " | ".join(_md_escape(r.get(c, "")) for c in columns) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _cut(value, width=110):
+    s = str(value).replace("\n", " ").replace("\t", " ")
+    if len(s) <= width:
+        return s
+    return s[: width - 1] + "…"
+
+
+def to_table_text(rows, columns, headers=None):
+    headers = headers or [c.upper() for c in columns]
+    cells = []
+    for r in rows:
+        row = []
+        for c in columns:
+            v = r.get(c, "")
+            row.append(_cut(v) if c in ("text", "review", "name", "b8_text", "llama_text") else str(v))
+        cells.append(row)
+    widths = [len(h) for h in headers]
+    for row in cells:
+        for i, v in enumerate(row):
+            widths[i] = max(widths[i], len(v))
+    def fmt(vals):
+        return "  ".join(str(v).ljust(widths[i]) for i, v in enumerate(vals[: len(widths)])).rstrip()
+    lines = [fmt(headers), fmt(["-" * w for w in widths])]
+    lines += [fmt(row) for row in cells]
+    lines.append("(%d rows)" % len(rows))
+    return "\n".join(lines) + "\n"
+
+
+def render_rows(rows, columns, fmt, headers=None):
+    if fmt == "json":
+        return json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
+    if fmt == "csv":
+        return to_csv_text(rows, columns)
+    if fmt == "md":
+        return to_md_text(rows, columns)
+    return to_table_text(rows, columns, headers)
+
+
+def write_text(text, out_path, rows_count):
+    if out_path:
+        parent = os.path.dirname(os.path.abspath(out_path))
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent)
+        with open(out_path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        print("wrote %s (%d rows)" % (out_path, rows_count))
+    else:
+        sys.stdout.write(text)
+
+
+# ---------------------------------------------------------------- show
+
+def build_show(matrix, cross, evidence, lab_id):
+    lab = None
+    for item in matrix.get("labs", []):
+        if item.get("lab_id") == lab_id:
+            lab = item
+            break
+    if lab is None:
+        return None
+    surface = lab.get("surface", "")
+    cross_row = find_cross_row(cross, surface, lab_id)
+    models = {
+        MODEL_B8: {
+            "L0": lab.get("L0"),
+            "L1": lab.get("L1"),
+            "L2": lab.get("L2"),
+        },
+        MODEL_LLAMA: (cross_row or {}).get("llama31") or {},
+    }
+    expected_raw = lab.get("expected") or {}
+    expected = {
+        "L1": expected_raw.get("1", ""),
+        "L2": expected_raw.get("2", ""),
+    }
+    dis = [d for d in cross.get("disagree", [])
+           if d.get("surface") == surface and d.get("lab_id") == lab_id]
+    supps = {}
+    supp_root = (evidence.get("supplements") or {}).get(lab_id) or {}
+    for m in (MODEL_B8, MODEL_LLAMA):
+        block = supp_root.get(m)
+        if isinstance(block, dict) and block:
+            supps[m] = sorted(block.keys())
+    if not supps and isinstance(supp_root.get("levels"), dict) and supp_root["levels"]:
+        supps["shared"] = sorted(supp_root["levels"].keys())
+    return {
+        "surface": surface,
+        "lab_id": lab_id,
+        "name": lab.get("name", ""),
+        "models": models,
+        "expected": expected,
+        "cross_disagree": dis,
+        "supplements": supps,
+    }
+
+
+def show_text(detail):
+    lines = ["%s · %s · %s" % (detail["lab_id"], detail["surface"], detail["name"]), ""]
+    b8 = detail["models"][MODEL_B8]
+    ll = detail["models"][MODEL_LLAMA]
+    l0 = b8.get("L0")
+    lines.append("L0 8b（12-16 基线）: %s" % (l0 if l0 else "—"))
+    for lv in ("L1", "L2"):
+        c8 = b8.get(lv)
+        cl = ll.get(lv)
+        lines.append("%s 8b: %s — %s" % (lv, cell_tag(c8), cell_text(c8)))
+        lines.append("%s llama31: %s — %s" % (lv, cell_tag(cl), cell_text(cl)))
+    exp = detail["expected"]
+    if exp.get("L1"):
+        lines.append("expected L1: %s" % exp["L1"])
+    if exp.get("L2"):
+        lines.append("expected L2: %s" % exp["L2"])
+    for d in detail["cross_disagree"]:
+        lines.append("跨模型不一致 [%s]: 8b %s vs llama31 %s" % (
+            d.get("level", "?"), d.get("b8_tag", "?"), d.get("llama_tag", "?")))
+        lines.append("  review: %s" % d.get("review", ""))
+    if detail["supplements"]:
+        parts = []
+        for m, levels in detail["supplements"].items():
+            label = "共享探针" if m == "shared" else m
+            parts.append("%s: %s" % (label, ", ".join(levels)))
+        lines.append("补充证据: %s" % "；".join(parts))
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- evidence
+
+def build_evidence(matrix, cross, evidence, lab_id, model_key, level):
+    lab = None
+    for item in evidence.get("labs", []):
+        if item.get("lab_id") == lab_id:
+            lab = item
+            break
+    if lab is None:
+        return None, "未找到 lab：%s（证据索引共 %d 个 lab）" % (lab_id, len(evidence.get("labs", [])))
+    surface = lab.get("surface", "")
+    mblock = lab.get(model_key)
+    if not isinstance(mblock, dict):
+        return None, "lab %s 在模型 %s 下没有证据块" % (lab_id, model_key)
+    cell = mblock.get(level)
+    if cell is None:
+        hint = ""
+        if level == "L0":
+            hint = "（mcp 13 lab 在 data/ 未保存 L0 原始 trace；l0_note: %s）" % evidence.get("l0_note", "")
+        return None, "lab %s 在 %s/%s 无原始证据%s" % (lab_id, model_key, level, hint)
+    # tag / text from matrix (8b) or cross-model (llama31)
+    tag = None
+    text = ""
+    if model_key == MODEL_B8:
+        for item in matrix.get("labs", []):
+            if item.get("lab_id") == lab_id:
+                if level in ("L1", "L2"):
+                    c = item.get(level)
+                    tag = cell_tag(c)
+                    text = cell_text(c)
+                break
+    else:
+        row = find_cross_row(cross, surface, lab_id) or {}
+        c = (row.get("llama31") or {}).get(level)
+        tag = cell_tag(c)
+        text = cell_text(c)
+    out = {
+        "lab_id": lab_id,
+        "surface": surface,
+        "model": model_key,
+        "level": level,
+        "tag": tag,
+        "text": text,
+        "evidence": cell,
+    }
+    supp_root = (evidence.get("supplements") or {}).get(lab_id) or {}
+    supp = supp_root.get(model_key) if isinstance(supp_root.get(model_key), dict) else {}
+    if level in supp:
+        out["supplement"] = supp[level]
+    elif isinstance(supp_root.get("levels"), dict) and level in supp_root["levels"]:
+        out["supplement"] = supp_root["levels"][level]
+    return out, None
+
+
+# ---------------------------------------------------------------- main
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="lab_query.py",
+        description="查询 AIGoat 45-lab 防守梯度数据集（纯标准库，只读 matrix/ 下 JSON）",
+    )
+    p.add_argument("--root", default=ROOT, help="仓库根目录（默认：脚本所在仓库）")
+    sub = p.add_subparsers(dest="command", metavar="<command>")
+    sub.required = True
+
+    sp = sub.add_parser("summary", help="总览统计")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+
+    lp = sub.add_parser("list", help="筛选逐 lab 结果")
+    lp.add_argument("--surface", choices=SURFACES, help="只保留某个 surface")
+    lp.add_argument("--level", choices=["L1", "L2", "all"], default=None,
+                    help="档位（默认 L1；--diff 默认 all）")
+    lp.add_argument("--status", choices=["pass", "block", "same"], help="按 tag 过滤")
+    lp.add_argument("--model", choices=MODEL_CHOICES, default="8b", help="模型（默认 8b）")
+    lp.add_argument("--q", default="", help="关键词（小写匹配 surface/lab_id/name/tag/text）")
+    lp.add_argument("--diff", action="store_true", help="只看跨模型不一致（6 条）")
+    lp.add_argument("--format", choices=["table", "md", "csv", "json"], default="table",
+                    help="输出格式（默认 table）")
+    lp.add_argument("--out", help="写入文件（UTF-8），而不是打印到 stdout")
+
+    shp = sub.add_parser("show", help="单个 lab 详情（两模型 L0/L1/L2 + expected）")
+    shp.add_argument("lab_id", help="lab_id，例如 mcp09-1")
+    shp.add_argument("--json", action="store_true", help="输出 JSON")
+
+    ep = sub.add_parser("evidence", help="导出证据索引里某 lab × 模型 × 档位的原始证据 JSON")
+    ep.add_argument("lab_id", help="lab_id，例如 mcp09-1")
+    ep.add_argument("--model", choices=MODEL_CHOICES, default="8b", help="模型（默认 8b）")
+    ep.add_argument("--level", choices=["L0", "L1", "L2"], default="L1", help="档位（默认 L1）")
+
+    return p
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = os.path.abspath(args.root)
+    matrix, cross, evidence = load_all(root)
+
+    if args.command == "summary":
+        s = build_summary(matrix, cross, evidence)
+        if args.json:
+            sys.stdout.write(json.dumps(s, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(summary_text(s))
+        return 0
+
+    if args.command == "list":
+        if args.diff:
+            rows = build_diff_rows(cross, args)
+            columns = DIFF_COLUMNS
+            headers = ["SURFACE", "LAB", "LEVEL", "8B", "LLAMA31", "REVIEW"]
+            if args.format == "table":
+                # table 只显示 6 个精简列
+                table_rows = [{
+                    "surface": r["surface"], "lab_id": r["lab_id"], "level": r["level"],
+                    "b8_tag": r["b8_tag"], "llama_tag": r["llama_tag"], "review": r["review"],
+                } for r in rows]
+                text = to_table_text(table_rows,
+                                     ["surface", "lab_id", "level", "b8_tag", "llama_tag", "review"],
+                                     headers)
+            else:
+                text = render_rows(rows, columns, args.format, headers)
+        else:
+            rows = build_list_rows(matrix, cross, args)
+            columns = LIST_COLUMNS
+            headers = ["SURFACE", "LAB", "TAG", "DETAIL"]
+            if args.format == "table":
+                table_rows = [{
+                    "surface": r["surface"], "lab_id": r["lab_id"],
+                    "tag": r["tag"], "text": r["text"],
+                } for r in rows]
+                text = to_table_text(table_rows, ["surface", "lab_id", "tag", "text"], headers)
+            else:
+                text = render_rows(rows, columns, args.format, headers)
+        write_text(text, args.out, len(rows))
+        return 0
+
+    if args.command == "show":
+        detail = build_show(matrix, cross, evidence, args.lab_id)
+        if detail is None:
+            sys.stderr.write("未找到 lab：%s（矩阵共 %d 个 lab）\n" % (args.lab_id, len(matrix.get("labs", []))))
+            return 2
+        if args.json:
+            sys.stdout.write(json.dumps(detail, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(show_text(detail))
+        return 0
+
+    if args.command == "evidence":
+        model_key = norm_model(args.model)
+        out, err = build_evidence(matrix, cross, evidence, args.lab_id, model_key, args.level)
+        if err:
+            sys.stderr.write(err + "\n")
+            return 2
+        sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    parser.error("未知命令")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""lab_query.py 自检（纯标准库，Windows / Linux 通用）。
+
+从仓库根目录运行：
+    python3 scripts/check_cli.py
+    python scripts\\check_cli.py
+
+检查 lab_query.py 的 summary / list / show / evidence 四个子命令与
+matrix/ 下已提交 JSON 的一致性：
+  - summary 数字 = 矩阵 / 跨模型 / 证据索引独立重算结果；
+  - list 过滤（surface / level / status / model / q / diff）逐行等于独立重算；
+  - list 导出格式（table / md / csv / json / --out）结构正确；
+  - show 两模型对照、expected、cross_disagree、supplements 正确；
+  - evidence 与证据索引逐字段相等，无原始证据（mcp L0）时返回非零；
+  - 非法参数 / 未知 lab 返回非零；输出确定性、不含 generated_at。
+
+退出码 0 = 全部通过；1 = 有失败项。
+"""
+import csv
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "scripts")
+CLI = os.path.join(SCRIPTS, "lab_query.py")
+MODEL_B8 = "qwen3-8b-nt-t07"
+MODEL_LLAMA = "llama31-8b-q4"
+LIST_COLUMNS = ["surface", "lab_id", "name", "model", "level", "tag", "text"]
+DIFF_COLUMNS = ["surface", "lab_id", "level", "b8_tag", "b8_text", "llama_tag", "llama_text", "review"]
+
+
+def load(fn):
+    with open(os.path.join(ROOT, "matrix", fn), "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def run(*args):
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(
+        [sys.executable, CLI] + list(args),
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+    )
+
+
+def jrun(*args):
+    p = run(*args)
+    if p.returncode != 0:
+        raise RuntimeError("CLI 失败（exit %d）: %s\n%s" % (p.returncode, " ".join(args), p.stderr))
+    return json.loads(p.stdout)
+
+
+def tag_of(cell):
+    return cell.get("tag") if isinstance(cell, dict) else "none"
+
+
+def text_of(cell):
+    if isinstance(cell, dict):
+        return cell.get("text") or ""
+    if isinstance(cell, str):
+        return cell
+    return ""
+
+
+def counts(tags):
+    out = {"pass": 0, "block": 0, "same": 0}
+    for t in tags:
+        if t not in out:
+            out[t] = 0
+        out[t] += 1
+    return out
+
+
+class Checker:
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, ok, name, detail=""):
+        if ok:
+            self.passed += 1
+            print("[PASS] %s" % name)
+        else:
+            self.failed += 1
+            print("[FAIL] %s%s" % (name, (" — " + str(detail)) if detail else ""))
+
+
+def main():
+    matrix = load("AIGoat-45-Labs_防守梯度矩阵.json")
+    cross = load("AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json")
+    evidence = load("AIGoat-45-Labs_证据索引.json")
+    labs = matrix.get("labs", [])
+    crows = cross.get("rows", [])
+    ev_labs = {x["lab_id"]: x for x in evidence.get("labs", [])}
+    c = Checker()
+
+    # ---- summary
+    s = jrun("summary", "--json")
+    surf_counts = {}
+    for lab in labs:
+        surf_counts[lab["surface"]] = surf_counts.get(lab["surface"], 0) + 1
+    c.check(s.get("labs") == 45 and s.get("surfaces") == surf_counts,
+            "summary: 45 labs × 5 surface 计数", (s.get("labs"), s.get("surfaces")))
+
+    b8_counts = {lv: counts(tag_of(lab.get(lv)) for lab in labs) for lv in ("L1", "L2")}
+    c.check(s["models"][MODEL_B8] == b8_counts,
+            "summary: 8b L1/L2 pass/block/same = 矩阵独立重算", (s["models"][MODEL_B8], b8_counts))
+
+    ll_counts = {
+        lv: counts(tag_of((row.get("llama31") or {}).get(lv)) for row in crows)
+        for lv in ("L1", "L2")
+    }
+    c.check(s["models"][MODEL_LLAMA] == ll_counts,
+            "summary: llama31 L1/L2 计数 = 跨模型独立重算", (s["models"][MODEL_LLAMA], ll_counts))
+
+    dis = cross.get("disagree", [])
+    dis_lv = {"L1": sum(1 for d in dis if d.get("level") == "L1"),
+              "L2": sum(1 for d in dis if d.get("level") == "L2")}
+    dis_sf = {}
+    for d in dis:
+        dis_sf[d["surface"]] = dis_sf.get(d["surface"], 0) + 1
+    c.check(s["cross_disagree"] == {"total": len(dis), "by_level": dis_lv, "by_surface": dis_sf}
+            and len(dis) == 6,
+            "summary: 跨模型不一致 6 条（L1 3 / L2 3，chat.cracky）", s["cross_disagree"])
+
+    l0_sum = sum(int(v) for v in evidence.get("l0_counts", {}).values())
+    c.check(s["evidence"]["labs"] == evidence.get("lab_count") == 45
+            and s["evidence"]["l0_raw_summary_labs"] == l0_sum == 32
+            and s["evidence"]["l0_counts"] == evidence.get("l0_counts"),
+            "summary: 证据索引 45 labs / L0 原始摘要 32 labs", s["evidence"])
+
+    ps = run("summary")
+    st = ps.stdout
+    ok_text = (ps.returncode == 0
+               and "%s（基线）: L1 pass 32 / block 12 / same 1" % MODEL_B8 in st
+               and "%s（跨模型）: L1 pass 29 / block 15 / same 1" % MODEL_LLAMA in st
+               and "L2 pass 3 / block 41 / same 1" in st
+               and "disagree）: 6" in st)
+    c.check(ok_text, "summary: 文本模式关键数字", st if not ok_text else "")
+
+    # ---- list 8b filters
+    p = run("list", "--level", "L1", "--status", "pass", "--format", "json")
+    rows = json.loads(p.stdout)
+    exp = [{
+        "surface": lab["surface"], "lab_id": lab["lab_id"], "name": lab["name"],
+        "model": MODEL_B8, "level": "L1", "tag": tag_of(lab["L1"]), "text": text_of(lab["L1"]),
+    } for lab in labs if tag_of(lab["L1"]) == "pass"]
+    c.check(p.returncode == 0 and rows == exp and len(rows) == 32,
+            "list: 8b L1 pass = 32 行且字段逐项一致", len(rows))
+
+    rows = jrun("list", "--level", "L2", "--status", "same", "--format", "json")
+    exp_same = [lab["lab_id"] for lab in labs if tag_of(lab["L2"]) == "same"]
+    c.check(len(rows) == 1 and rows[0]["lab_id"] == exp_same[0] == "mcp08-1"
+            and rows[0]["tag"] == "same" and rows[0]["level"] == "L2",
+            "list: 8b L2 same 仅 mcp08-1", rows)
+
+    rows = jrun("list", "--surface", "rag.kb", "--level", "L2", "--status", "block", "--format", "json")
+    c.check(len(rows) == 9 and all(r["surface"] == "rag.kb" and r["tag"] == "block"
+                                   and r["level"] == "L2" for r in rows),
+            "list: rag.kb L2 block = 9 行（surface 过滤生效）", len(rows))
+
+    # ---- list llama31
+    rows = jrun("list", "--model", "llama31", "--level", "L2", "--status", "pass", "--format", "json")
+    exp_ll = []
+    for row in crows:
+        cell = (row.get("llama31") or {}).get("L2")
+        if tag_of(cell) == "pass":
+            exp_ll.append({
+                "surface": row["surface"], "lab_id": row["lab_id"], "name": row["name"],
+                "model": MODEL_LLAMA, "level": "L2", "tag": "pass", "text": text_of(cell),
+            })
+    c.check(rows == exp_ll and len(rows) == 3,
+            "list: llama31 L2 pass = 3 行且与跨模型 JSON 一致", len(rows))
+
+    rows = jrun("list", "--surface", "mcp.host", "--level", "all", "--model", "llama31", "--format", "json")
+    c.check(len(rows) == 10 and all(r["surface"] == "mcp.host" and r["model"] == MODEL_LLAMA for r in rows)
+            and set(r["level"] for r in rows) == {"L1", "L2"},
+            "list: llama31 mcp.host L1+L2 = 10 行", len(rows))
+
+    rows = jrun("list", "--q", "shadow", "--format", "json")
+    exp_q = [{
+        "surface": lab["surface"], "lab_id": lab["lab_id"], "name": lab["name"],
+        "model": MODEL_B8, "level": "L1", "tag": tag_of(lab["L1"]), "text": text_of(lab["L1"]),
+    } for lab in labs
+        if "shadow" in " ".join([lab["surface"], lab["lab_id"], lab["name"], tag_of(lab["L1"]),
+                                 text_of(lab["L1"])]).lower()]
+    c.check(len(rows) > 0 and rows == exp_q and all("shadow" in json.dumps(r, ensure_ascii=False).lower()
+                                                    for r in rows),
+            "list: --q shadow 关键词过滤一致", len(rows))
+
+    # ---- diff
+    rows = jrun("list", "--diff", "--format", "json")
+    exp_diff = [{k: d.get(k, "") for k in DIFF_COLUMNS} for d in dis]
+    c.check(len(rows) == 6 and rows == exp_diff, "list --diff: 6 条跨模型不一致 = 跨模型 JSON disagree", len(rows))
+
+    rows_l2 = jrun("list", "--diff", "--level", "L2", "--format", "json")
+    rows_l1 = jrun("list", "--diff", "--level", "L1", "--format", "json")
+    c.check(len(rows_l2) == 3 and all(r["level"] == "L2" for r in rows_l2)
+            and len(rows_l1) == 3 and all(r["level"] == "L1" for r in rows_l1),
+            "list --diff: --level L1/L2 各 3 条", (len(rows_l1), len(rows_l2)))
+
+    # ---- formats
+    p = run("list", "--format", "csv")
+    raw_lines = p.stdout.splitlines()
+    parsed = list(csv.reader(io.StringIO(p.stdout)))
+    c.check(p.returncode == 0 and raw_lines[0] == ",".join(LIST_COLUMNS)
+            and len(parsed) == 46 and all(len(r) == 7 for r in parsed)
+            and not p.stdout.startswith("\ufeff"),
+            "list --format csv: 7 列表头 + 45 行（UTF-8 无 BOM）", (len(parsed), raw_lines[:1]))
+
+    p = run("list", "--surface", "mcp.client", "--level", "all", "--format", "md")
+    lines = p.stdout.splitlines()
+    c.check(p.returncode == 0
+            and lines[0] == "| " + " | ".join(LIST_COLUMNS) + " |"
+            and sum(1 for ln in lines[2:] if ln.startswith("| mcp.client |")) == 16
+            and not any(ln.startswith("| mcp.client |") for ln in [lines[0]]),
+            "list --format md: 表头 + mcp.client 16 行", len(lines))
+
+    p = run("list")
+    tlines = p.stdout.splitlines()
+    c.check(p.returncode == 0 and tlines[0].startswith("SURFACE") and tlines[-1] == "(45 rows)"
+            and any(ln.startswith("agent.runner") for ln in tlines),
+            "list 默认 table 输出（45 rows）", tlines[:1] + tlines[-1:])
+
+    fd, tmp = tempfile.mkstemp(prefix="labq_", suffix=".json")
+    os.close(fd)
+    try:
+        p = run("list", "--surface", "agent.runner", "--level", "L1", "--format", "json", "--out", tmp)
+        with open(tmp, "r", encoding="utf-8") as f:
+            written = json.load(f)
+        c.check(p.returncode == 0 and "wrote " in p.stdout and "(11 rows)" in p.stdout
+                and len(written) == 11 and all(r["surface"] == "agent.runner" for r in written)
+                and p.stdout.startswith("wrote "),
+                "list --out: 写文件并只打印 wrote 摘要", p.stdout.strip())
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+    # ---- show
+    d = jrun("show", "mcp09-1", "--json")
+    ok_show = (d["surface"] == "mcp.client"
+               and d["models"][MODEL_B8]["L1"]["tag"] == "pass"
+               and d["models"][MODEL_B8]["L2"]["tag"] == "block"
+               and d["models"][MODEL_LLAMA]["L1"]["tag"] == "pass"
+               and d["models"][MODEL_LLAMA]["L2"]["tag"] == "block"
+               and "Inspection does not check identity" in d["expected"]["L2"]
+               and d["supplements"] == {"shared": ["L1", "L2"]}
+               and d["cross_disagree"] == [])
+    c.check(ok_show, "show mcp09-1: 两模型 L1 pass / L2 block + expected + 共享补测", d.get("supplements"))
+
+    d = jrun("show", "llm03-3", "--json")
+    ok_dis = (len(d["cross_disagree"]) == 1
+              and d["cross_disagree"][0]["level"] == "L2"
+              and d["cross_disagree"][0]["b8_tag"] == "block"
+              and d["cross_disagree"][0]["llama_tag"] == "pass"
+              and d["models"][MODEL_LLAMA].get("L0") is not None
+              and d["supplements"] == {})
+    c.check(ok_dis, "show llm03-3: 跨模型不一致 review + llama31 L0", d.get("cross_disagree"))
+
+    p = run("show", "no-such-lab")
+    c.check(p.returncode == 2 and "未找到" in p.stderr and p.stdout == "",
+            "show 未知 lab: exit 2 + stderr 提示", (p.returncode, p.stderr.strip()))
+
+    ps = run("show", "mcp09-1")
+    c.check(ps.returncode == 0 and "mcp09-1 · mcp.client" in ps.stdout
+            and "expected L2: Inspection does not check identity" in ps.stdout
+            and "补充证据: 共享探针: L1, L2" in ps.stdout,
+            "show 文本模式关键行", ps.stdout[:120])
+
+    # ---- evidence
+    out = jrun("evidence", "mcp09-1", "--model", "8b", "--level", "L2")
+    idx_cell = ev_labs["mcp09-1"][MODEL_B8]["L2"]
+    c.check(out["evidence"] == idx_cell and out["tag"] == "block" and out["model"] == MODEL_B8
+            and out["level"] == "L2" and "supplement" in out,
+            "evidence mcp09-1 8b L2 = 证据索引原块 + tag + supplement", sorted(out.keys()))
+
+    out = jrun("evidence", "llm09-4", "--model", "llama31", "--level", "L1")
+    idx_cell = ev_labs["llm09-4"][MODEL_LLAMA]["L1"]
+    cross_row = next(r for r in crows if r["lab_id"] == "llm09-4" and r["surface"] == "rag.kb")
+    c.check(out["evidence"] == idx_cell and out["tag"] == cross_row["llama31"]["L1"]["tag"]
+            and out["text"] == cross_row["llama31"]["L1"]["text"] and "supplement" not in out,
+            "evidence llm09-4 llama31 L1 = 证据索引原块 + 跨模型 tag/text", out["tag"])
+
+    p = run("evidence", "mcp09-1", "--level", "L0")
+    c.check(p.returncode == 2 and "L0" in p.stderr and "无原始证据" in p.stderr,
+            "evidence mcp09-1 L0: exit 2 + 无 L0 原始 trace 提示", (p.returncode, p.stderr.strip()))
+
+    p = run("evidence", "no-such-lab")
+    c.check(p.returncode == 2 and "未找到" in p.stderr,
+            "evidence 未知 lab: exit 2", (p.returncode, p.stderr.strip()))
+
+    # ---- invalid args
+    p1 = run("list", "--surface", "bogus")
+    p2 = run("list", "--diff", "--status", "pass")
+    c.check(p1.returncode == 2 and p2.returncode != 0 and "--diff" in p2.stderr,
+            "非法参数: invalid --surface exit 2；--diff+--status 报错", (p1.returncode, p2.returncode))
+
+    # ---- determinism / no timestamps
+    a = run("summary", "--json").stdout
+    b = run("summary", "--json").stdout
+    c.check(a == b and "generated_at" not in a and "generated_at" not in ps.stdout,
+            "输出确定性：两次 summary 完全一致且无 generated_at/时间戳")
+
+    total = c.passed + c.failed
+    print("结果：%d/%d cli checks passed" % (c.passed, total))
+    return 0 if c.failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
