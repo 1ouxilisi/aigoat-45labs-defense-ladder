@@ -1,5 +1,20 @@
 # Changelog / 更新记录
 
+## v1.22.0 — 2026-12-28
+
+### Added / 新增
+
+- **CLI `controls` subcommand** in `scripts/lab_query.py` (5th subcommand: summary / list / show / evidence / controls): query the control outcome tally (allow / deny / transform / require_approval) from `matrix/AIGoat-45-Labs_控件裁决统计.json`.
+  - Flags: `--model all|8b|llama31` (default `all`, aliases folded via `norm_model`), `--surface` (5-value enum), `--level L1|L2|all` (default `all`), `--format json|text` (default `json`), plus global `--root` for alternate checkouts.
+  - JSON output has the same shape as MCP `aigoat_controls` structuredContent (`{model, surface, level, note, models, by_surface, rag_context}`); `text` prints the same readable Chinese summary (header, counting caveat, per-model / per-level control counts, per-surface breakdown, rag.kb context flags). Invalid `--surface` / `--level` / `--model` exit code 2 with no stdout.
+- **Single shared controls implementation**: `CONTROLS_FILE`, `filter_controls()` and `controls_text()` moved into `scripts/lab_query.py`; `scripts/aigoat_mcp.py` `aigoat_controls` now calls `lq.filter_controls` / `lq.controls_text`, so CLI and MCP outputs stay byte-identical (verified against the v1.21.0 MCP golden outputs). `SERVER_VERSION` / `serverInfo.version` 1.21.0 → **1.22.0**.
+
+### Changed / 变更
+
+- `scripts/check_cli.py`: self-check expanded **28 → 34** checks (6 new: controls default JSON equals raw tally; `--model llama31 --surface agent.runner --level L2` keeps one model/surface/level with empty rag_context; `--surface rag.kb --level L1` empties by_surface and keeps rag_context for both models; `--format text` header / note / single-model / rag context line; determinism and no `generated_at`; invalid `--surface` / `--level` / `--model` exit 2).
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 4 documents `lab_query.py controls` and its `--format json|text`; `scripts/check_html.py` still **20/20 PASS** (45 copy markers); `docs/index.html` 323,486 bytes.
+- `scripts/reproduce.py` summary line and README zh/en document the CLI `controls` subcommand and shared implementation; `check_cli` counts 28/28 → 34/34, `check_mcp` still 140/140, `reproduce.py` still **14/14 PASS**; version range → v1.22.0.
+
 ## v1.21.0 — 2026-12-28
 
 ### Added / 新增

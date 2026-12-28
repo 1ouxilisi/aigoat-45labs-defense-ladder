@@ -77,7 +77,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.21.0"
+SERVER_VERSION = "1.22.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -636,64 +636,6 @@ def call_evidence(args, data):
     return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
 
 
-def _filter_controls(controls, model_key, surface, level):
-    out = {
-        "model": model_key,
-        "surface": surface,
-        "level": level,
-        "note": controls.get("note") or "",
-        "models": {},
-        "by_surface": {},
-        "rag_context": {},
-    }
-    all_models = controls.get("models") or {}
-    model_keys = list(all_models.keys()) if model_key == "all" else [model_key]
-    levels = ["L1", "L2"] if level == "all" else [level]
-    src_models = all_models
-    src_surface = controls.get("by_surface") or {}
-    src_rag = controls.get("rag_context") or {}
-    for mk in model_keys:
-        src = src_models.get(mk) or {}
-        out["models"][mk] = {lv: src[lv] for lv in levels if lv in src}
-        bsrc = src_surface.get(mk) or {}
-        if surface is not None:
-            bsrc = {surface: bsrc[surface]} if surface in bsrc else {}
-        out["by_surface"][mk] = {
-            s: {lv: lvmap[lv] for lv in levels if lv in lvmap}
-            for s, lvmap in bsrc.items() if isinstance(lvmap, dict)
-        }
-        rsrc = src_rag.get(mk) or {}
-        if surface in (None, "rag.kb"):
-            out["rag_context"][mk] = {lv: rsrc[lv] for lv in levels if lv in rsrc}
-    return out
-
-
-def _verdicts_text(d):
-    parts = []
-    for ctrl, verdicts in d.items():
-        if isinstance(verdicts, dict):
-            parts.append("%s(%s)" % (ctrl, ", ".join("%s=%s" % (k, v) for k, v in verdicts.items())))
-    return "；".join(parts) if parts else "（无计数）"
-
-
-def controls_text(result):
-    lines = ["AIGoat 控件裁决统计（model=%s, surface=%s, level=%s）" % (
-        result.get("model"), result.get("surface") or "all", result.get("level"))]
-    note = result.get("note")
-    if note:
-        lines.append("口径：" + note)
-    for mk, lvmap in (result.get("models") or {}).items():
-        lines.append("模型 %s" % mk)
-        for lv, d in lvmap.items():
-            lines.append("  %s 全部 lab：%s" % (lv, _verdicts_text(d)))
-        for s, slv in ((result.get("by_surface") or {}).get(mk) or {}).items():
-            for lv, d in slv.items():
-                lines.append("  %s %s：%s" % (s, lv, _verdicts_text(d)))
-        for lv, d in ((result.get("rag_context") or {}).get(mk) or {}).items():
-            lines.append("  rag.kb %s 上下文：%s" % (lv, " ".join("%s=%s" % (k, v) for k, v in d.items())))
-    return "\n".join(lines) + "\n"
-
-
 def call_controls(args, data):
     err = _check_args("aigoat_controls", args)
     if err:
@@ -709,9 +651,9 @@ def call_controls(args, data):
     if not controls:
         return tool_error("当前仓库缺少控件裁决统计文件：matrix/%s" % CONTROLS_FILE)
     model_key = "all" if model == "all" else lq.norm_model(model)
-    out = _filter_controls(controls, model_key, surface, level)
+    out = lq.filter_controls(controls, model_key, surface, level)
     if fmt == "text":
-        return tool_ok(controls_text(out), out)
+        return tool_ok(lq.controls_text(out), out)
     return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
 
 

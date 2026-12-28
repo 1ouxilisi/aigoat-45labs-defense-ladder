@@ -6,13 +6,15 @@
     python3 scripts/check_cli.py
     python scripts\\check_cli.py
 
-检查 lab_query.py 的 summary / list / show / evidence 四个子命令与
+检查 lab_query.py 的 summary / list / show / evidence / controls 五个子命令与
 matrix/ 下已提交 JSON 的一致性：
   - summary 数字 = 矩阵 / 跨模型 / 证据索引独立重算结果；
   - list 过滤（surface / level / status / model / q / diff）逐行等于独立重算；
   - list 导出格式（table / md / csv / json / --out）结构正确；
   - show 两模型对照、expected、cross_disagree、supplements 正确；
   - evidence 与证据索引逐字段相等，无原始证据（mcp L0）时返回非零；
+  - controls 默认 / model·surface·level 过滤 / text 摘要 / 非法参数 / 确定性与
+    matrix/AIGoat-45-Labs_控件裁决统计.json 一致；
   - 非法参数 / 未知 lab 返回非零；输出确定性、不含 generated_at。
 
 退出码 0 = 全部通过；1 = 有失败项。
@@ -302,6 +304,60 @@ def main():
     p = run("evidence", "no-such-lab")
     c.check(p.returncode == 2 and "未找到" in p.stderr,
             "evidence 未知 lab: exit 2", (p.returncode, p.stderr.strip()))
+
+    # ---- controls
+    ctrl = load("AIGoat-45-Labs_控件裁决统计.json")
+    ct = jrun("controls")
+    c.check(ct.get("model") == "all" and ct.get("surface") is None and ct.get("level") == "all"
+            and ct.get("note") == ctrl.get("note")
+            and set(ct.get("models", {}).keys()) == {MODEL_B8, MODEL_LLAMA}
+            and ct["models"][MODEL_B8]["L1"] == ctrl["models"][MODEL_B8]["L1"]
+            and ct["models"][MODEL_LLAMA]["L2"] == ctrl["models"][MODEL_LLAMA]["L2"]
+            and set(ct.get("by_surface", {}).keys()) == {MODEL_B8, MODEL_LLAMA}
+            and ct.get("rag_context") == ctrl.get("rag_context"),
+            "controls 默认 JSON：model=all / level=all / note / models·by_surface·rag_context = 原始控件统计",
+            sorted((ct or {}).keys()))
+
+    ct = jrun("controls", "--model", "llama31", "--surface", "agent.runner", "--level", "L2")
+    exp_models = {MODEL_LLAMA: {"L2": ctrl["models"][MODEL_LLAMA]["L2"]}}
+    exp_surf = {MODEL_LLAMA: {"agent.runner": {"L2": ctrl["by_surface"][MODEL_LLAMA]["agent.runner"]["L2"]}}}
+    c.check(ct.get("model") == MODEL_LLAMA and ct.get("surface") == "agent.runner" and ct.get("level") == "L2"
+            and ct.get("models") == exp_models and ct.get("by_surface") == exp_surf
+            and ct.get("rag_context") == {},
+            "controls 过滤：--model llama31 --surface agent.runner --level L2 仅单模型单 surface 单档、rag_context 为空",
+            ct.get("by_surface"))
+
+    ct = jrun("controls", "--surface", "rag.kb", "--level", "L1")
+    rag = ctrl.get("rag_context", {})
+    c.check(ct.get("surface") == "rag.kb" and ct.get("level") == "L1"
+            and all(v == {} for v in (ct.get("by_surface") or {}).values())
+            and ct.get("rag_context") == {m: {"L1": rag[m]["L1"]} for m in rag}
+            and set((ct.get("models") or {}).keys()) == {MODEL_B8, MODEL_LLAMA}
+            and all(list(v.keys()) == ["L1"] for v in (ct.get("models") or {}).values()),
+            "controls --surface rag.kb --level L1：by_surface 清空、rag_context 保留两模型 L1、models 仅 L1",
+            ct.get("rag_context"))
+
+    p = run("controls", "--model", "8b", "--surface", "rag.kb", "--level", "L2", "--format", "text")
+    lines = p.stdout.splitlines()
+    c.check(p.returncode == 0 and len(lines) >= 4
+            and lines[0] == "AIGoat 控件裁决统计（model=%s, surface=rag.kb, level=L2）" % MODEL_B8
+            and lines[1].startswith("口径：")
+            and ("模型 %s" % MODEL_B8) in lines and ("模型 %s" % MODEL_LLAMA) not in p.stdout
+            and "L1 全部 lab" not in p.stdout and "L2 全部 lab：" in p.stdout
+            and "rag.kb L2 上下文：" in p.stdout,
+            "controls --format text：标题 / 口径 / 单模型单档 / rag 上下文行", lines[:3])
+
+    a = run("controls", "--model", "8b", "--surface", "rag.kb").stdout
+    b = run("controls", "--model", "8b", "--surface", "rag.kb").stdout
+    c.check(a == b and "generated_at" not in a,
+            "controls 输出确定性：两次运行一致且无 generated_at")
+
+    p1 = run("controls", "--surface", "bogus")
+    p2 = run("controls", "--level", "L3")
+    p3 = run("controls", "--model", "gpt-4")
+    c.check(p1.returncode == 2 and p2.returncode == 2 and p3.returncode == 2
+            and p1.stdout == "" and p2.stdout == "" and p3.stdout == "",
+            "controls 非法参数：--surface / --level / --model exit 2", (p1.returncode, p2.returncode, p3.returncode))
 
     # ---- invalid args
     p1 = run("list", "--surface", "bogus")

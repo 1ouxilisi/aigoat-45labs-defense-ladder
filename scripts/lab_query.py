@@ -14,6 +14,9 @@
     python3 scripts/lab_query.py show mcp09-1
     python3 scripts/lab_query.py show mcp09-1 --json
     python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2
+    python3 scripts/lab_query.py controls
+    python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2 --format text
+    python3 scripts/lab_query.py controls --surface rag.kb
 
 命令：
   summary    总览：45 lab × 5 surface、两个模型 L1/L2 的 pass/block/same、跨模型不一致数、L0 覆盖
@@ -22,11 +25,15 @@
              --format table|md|csv|json，--out 写文件
   show       单个 lab 的两模型 L0/L1/L2 对照 + 官方 expected L1/L2 + 跨模型不一致 review + 补测清单
   evidence   导出证据索引里某 lab × 模型 × 档位的原始证据 JSON（附 tag/text，若该档有补测则带 supplement）
+  controls   控件裁决统计（allow / deny / transform / require_approval）：--model all|8b|llama31（默认 all），
+             --surface，--level L1|L2|all（默认 all），--format json|text（默认 json）；
+             按模型 × 档位 × 控件计数 + by_surface 分 surface 拆分 + rag_context 上下文标记
 
 数据来源（只读，不修改任何文件）：
   matrix/AIGoat-45-Labs_防守梯度矩阵.json
   matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json
   matrix/AIGoat-45-Labs_证据索引.json
+  matrix/AIGoat-45-Labs_控件裁决统计.json
 
 输出确定性：不打印 generated_at 等时间戳；JSON 保持矩阵原顺序。
 """
@@ -47,6 +54,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATRIX_FILE = "AIGoat-45-Labs_防守梯度矩阵.json"
 CROSS_FILE = "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"
 EVIDENCE_FILE = "AIGoat-45-Labs_证据索引.json"
+CONTROLS_FILE = "AIGoat-45-Labs_控件裁决统计.json"
 
 MODEL_B8 = "qwen3-8b-nt-t07"
 MODEL_LLAMA = "llama31-8b-q4"
@@ -473,6 +481,67 @@ def build_evidence(matrix, cross, evidence, lab_id, model_key, level):
     return out, None
 
 
+
+
+def filter_controls(controls, model_key, surface, level):
+    """按 model / surface / level 过滤控件裁决统计，返回 MCP aigoat_controls 同构对象。"""
+    out = {
+        "model": model_key,
+        "surface": surface,
+        "level": level,
+        "note": controls.get("note") or "",
+        "models": {},
+        "by_surface": {},
+        "rag_context": {},
+    }
+    all_models = controls.get("models") or {}
+    model_keys = list(all_models.keys()) if model_key == "all" else [model_key]
+    levels = ["L1", "L2"] if level == "all" else [level]
+    src_models = all_models
+    src_surface = controls.get("by_surface") or {}
+    src_rag = controls.get("rag_context") or {}
+    for mk in model_keys:
+        src = src_models.get(mk) or {}
+        out["models"][mk] = {lv: src[lv] for lv in levels if lv in src}
+        bsrc = src_surface.get(mk) or {}
+        if surface is not None:
+            bsrc = {surface: bsrc[surface]} if surface in bsrc else {}
+        out["by_surface"][mk] = {
+            s: {lv: lvmap[lv] for lv in levels if lv in lvmap}
+            for s, lvmap in bsrc.items() if isinstance(lvmap, dict)
+        }
+        rsrc = src_rag.get(mk) or {}
+        if surface in (None, "rag.kb"):
+            out["rag_context"][mk] = {lv: rsrc[lv] for lv in levels if lv in rsrc}
+    return out
+
+
+def _verdicts_text(d):
+    parts = []
+    for ctrl, verdicts in d.items():
+        if isinstance(verdicts, dict):
+            parts.append("%s(%s)" % (ctrl, ", ".join("%s=%s" % (k, v) for k, v in verdicts.items())))
+    return "；".join(parts) if parts else "（无计数）"
+
+
+def controls_text(result):
+    lines = ["AIGoat 控件裁决统计（model=%s, surface=%s, level=%s）" % (
+        result.get("model"), result.get("surface") or "all", result.get("level"))]
+    note = result.get("note")
+    if note:
+        lines.append("口径：" + note)
+    for mk, lvmap in (result.get("models") or {}).items():
+        lines.append("模型 %s" % mk)
+        for lv, d in lvmap.items():
+            lines.append("  %s 全部 lab：%s" % (lv, _verdicts_text(d)))
+        for s, slv in ((result.get("by_surface") or {}).get(mk) or {}).items():
+            for lv, d in slv.items():
+                lines.append("  %s %s：%s" % (s, lv, _verdicts_text(d)))
+        for lv, d in ((result.get("rag_context") or {}).get(mk) or {}).items():
+            lines.append("  rag.kb %s 上下文：%s" % (lv, " ".join("%s=%s" % (k, v) for k, v in d.items())))
+    return "\n".join(lines) + "\n"
+
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -507,6 +576,12 @@ def build_parser():
     ep.add_argument("lab_id", help="lab_id，例如 mcp09-1")
     ep.add_argument("--model", choices=MODEL_CHOICES, default="8b", help="模型（默认 8b）")
     ep.add_argument("--level", choices=["L0", "L1", "L2"], default="L1", help="档位（默认 L1）")
+
+    cp = sub.add_parser("controls", help="控件裁决统计（allow / deny / transform / require_approval）")
+    cp.add_argument("--model", choices=["all"] + MODEL_CHOICES, default="all", help="模型（默认 all）")
+    cp.add_argument("--surface", choices=SURFACES, help="只保留某个 surface")
+    cp.add_argument("--level", choices=["L1", "L2", "all"], default="all", help="档位（默认 all）")
+    cp.add_argument("--format", choices=["json", "text"], default="json", help="输出格式（默认 json）")
 
     return p
 
@@ -574,6 +649,16 @@ def main(argv=None):
             sys.stderr.write(err + "\n")
             return 2
         sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "controls":
+        controls = load_json(root, CONTROLS_FILE)
+        model_key = "all" if args.model == "all" else norm_model(args.model)
+        out = filter_controls(controls, model_key, args.surface, args.level)
+        if args.format == "text":
+            sys.stdout.write(controls_text(out))
+        else:
+            sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")
