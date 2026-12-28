@@ -1,6 +1,6 @@
 # Changelog / 更新记录
 
-## Unreleased / 未发布
+## v1.1.1 — 2026-12-28
 
 ### Added / 新增
 
