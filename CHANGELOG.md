@@ -1,5 +1,20 @@
 # Changelog / 更新记录
 
+## v1.16.0 — 2026-12-28
+
+### Added / 新增
+
+- **MCP Prompts** in `scripts/aigoat_mcp.py`: `initialize` now declares `capabilities.prompts = {"listChanged": false}` alongside `tools` and `resources`.
+  - `prompts/list` → 4 prompts with argument schemas: `defense_ladder_brief` (`surface?`), `l1_bypass_review` (`surface?`, `model?` default 8b), `cross_model_review` (no args), `mcp_supplement_audit` (no args).
+  - `prompts/get` → `{description, messages: [{role: "user", content: {type: "text", text}}]}` with data-grounded prompt text: brief embeds summary numbers + optional per-surface rows/counts; L1 bypass lists every `tag=pass` lab for the chosen surface/model with L2 state (8b 32 / rag.kb 6 / llama31 29); cross-model review embeds all 6 disagreements with review notes; MCP audit embeds mcp09-1 probe (`denied=true`, `executed=false`, `mcp.identity_pin:deny`) and mcp06-1 supplement steps/status for both models.
+  - Errors: unknown prompt / unknown argument / invalid `surface` or `model` enum / non-string argument value / non-object `arguments` → `-32602`; missing or non-string `name` → `-32602`.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **50 → 67** checks (capabilities, prompts/list names + argument schema, 8 content checks incl. 8b/rag.kb/llama31 filters and mcp.client brief, 7 error-path checks, determinism); `SERVER_VERSION` / `serverInfo.version` 1.15.0 → **1.16.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 now documents `tools` + `resources` + `prompts` (4 prompts); `scripts/check_html.py` copy markers 30 → **32** (`prompts/list`, `l1_bypass_review`), still **20/20 PASS** (46 DOM ids / 20 code markers / 32 copy markers).
+- README zh/en MCP section adds prompt table and prompt protocol/error notes; `check_mcp` counts 50/50 → 67/67; version range → v1.16.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.15.0 — 2026-12-28
 
 ### Added / 新增

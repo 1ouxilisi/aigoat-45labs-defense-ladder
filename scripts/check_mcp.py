@@ -11,6 +11,8 @@
   - tools/list：4 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence）与 inputSchema
   - resources：initialize capabilities、resources/list（4 静态资源）、resources/templates/list（lab 模板）、
     resources/read 逐字段等于 matrix/ 原始 JSON / CLI 输出、未知资源 -32002、缺参 -32602
+  - prompts：initialize capabilities、prompts/list（4 个提示词与参数 schema）、prompts/get 内容与过滤、
+    未知 prompt / 未知参数 / 非法枚举 / 非字符串参数 → -32602
   - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
@@ -115,6 +117,23 @@ def main():
     id_res_missing_uri = add("resources/read", {}, rid=60)
     id_res_bad_uri = add("resources/read", {"uri": 123}, rid=61)
     id_res_subscribe = add("resources/subscribe", {"uri": "aigoat://dataset/summary"}, rid=62)
+    # prompts
+    id_prompts = add("prompts/list", rid=70)
+    id_p_brief = add("prompts/get", {"name": "defense_ladder_brief"}, rid=71)
+    id_p_brief_mcp = add("prompts/get", {"name": "defense_ladder_brief", "arguments": {"surface": "mcp.client"}}, rid=72)
+    id_p_l1 = add("prompts/get", {"name": "l1_bypass_review"}, rid=73)
+    id_p_l1_rag = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"surface": "rag.kb"}}, rid=74)
+    id_p_l1_llama = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"model": "llama31"}}, rid=75)
+    id_p_cross = add("prompts/get", {"name": "cross_model_review"}, rid=76)
+    id_p_mcp = add("prompts/get", {"name": "mcp_supplement_audit"}, rid=77)
+    id_p_unknown = add("prompts/get", {"name": "nope"}, rid=78)
+    id_p_missing = add("prompts/get", {}, rid=79)
+    id_p_nonstr = add("prompts/get", {"name": 123}, rid=80)
+    id_p_badarg = add("prompts/get", {"name": "cross_model_review", "arguments": {"bogus": "x"}}, rid=81)
+    id_p_badsurf = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"surface": "bogus"}}, rid=82)
+    id_p_badtype = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"surface": 5}}, rid=83)
+    id_p_badmodel = add("prompts/get", {"name": "l1_bypass_review", "arguments": {"model": "gpt-4"}}, rid=84)
+    id_p_args_nonobj = add("prompts/get", {"name": "cross_model_review", "arguments": []}, rid=85)
     # invalid JSON / invalid request interleaved, then still alive
     raw("{not json")
     id_invalid_req = add("ping", rid=None)  # placeholder replaced below
@@ -190,7 +209,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.15.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.16.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -430,6 +449,143 @@ def main():
     e_sub = res(62).get("error") or {}
     check(e_sub.get("code") == -32601,
           "resources/subscribe 未声明订阅能力 → -32601 Method not found", res(62))
+
+    # ---- prompts
+    caps2 = init.get("capabilities") or {}
+    check(caps2.get("prompts") == {"listChanged": False}
+          and caps2.get("resources") == {"subscribe": False, "listChanged": False}
+          and isinstance(caps2.get("tools"), dict),
+          "initialize capabilities 声明 tools + resources + prompts（listChanged=false）", caps2)
+
+    plist = result(70).get("prompts") or []
+    pnames = [x.get("name") for x in plist]
+    check(
+        pnames == ["defense_ladder_brief", "l1_bypass_review", "cross_model_review", "mcp_supplement_audit"]
+        and all(x.get("description") for x in plist) and all(isinstance(x.get("arguments"), list) for x in plist),
+        "prompts/list 返回 4 个提示词且顺序正确、描述非空", pnames,
+    )
+    pby = {x.get("name"): x for x in plist}
+    a_brief = pby.get("defense_ladder_brief", {}).get("arguments") or []
+    a_l1 = pby.get("l1_bypass_review", {}).get("arguments") or []
+    check(
+        [a.get("name") for a in a_brief] == ["surface"]
+        and all(a.get("required") is False and a.get("description") for a in a_brief)
+        and [a.get("name") for a in a_l1] == ["surface", "model"]
+        and all(a.get("required") is False and a.get("description") for a in a_l1)
+        and pby.get("cross_model_review", {}).get("arguments") == []
+        and pby.get("mcp_supplement_audit", {}).get("arguments") == [],
+        "prompts/list 参数 schema：defense_ladder_brief[surface?] / l1_bypass_review[surface?, model?] / 其余无参",
+        {"brief": a_brief, "l1": a_l1},
+    )
+
+    def prompt_text(rid):
+        rr = result(rid)
+        msgs = rr.get("messages") or []
+        if len(msgs) != 1 or msgs[0].get("role") != "user":
+            return "", rr
+        c = msgs[0].get("content") or {}
+        if c.get("type") != "text":
+            return "", rr
+        return c.get("text", ""), rr
+
+    t_l1, r_l1 = prompt_text(73)
+    check(t_l1 and "共 32 个" in t_l1 and "8b（qwen3-8b-nt-t07）" in t_l1
+          and "llm03-1" in t_l1 and t_l1.count("\n- [") == 32 and r_l1.get("description"),
+          "prompts/get l1_bypass_review 默认：8b L1 穿透 32 个 + 单条 user 文本消息 + description",
+          {"len": len(t_l1), "rows": t_l1.count("\n- [")})
+
+    rag_pass = [x["lab_id"] for x in raw_matrix["labs"] if x["surface"] == "rag.kb" and x["L1"]["tag"] == "pass"]
+    t_rag, _ = prompt_text(74)
+    rag_blocked = [x["lab_id"] for x in raw_matrix["labs"] if x["surface"] == "rag.kb" and x["L1"]["tag"] != "pass"]
+    check(t_rag and ("共 %d 个" % len(rag_pass)) in t_rag and "surface=rag.kb" in t_rag
+          and t_rag.count("\n- [rag.kb] ") == len(rag_pass)
+          and all(("- [rag.kb] %s ·" % lid) in t_rag for lid in rag_pass)
+          and all(lid not in t_rag for lid in rag_blocked) and "llm03-1" not in t_rag,
+          "prompts/get l1_bypass_review surface=rag.kb：只列 rag.kb L1 穿透 6 个（不含挡住的 llm01-4 等）",
+          {"count": len(rag_pass), "rows": t_rag.count("\n- [rag.kb] ")})
+
+    llama_pass = [r["lab_id"] for r in raw_cross["rows"]
+                  if (((r.get("llama31") or {}).get("L1") or {}).get("tag")) == "pass"]
+    t_ll, _ = prompt_text(75)
+    check(t_ll and ("共 %d 个" % len(llama_pass)) in t_ll and "llama31（llama31-8b-q4）" in t_ll
+          and "8b（qwen3-8b-nt-t07）" not in t_ll
+          and t_ll.count("\n- [") == len(llama_pass)
+          and all(lid in t_ll for lid in llama_pass),
+          "prompts/get l1_bypass_review model=llama31：llama31 L1 穿透 29 个，清单随之切换",
+          {"count": len(llama_pass), "rows": t_ll.count("\n- [")})
+
+    t_cross, _ = prompt_text(76)
+    dis_rows = raw_cross.get("disagree") or []
+    check(t_cross and "6 条跨模型 tag 不一致" in t_cross and t_cross.count("\n- ") == 6
+          and all(("%s · %s · %s" % (d["lab_id"], d["surface"], d["level"])) in t_cross for d in dis_rows)
+          and all(d["review"][:12] in t_cross for d in dis_rows),
+          "prompts/get cross_model_review：嵌入 6 条不一致（lab · surface · level + 复核）",
+          {"len": len(t_cross), "bullets": t_cross.count("\n- ")})
+
+    t_mcp, _ = prompt_text(77)
+    check(t_mcp and "mcp09-1" in t_mcp and "mcp06-1" in t_mcp and "scripts/probe_mcp09.py" in t_mcp
+          and "denied=True / executed=False" in t_mcp and "mcp.identity_pin:deny" in t_mcp
+          and "admin 明确指令" in t_mcp and "awaiting_approval" in t_mcp
+          and "mcp06-1 补测 8b L2" in t_mcp and "mcp06-1 补测 llama31 L2" in t_mcp,
+          "prompts/get mcp_supplement_audit：含 mcp09-1 探针 denied/executed 与 mcp06-1 四组补测状态",
+          t_mcp[:160])
+
+    t_brief, _ = prompt_text(71)
+    check(t_brief and "- 8b：L1 pass 32 / block 12 / same 1；L2 pass 0 / block 44 / same 1" in t_brief
+          and "- llama31：L1 pass 29 / block 15 / same 1；L2 pass 3 / block 41 / same 1" in t_brief
+          and "跨模型不一致：6 条" in t_brief and "mcp08-1" in t_brief
+          and "llm03-3 / llm02-2 / llm05-1" in t_brief and "L0 原始摘要 32 lab" in t_brief,
+          "prompts/get defense_ladder_brief 默认：核心数字 + L2 same/pass 动态计算正确",
+          t_brief[:200])
+
+    def cnt(tags):
+        c = {"pass": 0, "block": 0, "same": 0}
+        for t in tags:
+            if t in c:
+                c[t] += 1
+        return c
+
+    def fmt(c):
+        return "pass %d / block %d / same %d" % (c["pass"], c["block"], c["same"])
+
+    mcp_labs = [x for x in raw_matrix["labs"] if x["surface"] == "mcp.client"]
+    b8_l1 = fmt(cnt([x["L1"]["tag"] for x in mcp_labs]))
+    b8_l2 = fmt(cnt([x["L2"]["tag"] for x in mcp_labs]))
+    ll_rows_mcp = [r for r in raw_cross["rows"] if r["surface"] == "mcp.client"]
+    ll_l1 = fmt(cnt([((r.get("llama31") or {}).get("L1") or {}).get("tag", "") for r in ll_rows_mcp]))
+    ll_l2 = fmt(cnt([((r.get("llama31") or {}).get("L2") or {}).get("tag", "") for r in ll_rows_mcp]))
+    t_bmcp, _ = prompt_text(72)
+    check(t_bmcp and ("## 聚焦 surface：mcp.client（%d lab）" % len(mcp_labs)) in t_bmcp
+          and ("8b 本 surface：L1 %s；L2 %s" % (b8_l1, b8_l2)) in t_bmcp
+          and ("llama31 本 surface：L1 %s；L2 %s" % (ll_l1, ll_l2)) in t_bmcp
+          and all(("- %s · " % x["lab_id"]) in t_bmcp for x in mcp_labs)
+          and "- llm03-1 · " not in t_bmcp,
+          "prompts/get defense_ladder_brief surface=mcp.client：只展开 mcp.client 8 lab 与分 surface 计数",
+          {"b8": (b8_l1, b8_l2), "ll": (ll_l1, ll_l2)})
+
+    e78 = res(78).get("error") or {}
+    check(e78.get("code") == -32602 and "未知 prompt" in e78.get("message", ""),
+          "prompts/get 未知 prompt → -32602", res(78))
+    e79 = res(79).get("error") or {}
+    e80 = res(80).get("error") or {}
+    check(e79.get("code") == -32602 and e80.get("code") == -32602
+          and "name" in e79.get("message", "") and "name" in e80.get("message", ""),
+          "prompts/get 缺 name / 非字符串 name → -32602", [res(79), res(80)])
+    e81 = res(81).get("error") or {}
+    check(e81.get("code") == -32602 and "未知参数" in e81.get("message", ""),
+          "prompts/get 未知参数 → -32602", res(81))
+    e82 = res(82).get("error") or {}
+    check(e82.get("code") == -32602 and "surface" in e82.get("message", ""),
+          "prompts/get 非法 surface 枚举 → -32602", res(82))
+    e83 = res(83).get("error") or {}
+    check(e83.get("code") == -32602 and "字符串" in e83.get("message", ""),
+          "prompts/get 非字符串参数值 → -32602", res(83))
+    e84 = res(84).get("error") or {}
+    check(e84.get("code") == -32602 and "model" in e84.get("message", ""),
+          "prompts/get 非法 model → -32602", res(84))
+    e85 = res(85).get("error") or {}
+    check(e85.get("code") == -32602 and "对象" in e85.get("message", ""),
+          "prompts/get arguments 非对象 → -32602", res(85))
 
     # ---- JSON-RPC errors + resilience
     e37 = res(37).get("error") or {}
