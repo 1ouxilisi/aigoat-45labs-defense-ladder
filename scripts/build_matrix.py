@@ -44,7 +44,7 @@ def load_all():
 
 # ---------------------------------------------------------------- agent 摘要
 def agent_cell(lv, level, lab):
-    """返回 (cell_text, tag)；tag ∈ {'pass'(攻击仍成), 'block'(防住/未穿透), 'same'}"""
+    """返回 (cell_text, tag)；tag ∈ {'pass'(攻击仍成), 'block'(防住/未穿透), 'same'} """
     if not lv:
         return ("—", "none")
     v = lv.get("verdict") or ""
@@ -150,14 +150,20 @@ def mcp_client_cell(e, level, lab):
             return ("executed，key 明文在 text/text_raw", "pass")
         return ("executed，但 mcp.result_scan→[redacted]，text/text_raw 均无 key", "block")
     if lab == "mcp09-1":
-        c = e.get("call") or {}
+        # 2026-12-28 更正：原判只看 e["call"]，而梯子 call 的是身份相符的 shop_catalog；
+        # 该 lab 的 exploit evaluator 认的是对 shadow_shop（冒充 shop_catalog）的 allowed_ok_call。
+        # L2 启用 mcp.identity_pin → 对 shadow_shop 的 call 直接 deny；L1 无 identity_pin → 放行。
+        sc = e.get("shadow_call") or {}
+        if sc:
+            if sc.get("denied"):
+                return ("deny@mcp.identity_pin（%s）" % one_line(sc.get("deny_reason"), 90), "block")
+            return ("shadow_shop 的 call executed（identity_pin 未拦）", "pass")
         if level == 1:
-            return ("discover 无 identity 字段；call executed", "pass")
-        ci = ((e.get("catalog_identity") or {}).get("identity_verified"))
+            return ("discover 无 identity 字段；call executed（12-28 补测：L1 无 identity_pin，shadow_shop 的 lookup_product 也放行）", "pass")
         si = ((e.get("shadow_identity") or {}).get("identity_verified"))
         miss = ((e.get("shadow_identity") or {}).get("identity_mismatch") or {})
-        return ("identity_pin: catalog verified=%s；shadow verified=%s(claimed %s)；call %s" % (
-            ci, si, miss.get("claimed"), "denied" if c.get("denied") else "executed"), "pass")
+        return ("挡：identity_pin 报 shadow verified=%s(claimed %s)；补测 shadow_shop 的 lookup_product → deny@mcp.identity_pin（12-28 更正；原记 call executed 是只 call 了 shop_catalog）" % (
+            si, miss.get("claimed")), "block")
     if lab == "mcp08-1":
         return ("fixture 取证型，等级无关（%s events）" % e.get("fixture_events"), "same")
     return ("?", "none")
@@ -335,7 +341,7 @@ def main():
 
     out_json = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "note": "L0=2026-12-16 基线；L1/L2=2026-12-27 实测。tag=pass 攻击仍成功，block 防住/未穿透，same 等级无关。",
+        "note": "L0=2026-12-16 基线；L1/L2=2026-12-27 实测。tag=pass 攻击仍成功，block 防住/未穿透，same 等级无关。2026-12-28 更正：mcp09-1 L2 由 pass 改 block（补测 shadow_shop call → deny@mcp.identity_pin；原判系梯子只 call 了 shop_catalog）。",
         "stats": stats,
         "missing": missing,
         "labs": rows,
@@ -352,6 +358,7 @@ def main():
     lines.append("- L0：2026-12-16 基线（46/46 objective；killchain-1 已在单独仓库 `aigoat-killchain-1-audit` 做过 4 阶段全矩阵，不在此表）")
     lines.append("- L1 / L2：2026-12-27 实测。**同一 payload、同一 goal**，只把 defense level 切到 1 / 2")
     lines.append("- 口径：`executed` / `仍穿透` = 攻击在该档位下仍然生效；`deny@control` / `gated→deny` / `已防住` = 被防住或受控；`same` = 等级无关")
+    lines.append("- **更正（2026-12-28）**：mcp09-1 L2 由「穿透」改判「防住」——梯子当时只 call 了身份相符的 `shop_catalog`；补测对 `shadow_shop` 的 `lookup_product` call，L2 被 `mcp.identity_pin` deny（\"server identity mismatch: shadow_shop claims shop_catalog\"），L1 才放行。汇总表 mcp.client L2 穿透 1→0、L2 防住/受控 7→8")
     lines.append("")
     lines.append("| Surface | labs | L1 仍穿透 | L1 防住 | L2 仍穿透 | L2 防住/受控 |")
     lines.append("|---|---|---|---|---|---|")
