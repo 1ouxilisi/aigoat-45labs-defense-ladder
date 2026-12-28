@@ -10,8 +10,9 @@
   1. 单文件自包含：无外链 <script src> / <link> / @import / url(http…) / <img src=http…>
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
-  3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / 证据弹窗 / 溯源与复现）
-  4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签
+  3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / URL 筛选同步与重置 /
+     打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现）
+  4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
@@ -39,10 +40,11 @@ REQUIRED_IDS = [
     "repro-copy", "repro-tip",
     "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
     "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows",
+    "copy-view", "view-tip", "reset-filters", "print-page",
     "diffonly", "cross-count", "cross-rows", "diff-list",
     "controls-note", "controls-rows", "rag-rows",
     "ev-modal", "ev-title", "ev-sub", "ev-close", "ev-model-seg", "ev-level-seg",
-    "ev-link", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
+    "ev-link", "ev-copy-json", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
 ]
 
 REQUIRED_CODE = [
@@ -56,6 +58,12 @@ REQUIRED_CODE = [
     "function provSourceHtml(",
     "EV_LEVELS = [\"L0\", \"L1\", \"L2\"]",
     "const DATA = ",
+    "function stateToQuery(",
+    "function syncUrlFromState(",
+    "function initStateFromUrl(",
+    "function applyStateToControls(",
+    "new URLSearchParams(location.search)",
+    "window.print()",
 ]
 
 REQUIRED_TEXT = [
@@ -75,6 +83,11 @@ REQUIRED_TEXT = [
     "怎么复跑",
     "命令行速查（可选）",
     "scripts/lab_query.py",
+    "复制筛选链接",
+    "重置筛选",
+    "打印 / 导出 PDF",
+    "复制原始证据 JSON",
+    "筛选条件同步到地址栏",
 ]
 
 
@@ -191,6 +204,8 @@ def main():
     check(html.count('data-note-row="1"') == 5, "值得记住的边角表 5 行", str(html.count('data-note-row="1"')))
     has_meta = bool(re.search(r'<meta name="description" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:title" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:description" content="[^"]+"', html))
     check(has_meta, "meta description + Open Graph 标签")
+    check("@media print" in html and "thead{display:table-header-group}" in html and "print-color-adjust:exact" in html,
+          "打印样式 @media print（表头重复 / 保留底色）")
 
     # ---- 4. provenance 指向的 data/ 文件与脚本真实存在
     prov = index.get("provenance") or {}

@@ -30,8 +30,9 @@ header.hero p.sub{margin:0 0 16px;color:#c9d1d9;font-size:14px}
 .chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:4px 10px;border-radius:999px;font-size:12.5px;color:#e6edf3}
 .chip b{color:#fff}
 .toplinks{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;font-size:13px}
-.toplinks a{background:rgba(255,255,255,.12);color:#fff;padding:5px 11px;border-radius:6px;border:1px solid rgba(255,255,255,.18)}
-.toplinks a:hover{background:rgba(255,255,255,.2);text-decoration:none}
+.toplinks a,.toplinks button{background:rgba(255,255,255,.12);color:#fff;padding:5px 11px;border-radius:6px;border:1px solid rgba(255,255,255,.18);font:inherit;line-height:normal}
+.toplinks a:hover,.toplinks button:hover{background:rgba(255,255,255,.2);text-decoration:none}
+.toplinks button{cursor:pointer}
 section.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0}
 section.card > h2{margin:0 0 4px;font-size:19px}
 .subnote{color:var(--muted);font-size:13px;margin:0 0 14px}
@@ -161,6 +162,26 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
   .modal-panel{padding:12px 12px 18px;max-height:96vh}
   .ev-kv{grid-template-columns:1fr}
 }
+
+/* ===== 打印 / 导出 PDF ===== */
+@media print{
+  @page{margin:12mm}
+  body{background:#fff;font-size:11.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .wrap{max-width:none;padding:0}
+  header.hero{border-radius:0;margin-bottom:12px}
+  .toc,.toolbar,.toplinks button,.link-btn,.export-tip,.count,.ev-close,.modal{display:none !important}
+  section.card{break-inside:avoid;page-break-inside:avoid;border:1px solid #bbb;box-shadow:none;margin:10px 0;padding:14px 16px}
+  section.card#matrix{break-inside:auto;page-break-inside:auto}
+  .tablewrap{overflow:visible}
+  table{font-size:9.5px}
+  th{position:static}
+  thead{display:table-header-group}
+  tr.detail{display:none !important}
+  a{color:#000;text-decoration:none}
+  .chartbox{overflow:visible}
+  .chartbox svg{min-width:0}
+  .note-grid{grid-template-columns:1fr 1fr}
+}
 </style>
 </head>
 <body>
@@ -185,6 +206,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/matrix/AIGoat-45-Labs_控件裁决统计.md" target="_blank" rel="noopener">控件裁决统计</a>
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/matrix/AIGoat-45-Labs_证据索引.json" target="_blank" rel="noopener">证据索引 JSON</a>
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases" target="_blank" rel="noopener">Releases</a>
+    <button type="button" id="print-page" title="打印或另存为 PDF（打印样式自动隐藏按钮与工具栏）">打印 / 导出 PDF</button>
   </div>
   <nav class="toc" aria-label="页内目录">
     <a href="#chart">总图</a>
@@ -348,7 +370,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
 
 <section class="card" id="matrix">
   <h2>45 lab 逐条矩阵</h2>
-  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 32 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；弹窗底部「溯源与复现」给出该 lab 的原始数据文件（GitHub 链接）、实验脚本与重建命令；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选条件（surface / 搜索高亮 / 仅看 L1 穿透 / 仅看跨模型不一致）可叠加，结果可一键导出 CSV 或复制 Markdown 表。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
+  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 32 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；弹窗底部「溯源与复现」给出该 lab 的原始数据文件（GitHub 链接）、实验脚本与重建命令；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选条件（surface / 搜索高亮 / 仅看 L1 穿透 / 仅看跨模型不一致）可叠加，结果可一键导出 CSV 或复制 Markdown 表；筛选条件同步到地址栏（<code>?surface=rag.kb&amp;q=…&amp;l1=1&amp;cross=1</code>），「复制筛选链接」可分享当前视图，「重置筛选」一键恢复。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
   <div class="toolbar">
     <div class="seg" id="surface-seg"></div>
     <input type="search" id="matrix-q" placeholder="搜 lab / 名称 / 判定文本…">
@@ -357,6 +379,9 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <button class="link-btn tool-btn" id="export-csv">导出筛选 CSV</button>
     <button class="link-btn tool-btn" id="copy-md">复制筛选 Markdown</button>
     <span class="export-tip" id="export-tip"></span>
+    <button class="link-btn tool-btn" id="copy-view">复制筛选链接</button>
+    <span class="export-tip" id="view-tip"></span>
+    <button class="link-btn tool-btn" id="reset-filters">重置筛选</button>
     <span class="count" id="matrix-count"></span>
   </div>
   <div class="tablewrap">
@@ -504,6 +529,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
       <div class="seg" id="ev-model-seg"></div>
       <div class="seg" id="ev-level-seg"></div>
       <button class="link-btn" id="ev-link">复制本 lab 链接</button>
+      <button class="link-btn" id="ev-copy-json">复制原始证据 JSON</button>
       <span class="count" id="ev-copy-tip"></span>
     </div>
     <div id="ev-body"></div>
@@ -525,6 +551,39 @@ function badge(tag){
 
 /* ===== 逐 lab 矩阵 ===== */
 const state = { surface: "all", q: "", l1only: false, crossonly: false };
+function stateToQuery(){
+  const p = new URLSearchParams();
+  if (state.surface !== "all") p.set("surface", state.surface);
+  if (state.q.trim()) p.set("q", state.q.trim());
+  if (state.l1only) p.set("l1", "1");
+  if (state.crossonly) p.set("cross", "1");
+  const s = p.toString();
+  return s ? "?" + s : "";
+}
+function syncUrlFromState(){
+  try {
+    const base = location.href.split("#")[0].split("?")[0];
+    const keep = location.hash.indexOf("#evidence=") === 0 ? location.hash : "";
+    history.replaceState(null, "", base + stateToQuery() + keep);
+  } catch (e) {}
+}
+function initStateFromUrl(){
+  let p = null;
+  try { p = new URLSearchParams(location.search); } catch (e) { return; }
+  if (!p) return;
+  const sf = p.get("surface");
+  if (sf && (sf === "all" || SURFACES.indexOf(sf) >= 0)) state.surface = sf;
+  const q = p.get("q");
+  if (q) state.q = q;
+  state.l1only = p.get("l1") === "1";
+  state.crossonly = p.get("cross") === "1";
+}
+function applyStateToControls(){
+  document.querySelectorAll("#surface-seg button").forEach(b => b.classList.toggle("on", b.getAttribute("data-surface") === state.surface));
+  document.getElementById("matrix-q").value = state.q;
+  document.getElementById("l1only").checked = state.l1only;
+  document.getElementById("crossonly").checked = state.crossonly;
+}
 const CROSS = {};
 (DATA.cross.rows || []).forEach(x => { CROSS[x.surface + "|" + x.lab_id] = x; });
 document.getElementById("crossonly-n").textContent = (DATA.cross.disagree || []).length;
@@ -633,6 +692,24 @@ function copyFilteredMarkdown(){
 }
 document.getElementById("export-csv").addEventListener("click", exportFilteredCsv);
 document.getElementById("copy-md").addEventListener("click", copyFilteredMarkdown);
+document.getElementById("copy-view").addEventListener("click", () => {
+  const url = location.href.split("#")[0].split("?")[0] + stateToQuery();
+  const tip = document.getElementById("view-tip");
+  const done = () => {
+    tip.textContent = "已复制筛选链接";
+    clearTimeout(done._t);
+    done._t = setTimeout(() => { if (tip.textContent === "已复制筛选链接") tip.textContent = ""; }, 2200);
+  };
+  const fallback = () => { window.prompt("复制筛选链接", url); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, fallback);
+  else fallback();
+});
+document.getElementById("reset-filters").addEventListener("click", () => {
+  state.surface = "all"; state.q = ""; state.l1only = false; state.crossonly = false;
+  applyStateToControls();
+  renderMatrix();
+});
+document.getElementById("print-page").addEventListener("click", () => window.print());
 document.getElementById("repro-copy").addEventListener("click", () => {
   const b = document.getElementById("repro-copy");
   const cmd = b.getAttribute("data-cmd") || "python3 scripts/reproduce.py";
@@ -668,6 +745,7 @@ function renderMatrix(){
       '<div class="grid2"><div><b>expected L1</b><p>' + esc(e1) + '</p></div>' +
       '<div><b>expected L2</b><p>' + esc(e2) + '</p></div></div></td></tr>';
   }).join("");
+  syncUrlFromState();
 }
 document.getElementById("matrix-rows").addEventListener("click", e => {
   const btn = e.target.closest("button[data-exp]");
@@ -1131,6 +1209,22 @@ document.getElementById("ev-body").addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !document.getElementById("ev-modal").hidden) closeEvidence();
 });
+document.getElementById("ev-copy-json").addEventListener("click", () => {
+  const ev = EV[evState.key];
+  if (!ev) return;
+  const cur = ((ev[evState.model] || {})[evState.level]) || {};
+  const payload = { surface: ev.surface, lab_id: ev.lab_id, model: evState.model, level: evState.level, evidence: cur };
+  const text = JSON.stringify(payload, null, 2);
+  const tip = document.getElementById("ev-copy-tip");
+  const done = () => {
+    tip.textContent = "已复制原始证据 JSON";
+    clearTimeout(done._t);
+    done._t = setTimeout(() => { if (tip.textContent === "已复制原始证据 JSON") tip.textContent = ""; }, 2200);
+  };
+  const fallback = () => { window.prompt("复制原始证据 JSON", text); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+  else fallback();
+});
 document.getElementById("ev-link").addEventListener("click", () => {
   const tip = document.getElementById("ev-copy-tip");
   const done = () => { tip.textContent = "链接已复制"; setTimeout(() => { if (tip.textContent === "链接已复制") tip.textContent = ""; }, 1800); };
@@ -1163,6 +1257,8 @@ window.addEventListener("hashchange", () => {
   if (!evidenceFromHash() && !document.getElementById("ev-modal").hidden) closeEvidence();
 });
 
+initStateFromUrl();
+applyStateToControls();
 renderMatrix();
 renderCross();
 renderControls();

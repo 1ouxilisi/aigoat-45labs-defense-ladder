@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## v1.12.0 — 2026-12-28
+
+### Added / 新增
+
+- `docs/index.html` shareable filter state: surface / search / L1-only / cross-model-only are mirrored into the URL (`?surface=rag.kb&q=…&l1=1&cross=1`) via `history.replaceState` and restored on load (`initStateFromUrl` + `applyStateToControls`), so reload and shared links reproduce the filtered view; new 「复制筛选链接」 button copies the current view URL, 「重置筛选」 restores the full 45-row view. Opening / closing the evidence modal keeps the query string intact.
+- `docs/index.html` print / PDF export: hero button 「打印 / 导出 PDF」 (`window.print()`) plus a `@media print` block that hides toolbar / buttons / TOC / modal, expands table wrappers, repeats `<thead>` across pages, keeps badge / hero background colors (`print-color-adjust:exact`) and avoids breaking report cards across pages.
+- Evidence modal: new 「复制原始证据 JSON」 button copies `{surface, lab_id, model, level, evidence}` for the current model / level cell (L0 / L1 / L2, either model), with a clipboard success tip.
+- `scripts/check_html.py`: required DOM ids 38 → 43 (`copy-view`, `view-tip`, `reset-filters`, `print-page`, `ev-copy-json`), code markers 10 → 16 (`stateToQuery` / `syncUrlFromState` / `initStateFromUrl` / `applyStateToControls` / `URLSearchParams(location.search)` / `window.print()`), copy markers 16 → 21, plus a new `@media print` check → **20/20 PASS**.
+
+### Changed / 变更
+
+- README zh/en: document URL filter sync, copy-link / reset, print / PDF export, copy raw evidence JSON and the updated `check_html.py` scope (20/20); version range → v1.12.0.
+- `docs/index.html` rebuilt (deterministic, still zero external assets); `reproduce.py` stays **13/13 PASS**.
+
 ## v1.11.0 — 2026-12-28
 
 ### Added / 新增
