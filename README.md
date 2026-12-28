@@ -85,8 +85,10 @@ report/
   CORRECTION-2026-12-28-mcp09-1.md        # 12-28 更正：mcp09-1 L2 复核补测（identity_pin 实为 deny）
 matrix/
   AIGoat-45-Labs_防守梯度矩阵.md        # 45 行逐 lab 全表 + 官方 expected_by_level
+  AIGoat-45-Labs_防守梯度矩阵.json      # 机读版：45 lab × L0/L1/L2 tag + 逐 surface 统计（note 含 12-28 更正）
   AIGoat-45-Labs_防守梯度一页总览.md
   AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md   # 45 lab × L1/L2 跨模型逐格对照 + 不一致复核
+  AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json # 机读版：两模型逐格 tag + disagree 复核注
 scripts/
   run_ladder_agent.py   # agent.runner 11 lab × L1/L2
   run_ladder_chat.py    # chat.cracky 12 lab × L1/L2（body 带 defense_level）
@@ -94,7 +96,8 @@ scripts/
   run_ladder_mcp.py     # mcp.client 8 + mcp.host 5（12-28：mcp09-1 补 shadow_shop call）
   supp_mcp06.py         # mcp06-1 L1/L2 补测（admin 明确指令）
   probe_mcp09.py        # 12-28 复核：对 shadow_shop 发 lookup_product，L1 放行 / L2 deny@mcp.identity_pin
-  build_matrix.py       # 汇总 → 矩阵 MD / JSON（JSON 机读版可由它重新生成）
+  build_matrix.py       # 汇总 → matrix/AIGoat-45-Labs_防守梯度矩阵.md / .json
+  build_crossmodel.py   # 跨模型对照 → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
 ```
 
 ## 怎么复跑
@@ -113,14 +116,14 @@ python scripts\build_matrix.py
 - 脚本输出写到脚本所在目录；L0 baseline 摘要用环境变量 `LADDER_AGENT_BASELINE` / `LADDER_CHAT_BASELINE` / `LADDER_RAG_BASELINE` 指定，默认 `../../labs_*_results/_summary.json`
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
-- 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；逐格对照由 `build_crossmodel.py` 生成
+- 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
 
 ## 诚实边界（Limits）
 
 - 两个本地模型（基线 qwen3-8b-nt-t07:latest + 跨模型复验 llama31-8b-q4:latest）、单机本地靶场；不构成对任何真实系统的漏洞结论
 - 官方 expected 是设计预期；偏差里「模型没复现」不等于防线起效（llm01-4 L1、llm09-5、llm09-4）
-- 原始梯子 JSON（`agent_ladder.json` / `chat_ladder.json` / `rag_ladder.json` / `mcp_ladder.json` / `labs_expected.json`，合计约 185 KB）未入库；逐 lab 文本与 tag 都在 `matrix/AIGoat-45-Labs_防守梯度矩阵.md` 与 `build_matrix.py` 的输出里
-- 跨模型对比 JSON（`跨模型对比-45lab-8b-vs-llama31.json`，47 KB）与原始 trace 也未入库；逐 lab 结论在 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` 与跨模型报告里
+- 原始梯子 JSON（`agent_ladder.json` / `chat_ladder.json` / `rag_ladder.json` / `mcp_ladder.json` / `labs_expected.json`，合计约 185 KB）未入库；逐 lab 文本与 tag 都在 `matrix/AIGoat-45-Labs_防守梯度矩阵.md` / `.json` 里
+- 跨模型原始 trace 未入库；逐 lab 结论在 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md` / `.json` 与跨模型报告里
 - 第一轮 rag 梯子因 KB 未清空作废（`rag_ladder_contaminated_v1.json`，未入库），最终值来自 admin 重跑
 - 实测日期 2026-12-27，Windows 单机
 
