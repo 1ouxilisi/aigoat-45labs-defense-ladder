@@ -28,6 +28,9 @@
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
   aigoat_evidence  某 lab × 模型 × 档位的原始证据 JSON（含 supplement 如存在）
+  每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
+  openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
+  （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
 
 资源（Resources，均为 application/json，只读）：
   aigoat://dataset/summary         总览统计（同 aigoat_summary format=json）
@@ -67,12 +70,126 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.19.0"
+SERVER_VERSION = "1.20.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
 MODEL_ENUM = list(lq.MODEL_CHOICES)
 LIST_FORMATS = ["table", "md", "csv", "json"]
+
+COUNT_SCHEMA = {
+    "type": "object",
+    "properties": {"pass": {"type": "integer"}, "block": {"type": "integer"}, "same": {"type": "integer"}},
+    "required": ["pass", "block", "same"],
+}
+
+LAB_TEXT_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "tag": {"type": "string"}},
+    "required": ["text", "tag"],
+}
+
+SUMMARY_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "labs": {"type": "integer"},
+        "surfaces": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "models": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "properties": {"L1": COUNT_SCHEMA, "L2": COUNT_SCHEMA},
+                "required": ["L1", "L2"],
+            },
+        },
+        "cross_disagree": {
+            "type": "object",
+            "properties": {
+                "total": {"type": "integer"},
+                "by_level": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "by_surface": {"type": "object", "additionalProperties": {"type": "integer"}},
+            },
+            "required": ["total", "by_level", "by_surface"],
+        },
+        "evidence": {
+            "type": "object",
+            "properties": {
+                "labs": {"type": "integer"},
+                "l0_counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "l0_raw_summary_labs": {"type": "integer"},
+            },
+            "required": ["labs", "l0_counts", "l0_raw_summary_labs"],
+        },
+    },
+    "required": ["labs", "surfaces", "models", "cross_disagree", "evidence"],
+}
+
+LIST_ROW_PROPERTIES = {
+    k: {"type": "string"} for k in (
+        "surface", "lab_id", "name", "model", "level", "tag", "text",
+        "b8_tag", "b8_text", "llama_tag", "llama_text", "review",
+    )
+}
+LIST_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": ["rows", "diff"]},
+        "count": {"type": "integer", "minimum": 0},
+        "rows": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": LIST_ROW_PROPERTIES,
+                "required": ["surface", "lab_id", "level"],
+            },
+        },
+    },
+    "required": ["kind", "count", "rows"],
+}
+
+SHOW_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "surface": {"type": "string"},
+        "lab_id": {"type": "string"},
+        "name": {"type": "string"},
+        "models": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "L0": {"type": ["string", "object"]},
+                    "L1": LAB_TEXT_SCHEMA,
+                    "L2": LAB_TEXT_SCHEMA,
+                },
+                "required": ["L0", "L1", "L2"],
+            },
+        },
+        "expected": {
+            "type": "object",
+            "properties": {"L1": {"type": "string"}, "L2": {"type": "string"}},
+            "required": ["L1", "L2"],
+        },
+        "cross_disagree": {"type": "array", "items": {"type": "object"}},
+        "supplements": {"type": "object"},
+    },
+    "required": ["surface", "lab_id", "name", "models", "expected", "cross_disagree", "supplements"],
+}
+
+EVIDENCE_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "lab_id": {"type": "string"},
+        "surface": {"type": "string"},
+        "model": {"type": "string"},
+        "level": {"type": "string"},
+        "tag": {"type": ["string", "null"]},
+        "text": {"type": "string"},
+        "evidence": {"type": "object"},
+        "supplement": {"type": "object"},
+    },
+    "required": ["lab_id", "surface", "model", "level", "tag", "text", "evidence"],
+}
 
 TOOLS = [
     {
@@ -86,6 +203,12 @@ TOOLS = [
             },
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "AIGoat 总览统计",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": SUMMARY_OUTPUT_SCHEMA,
     },
     {
         "name": "aigoat_list",
@@ -106,6 +229,12 @@ TOOLS = [
             },
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "AIGoat 筛选逐 lab 结果",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": LIST_OUTPUT_SCHEMA,
     },
     {
         "name": "aigoat_show",
@@ -120,6 +249,12 @@ TOOLS = [
             "required": ["lab_id"],
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "AIGoat 单 lab 详情",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": SHOW_OUTPUT_SCHEMA,
     },
     {
         "name": "aigoat_evidence",
@@ -136,6 +271,12 @@ TOOLS = [
             "required": ["lab_id"],
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "AIGoat 原始证据导出",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": EVIDENCE_OUTPUT_SCHEMA,
     },
 ]
 
@@ -218,8 +359,11 @@ def read_resource(data, uri):
         uri, " / ".join(r["uri"] for r in RESOURCES)))
 
 
-def tool_ok(text):
-    return {"content": [{"type": "text", "text": text}], "isError": False}
+def tool_ok(text, structured=None):
+    result = {"content": [{"type": "text", "text": text}], "isError": False}
+    if structured is not None:
+        result["structuredContent"] = structured
+    return result
 
 
 def tool_error(text):
@@ -272,8 +416,8 @@ def call_summary(args, data):
     matrix, cross, evidence = data
     summary = lq.build_summary(matrix, cross, evidence)
     if fmt == "json":
-        return tool_ok(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
-    return tool_ok(lq.summary_text(summary))
+        return tool_ok(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", summary)
+    return tool_ok(lq.summary_text(summary), summary)
 
 
 def call_list(args, data):
@@ -309,7 +453,7 @@ def call_list(args, data):
                                     headers)
         else:
             text = lq.render_rows(rows, columns, fmt, headers)
-        return tool_ok(text)
+        return tool_ok(text, {"kind": "diff", "count": len(rows), "rows": rows})
     rows = lq.build_list_rows(matrix, cross, ns)
     columns = lq.LIST_COLUMNS
     headers = ["SURFACE", "LAB", "TAG", "DETAIL"]
@@ -321,7 +465,7 @@ def call_list(args, data):
         text = lq.to_table_text(table_rows, ["surface", "lab_id", "tag", "text"], headers)
     else:
         text = lq.render_rows(rows, columns, fmt, headers)
-    return tool_ok(text)
+    return tool_ok(text, {"kind": "rows", "count": len(rows), "rows": rows})
 
 
 def call_show(args, data):
@@ -340,8 +484,8 @@ def call_show(args, data):
     if detail is None:
         return tool_error("未找到 lab：%s（矩阵共 %d 个 lab）" % (lab_id, len(matrix.get("labs", []))))
     if fmt == "json":
-        return tool_ok(json.dumps(detail, ensure_ascii=False, indent=2) + "\n")
-    return tool_ok(lq.show_text(detail))
+        return tool_ok(json.dumps(detail, ensure_ascii=False, indent=2) + "\n", detail)
+    return tool_ok(lq.show_text(detail), detail)
 
 
 def call_evidence(args, data):
@@ -364,7 +508,7 @@ def call_evidence(args, data):
     out, err = lq.build_evidence(matrix, cross, evidence, lab_id, model_key, level)
     if err:
         return tool_error(err)
-    return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+    return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
 
 
 CALLERS = {
@@ -773,7 +917,8 @@ def handle_message(msg, data):
                             "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence 下钻；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|evidence-index 与 aigoat://lab/{lab_id}，"
                             "或用 prompts（defense_ladder_brief / l1_bypass_review / cross_model_review / mcp_supplement_audit）获取结构化分析提示词；"
-                            "prompt 参数与 aigoat://lab/{lab_id} 的 lab_id 可用 completion/complete 自动补全。",
+                            "prompt 参数与 aigoat://lab/{lab_id} 的 lab_id 可用 completion/complete 自动补全。"
+                            "每个工具都带 annotations 与 outputSchema，成功调用的 structuredContent 严格符合 outputSchema。",
         }
         return _jsonrpc_result(rid, result) if has_id else None
 

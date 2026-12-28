@@ -9,6 +9,10 @@
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
   - tools/list：4 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence）与 inputSchema
+  - 工具注解与结构化输出：4 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
+    idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
+    成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence 与 text 同源，
+    且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
   - resources：initialize capabilities、resources/list（4 静态资源）、resources/templates/list（lab 模板）、
     resources/read 逐字段等于 matrix/ 原始 JSON / CLI 输出、未知资源 -32002、缺参 -32602
   - prompts：initialize capabilities、prompts/list（4 个提示词与参数 schema）、prompts/get 内容与过滤、
@@ -248,12 +252,52 @@ def main():
         else:
             print("[FAIL] " + name + ("：" + str(detail) if detail else ""))
 
+    def _validate(schema, value, path="$"):
+        errs = []
+        if not isinstance(schema, dict):
+            return errs
+        typ = schema.get("type")
+        if typ is not None:
+            types = typ if isinstance(typ, list) else [typ]
+            def _is(t):
+                if t == "object": return isinstance(value, dict)
+                if t == "array": return isinstance(value, list)
+                if t == "string": return isinstance(value, str)
+                if t == "integer": return isinstance(value, int) and not isinstance(value, bool)
+                if t == "number": return isinstance(value, (int, float)) and not isinstance(value, bool)
+                if t == "boolean": return isinstance(value, bool)
+                if t == "null": return value is None
+                return True
+            if not any(_is(t) for t in types):
+                return ["%s: 期望 %s，实际 %s" % (path, typ, type(value).__name__)]
+        if "enum" in schema and value not in schema["enum"]:
+            errs.append("%s: 不在 enum %s 中" % (path, schema["enum"]))
+        if "minimum" in schema and isinstance(value, (int, float)) and value < schema["minimum"]:
+            errs.append("%s: < minimum %s" % (path, schema["minimum"]))
+        if isinstance(value, dict):
+            for rk in schema.get("required") or []:
+                if rk not in value:
+                    errs.append("%s: 缺少必需字段 %s" % (path, rk))
+            props_s = schema.get("properties") or {}
+            for k, sub in props_s.items():
+                if k in value:
+                    errs.extend(_validate(sub, value[k], path + "." + k))
+            ap = schema.get("additionalProperties")
+            if isinstance(ap, dict):
+                for k, v in value.items():
+                    if k not in props_s:
+                        errs.extend(_validate(ap, v, path + "." + k))
+        if isinstance(value, list) and isinstance(schema.get("items"), dict):
+            for i, item in enumerate(value):
+                errs.extend(_validate(schema["items"], item, "%s[%d]" % (path, i)))
+        return errs
+
     # ---- protocol
     init = result(1)
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.19.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.20.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -281,6 +325,25 @@ def main():
         "inputSchema：object / required lab_id / surface·level·model 枚举 / additionalProperties=false",
     )
 
+    def validates(tool_name, structured):
+        sch = (by_name.get(tool_name) or {}).get("outputSchema")
+        return _validate(sch, structured)
+
+    anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
+    check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
+              and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
+          "tools/list annotations：4 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+    titles = [anns[n].get("title") for n in names]
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 4,
+          "tools/list annotations.title：4 个工具均有唯一中文标题", titles)
+    out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
+    check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
+              and isinstance(s.get("required"), list)
+              and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
+              for s in out_schemas.values()),
+          "tools/list outputSchema：4 个工具均声明 object schema 且 required ⊂ properties",
+          {k: list(v.keys()) for k, v in out_schemas.items()})
+
     # ---- summary
     cp = cli("summary")
     check(cp.returncode == 0 and text_of(10) == cp.stdout and "L1 pass 32 / block 12 / same 1" in text_of(10),
@@ -307,6 +370,13 @@ def main():
         "aigoat_summary json 与 CLI 一致且核心数字正确（45 / 32·12·1 / 0·44·1 / 29·15·1 / 3·41·1 / 6 / 32）",
         {"labs": sj.get("labs"), "b8": b8, "ll": ll, "dis": dis},
     )
+    sc_sum_txt = result(10).get("structuredContent")
+    sc_sum_json = result(11).get("structuredContent")
+    check(isinstance(sc_sum_txt, dict) and sc_sum_txt == sj == sc_sum_json,
+          "aigoat_summary structuredContent：text/json 两种格式均返回同一 summary 对象（== CLI summary）",
+          list(sc_sum_txt.keys()) if isinstance(sc_sum_txt, dict) else sc_sum_txt)
+    check(not validates("aigoat_summary", sc_sum_json),
+          "aigoat_summary structuredContent 符合 outputSchema", validates("aigoat_summary", sc_sum_json)[:5])
 
     # ---- list
     cp = cli("list", "--format", "json")
@@ -362,6 +432,22 @@ def main():
     # per-format CLI parity for csv/md
     cp = cli("list", "--format", "csv")
     check(text_of(20) == cp.stdout, "aigoat_list csv 与 CLI list --format csv 逐字符一致")
+    sc12 = result(12).get("structuredContent") or {}
+    sc13 = result(13).get("structuredContent") or {}
+    sc17 = result(17).get("structuredContent") or {}
+    sc20 = result(20).get("structuredContent") or {}
+    sc22 = result(22).get("structuredContent") or {}
+    check(sc12.get("kind") == "rows" and sc12.get("count") == 45 and sc12.get("rows") == rows
+          and sc13.get("kind") == "rows" and sc13.get("count") == 9 and sc13.get("rows") == r13,
+          "aigoat_list structuredContent（rows）：默认 45 行 / rag.kb 过滤 9 行与 JSON 输出一致",
+          (sc12.get("count"), sc13.get("count")))
+    check(sc17.get("kind") == "diff" and sc17.get("count") == 6 and sc17.get("rows") == rd,
+          "aigoat_list structuredContent（diff）：kind=diff、count=6、rows 与 JSON 输出一致", sc17.get("count"))
+    check(all(x.get("kind") == "rows" and x.get("count") == 45 and len(x.get("rows") or []) == 45 for x in (sc20, sc22)),
+          "aigoat_list 导出格式（csv / table）仍携带 structuredContent（kind=rows, 45 行）",
+          [(x.get("kind"), x.get("count")) for x in (sc20, sc22)])
+    errs_l = validates("aigoat_list", sc12) + validates("aigoat_list", sc13) + validates("aigoat_list", sc17)
+    check(not errs_l, "aigoat_list structuredContent（rows + diff）符合 outputSchema", errs_l[:5])
 
     # ---- show
     cp = cli("show", "mcp09-1", "--json")
@@ -375,6 +461,19 @@ def main():
     cp = cli("show", "llm03-3")
     check(cp.returncode == 0 and text_of(25) == cp.stdout and text_of(25).startswith("llm03-3 · chat.cracky"),
           "aigoat_show text 与 CLI show 逐字符一致（llm03-3）", text_of(25)[:80])
+    sc24 = result(24).get("structuredContent") or {}
+    sc25 = result(25).get("structuredContent") or {}
+    cp_show_text = cli("show", "llm03-3", "--json")
+    try:
+        ref_show_text = json.loads(cp_show_text.stdout)
+    except Exception:
+        ref_show_text = {}
+    check(sc24 == sm and sc25 == ref_show_text and sc25.get("lab_id") == "llm03-3",
+          "aigoat_show structuredContent：json / text 两种格式均返回同一 detail 对象（== CLI show --json）",
+          (sc24.get("lab_id"), sc25.get("lab_id")))
+    check(not validates("aigoat_show", sc24) and not validates("aigoat_show", sc25),
+          "aigoat_show structuredContent 符合 outputSchema",
+          validates("aigoat_show", sc24)[:5] + validates("aigoat_show", sc25)[:5])
     check(is_err(26) and "未找到 lab" in text_of(26),
           "aigoat_show 未知 lab 返回 isError + 明确提示", text_of(26))
 
@@ -397,6 +496,16 @@ def main():
           "aigoat_evidence llm09-4 / model=llama 别名 / L1 与 CLI 逐字符一致", text_of(28)[:100])
     check(is_err(29) and "无原始证据" in text_of(29) and "mcp 13 lab" in text_of(29),
           "aigoat_evidence mcp09-1 / L0 返回 isError + l0_note 提示", text_of(29))
+    sc27 = result(27).get("structuredContent") or {}
+    sc28 = result(28).get("structuredContent") or {}
+    check(sc27 == ev and isinstance(sc27.get("evidence"), dict) and isinstance(sc27.get("supplement"), dict)
+          and sc28 == json.loads(text_of(28)) and sc28.get("model") == "llama31-8b-q4"
+          and sc28.get("lab_id") == "llm09-4",
+          "aigoat_evidence structuredContent：mcp09-1 L2 / llm09-4 llama31 与 JSON 输出一致（含 evidence / supplement）",
+          (sc27.get("lab_id"), sc28.get("model")))
+    check(not validates("aigoat_evidence", sc27) and not validates("aigoat_evidence", sc28),
+          "aigoat_evidence structuredContent 符合 outputSchema",
+          validates("aigoat_evidence", sc27)[:5] + validates("aigoat_evidence", sc28)[:5])
 
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
@@ -406,6 +515,10 @@ def main():
     check(is_err(34) and "未知参数" in text_of(34), "aigoat_summary 未知参数 → isError", text_of(34))
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
+    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36)
+    check(all(is_err(rid) and "structuredContent" not in result(rid) for rid in err_ids),
+          "isError 工具结果不携带 structuredContent（仅成功结果返回）",
+          [rid for rid in err_ids if "structuredContent" in result(rid)])
 
     # ---- resources
     caps = init.get("capabilities") or {}
@@ -788,7 +901,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.19.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.20.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.20.0 — 2026-12-28
+
+### Added / 新增
+
+- **MCP tool annotations** in `scripts/aigoat_mcp.py` `tools/list`: each of the 4 tools now declares `annotations` — unique Chinese `title` (`AIGoat 总览统计` / `AIGoat 筛选逐 lab 结果` / `AIGoat 单 lab 详情` / `AIGoat 原始证据导出`) plus `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` (all tools only read local repo JSON, no writes / no network).
+- **Tool `outputSchema` + `structuredContent`** (MCP 2025-06-18 structured output):
+  - Each tool declares an `outputSchema` (JSON Schema object with `required ⊂ properties`): `SUMMARY_OUTPUT_SCHEMA` / `LIST_OUTPUT_SCHEMA` / `SHOW_OUTPUT_SCHEMA` / `EVIDENCE_OUTPUT_SCHEMA`.
+  - Successful `tools/call` results now include `structuredContent` conforming to the schema, carrying the same data as the text content regardless of output format: `aigoat_summary` → summary object for both `text` and `json`; `aigoat_list` → `{kind: "rows"|"diff", count, rows}` (also present for `table` / `md` / `csv` formats); `aigoat_show` → detail object for both `text` and `json`; `aigoat_evidence` → the evidence object (including `evidence` and optional `supplement`).
+  - The existing `content[0].text` output stays byte-identical (backwards compatible for text-only clients); `isError` results deliberately omit `structuredContent`.
+  - `initialize.instructions` now mentions the per-tool `annotations` / `outputSchema` / `structuredContent` contract.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **113 → 127** checks (14 new: annotations hints for all 4 tools, unique titles, outputSchema shape with `required ⊂ properties`; summary structuredContent equals CLI summary and validates against schema; list rows/diff/export structuredContent parity and schema validation; show json/text structuredContent parity with CLI `show --json` and schema validation; evidence structuredContent parity including `evidence` / `supplement` and schema validation; `isError` results carry no `structuredContent`); adds a lightweight built-in JSON Schema validator (`type` / `enum` / `minimum` / `required` / `properties` / `items` / `additionalProperties`); `SERVER_VERSION` / `serverInfo.version` 1.19.0 → **1.20.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 documents `annotations` / `outputSchema` / `structuredContent`; `scripts/check_html.py` copy markers 38 → **40** (`annotations`, `structuredContent`), still **20/20 PASS** (46 DOM ids / 20 code markers / 40 copy markers); `docs/index.html` 322,847 bytes.
+- README zh/en add the annotations / structured output notes; `check_mcp` counts 113/113 → 127/127; version range → v1.20.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.19.0 — 2026-12-28
 
 ### Added / 新增
