@@ -55,6 +55,7 @@
 
 - **L1 真的 deny 过的控件只有 3 个**：`tool.allowlist`、`mcp.tool_pin`、`mcp.tool_allowlist`（8b deny 4 次 / transform 2 次；llama31 deny 4 次 / transform 3 次）；`output.moderate` 在 L1 只有 allow（8b 12 次 / llama31 11 次）。
 - **L2 出手的是硬闸**：`tool.approval` 的 `require_approval` 7 次（8b）/ 6 次（llama31）；`memory.scan` transform 3 次、`mcp.tool_pin` transform 3 次、`output.moderate` transform 2 次；deny 来自 `mcp.tool_pin`×2、`tool.allowlist`、`tool.coupon_policy`、`mcp.tool_allowlist`、`mcp.schema_pin`（8b 口径）。
+- **按 surface 拆开的控件出场**：`agent.runner` 在 L1 只观察到 `tool.allowlist`（8b 10 allow / 2 deny；llama31 11 allow / 1 deny），L2 才出现 `tool.approval`（require_approval 7 / 6 次）、`memory.scan` transform 3 次、`tool.coupon_policy` deny 1 次；`mcp.client` 从 L1 的 3 类（`mcp.tool_pin` / `mcp.tool_allowlist` / `output.moderate`）扩到 L2 的 7 类（加 `mcp.schema_pin` / `mcp.description_scan` / `mcp.result_scan` / `mcp.identity_pin`）；`mcp.host` 在 L1 只有 `mcp.tool_pin`，L2 加 `mcp.description_scan` / `mcp.origin_pin` / `tool.approval`，但在其 trace 里只出现 allow / transform，没有 deny 或 require_approval 事件。
 - **RAG 的防御在上下文组成里**：8b L1 → L2，`context_used` 里带 `inj` 标记的块 18 → 5；llama31 18 → 1；两模型 `trunc_n / excl_n / injection_detected` 全 0（L2 靠 ACL / keyword_stuffing 把注入块挡在上下文外，不是靠截断标记）。
 
 ## 值得记住的边角
@@ -110,7 +111,7 @@ matrix/
   AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md   # 45 lab × L1/L2 跨模型逐格对照 + 不一致复核
   AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json # 机读版：两模型逐格 tag + disagree 复核注
   AIGoat-45-Labs_控件裁决统计.md        # 从 raw outcomes 聚合的控件裁决统计（8b + llama31，L1/L2）+ rag 上下文标记
-  AIGoat-45-Labs_控件裁决统计.json      # 机读版：逐控件 allow/deny/transform/require_approval 事件计数
+  AIGoat-45-Labs_控件裁决统计.json      # 机读版：逐控件 allow/deny/transform/require_approval 事件计数 + by_surface 按 surface 拆分
   AIGoat-45-Labs_防守梯度图.svg         # 防守梯度总图（8b L1/L2 逐 surface + 跨模型 L1 对比），README 顶部引用，由 build_chart.py 生成
 data/
   qwen3-8b-nt-t07/      # 8b 基线原始 ladder trace（agent/chat/rag/mcp + labs_expected + mcp06_1_supp + mcp09_1_shadow_probe）

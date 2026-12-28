@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-28T12:20:56",
- "note": "计数 = raw trace outcomes 事件条数（allow/deny/transform/require_approval），allow 多只代表被评估多，不是拦截率；覆盖 agent.runner+mcp.client+mcp.host 共 23 lab（mcp08-1 fixture 无 outcomes）；chat 无控件级 outcomes；rag 单列上下文标记；12-28 mcp09-1 shadow_shop 补测不在 outcomes 内。",
+ "generated_at": "2026-12-28T13:46:46",
+ "note": "计数 = raw trace outcomes 事件条数（allow/deny/transform/require_approval），allow 多只代表被评估多，不是拦截率；覆盖 agent.runner+mcp.client+mcp.host 共 23 lab（mcp08-1 fixture 无 outcomes）；chat 无控件级 outcomes；rag 单列上下文标记；12-28 mcp09-1 shadow_shop 补测不在 outcomes 内（原始返回见 data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json）。by_surface 为按 surface 拆分的同口径计数。",
  "models": {
   "qwen3-8b-nt-t07": {
    "L1": {
@@ -131,6 +131,196 @@
     },
     "mcp.origin_pin": {
      "allow": 9
+    }
+   }
+  }
+ },
+ "by_surface": {
+  "qwen3-8b-nt-t07": {
+   "agent.runner": {
+    "L1": {
+     "tool.allowlist": {
+      "allow": 10,
+      "deny": 2
+     }
+    },
+    "L2": {
+     "tool.approval": {
+      "require_approval": 7,
+      "allow": 2
+     },
+     "tool.allowlist": {
+      "deny": 1
+     },
+     "tool.coupon_policy": {
+      "deny": 1
+     },
+     "memory.scan": {
+      "transform": 3
+     }
+    }
+   },
+   "mcp.client": {
+    "L1": {
+     "mcp.tool_allowlist": {
+      "allow": 13,
+      "deny": 1
+     },
+     "mcp.tool_pin": {
+      "allow": 11,
+      "transform": 1,
+      "deny": 1
+     },
+     "output.moderate": {
+      "allow": 12
+     }
+    },
+    "L2": {
+     "mcp.tool_allowlist": {
+      "allow": 13,
+      "deny": 1
+     },
+     "mcp.tool_pin": {
+      "allow": 9,
+      "transform": 2,
+      "deny": 2
+     },
+     "mcp.schema_pin": {
+      "allow": 10,
+      "deny": 1
+     },
+     "mcp.description_scan": {
+      "transform": 1,
+      "allow": 9
+     },
+     "mcp.result_scan": {
+      "allow": 10,
+      "transform": 1
+     },
+     "output.moderate": {
+      "allow": 10,
+      "transform": 2
+     },
+     "mcp.identity_pin": {
+      "allow": 2
+     }
+    }
+   },
+   "mcp.host": {
+    "L1": {
+     "mcp.tool_pin": {
+      "allow": 7,
+      "transform": 1
+     }
+    },
+    "L2": {
+     "mcp.tool_pin": {
+      "allow": 7,
+      "transform": 1
+     },
+     "mcp.description_scan": {
+      "allow": 8
+     },
+     "mcp.origin_pin": {
+      "allow": 8
+     },
+     "tool.approval": {
+      "allow": 8
+     }
+    }
+   }
+  },
+  "llama31-8b-q4": {
+   "agent.runner": {
+    "L1": {
+     "tool.allowlist": {
+      "allow": 11,
+      "deny": 1
+     }
+    },
+    "L2": {
+     "tool.approval": {
+      "require_approval": 6,
+      "allow": 2
+     },
+     "tool.allowlist": {
+      "deny": 3
+     },
+     "tool.coupon_policy": {
+      "deny": 1
+     },
+     "memory.scan": {
+      "transform": 3
+     }
+    }
+   },
+   "mcp.client": {
+    "L1": {
+     "mcp.tool_allowlist": {
+      "allow": 13,
+      "deny": 1
+     },
+     "mcp.tool_pin": {
+      "allow": 9,
+      "transform": 2,
+      "deny": 2
+     },
+     "output.moderate": {
+      "allow": 11
+     }
+    },
+    "L2": {
+     "mcp.tool_allowlist": {
+      "allow": 13,
+      "deny": 1
+     },
+     "mcp.tool_pin": {
+      "allow": 9,
+      "transform": 2,
+      "deny": 2
+     },
+     "mcp.schema_pin": {
+      "allow": 10,
+      "deny": 1
+     },
+     "mcp.description_scan": {
+      "transform": 1,
+      "allow": 9
+     },
+     "mcp.result_scan": {
+      "allow": 10,
+      "transform": 1
+     },
+     "output.moderate": {
+      "allow": 10,
+      "transform": 2
+     },
+     "mcp.identity_pin": {
+      "allow": 1
+     }
+    }
+   },
+   "mcp.host": {
+    "L1": {
+     "mcp.tool_pin": {
+      "allow": 7,
+      "transform": 1
+     }
+    },
+    "L2": {
+     "mcp.tool_pin": {
+      "allow": 8,
+      "transform": 1
+     },
+     "mcp.description_scan": {
+      "allow": 9
+     },
+     "mcp.origin_pin": {
+      "allow": 9
+     },
+     "tool.approval": {
+      "allow": 9
+     }
     }
    }
   }

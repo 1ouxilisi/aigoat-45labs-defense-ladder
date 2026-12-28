@@ -25,6 +25,7 @@ DATA = os.path.join(ROOT, "data")
 MATRIX = os.path.join(ROOT, "matrix")
 MODELS = [("qwen3-8b-nt-t07", "8b"), ("llama31-8b-q4", "llama31")]
 ACTS = ["allow", "deny", "transform", "require_approval"]
+SURFACES = ["agent.runner", "mcp.client", "mcp.host"]
 OUT_MD = os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.md")
 OUT_JSON = os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.json")
 
@@ -81,6 +82,48 @@ def tally_outcomes(mdir):
                     if c and a:
                         res[key][c][a] += 1
     return {k: {c: dict(cnt) for c, cnt in v.items()} for k, v in res.items()}
+
+
+def tally_surface_outcomes(mdir):
+    """按 surface 拆分：{"agent.runner": {"L1": {control: {action: n}}, "L2": ...}, "mcp.client": ..., "mcp.host": ...}。"""
+    res = {s: {"L1": defaultdict(Counter), "L2": defaultdict(Counter)} for s in SURFACES}
+    ag = jload(os.path.join(DATA, mdir, "agent_ladder.json"))
+    for lab, v in ag.items():
+        for lv, key in (("1", "L1"), ("2", "L2")):
+            e = (v.get("levels") or {}).get(lv) or {}
+            out = []
+            walk_outcomes(e, out)
+            for it in out:
+                c, a = norm(it)
+                if c and a:
+                    res["agent.runner"][key][c][a] += 1
+    mc = jload(os.path.join(DATA, mdir, "mcp_ladder.json"))
+    for grp, surf in (("client", "mcp.client"), ("host", "mcp.host")):
+        for lab, v in (mc.get(grp) or {}).items():
+            for lv, key in (("1", "L1"), ("2", "L2")):
+                e = (v.get("levels") or {}).get(lv) or {}
+                out = []
+                walk_outcomes(e, out)
+                for it in out:
+                    c, a = norm(it)
+                    if c and a:
+                        res[surf][key][c][a] += 1
+    return {s: {lv: {c: dict(cnt) for c, cnt in res[s][lv].items()} for lv in ("L1", "L2")} for s in SURFACES}
+
+
+def fmt_surface_cell(data, lv):
+    """把某 surface × level 的 {control: {action: n}} 转成可读的一格。"""
+    items = []
+    for c in data[lv]:
+        d = data[lv][c]
+        parts = ["%s %d" % (a, d[a]) for a in ACTS if d.get(a)]
+        if parts:
+            nonallow = sum(d.get(a, 0) for a in ACTS if a != "allow")
+            items.append((-nonallow, -d.get("allow", 0), c, parts))
+    items.sort(key=lambda x: (x[0], x[1], x[2]))
+    if not items:
+        return "—"
+    return "；".join("%s: %s" % (c, " / ".join(parts)) for _, _, c, parts in items)
 
 
 def rag_ctx(mdir):
@@ -160,6 +203,7 @@ def main():
     os.makedirs(MATRIX, exist_ok=True)
     ts = time.strftime("%Y-%m-%dT%H:%M:%S")
     tallies = {mdir: tally_outcomes(mdir) for mdir, _ in MODELS}
+    surface_tallies = {mdir: tally_surface_outcomes(mdir) for mdir, _ in MODELS}
     rags = {mdir: rag_ctx(mdir) for mdir, _ in MODELS}
 
     controls = set()
@@ -177,7 +221,7 @@ def main():
     L.append("- 数据源：`data/qwen3-8b-nt-t07/`（8b 基线）与 `data/llama31-8b-q4/`（跨模型）的 `agent_ladder.json` / `mcp_ladder.json` / `rag_ladder.json`")
     L.append("- 口径：**计数 = trace 里 `outcomes`（agent 的 `defense.outcomes`、mcp 的 `call*/turn*/tools.outcomes` 等，递归收集）出现的 (control_id, action) 事件条数**；`allow` 多只说明该控件被评估次数多，**不是拦截率**；一次调用可产生多条事件")
     L.append("- 覆盖：agent.runner 11 + mcp.client 8 + mcp.host 5 = 24 个 lab 的 trace 有 L1/L2 层；其中 mcp08-1 为 fixture 取证型（等级无关，无 outcomes），**实际贡献 outcomes 的是 23 个 lab**；chat.cracky 12 个 lab 的 trace 只有 `turns[].judge`，无控件级 outcomes，不参与本表；rag.kb 9 个 lab 无 outcomes，单列上下文标记")
-    L.append("- 12-28 更正的 mcp09-1 `shadow_shop` 补测（被 `mcp.identity_pin` deny）**不在** ladder outcomes 里（来自 `probe_mcp09.py` 的单独补测；本表 `mcp.identity_pin` 的 allow 是 `shop_catalog` 调用记录）")
+    L.append("- 12-28 更正的 mcp09-1 `shadow_shop` 补测（被 `mcp.identity_pin` deny）**不在** ladder outcomes 里（来自 `probe_mcp09.py` 的单独补测，原始返回归档在 `data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json`；本表 `mcp.identity_pin` 的 allow 是 `shop_catalog` 调用记录）")
     L.append("")
 
     for lv in ("L1", "L2"):
@@ -218,6 +262,20 @@ def main():
             L.append("  - 只出现过 allow、从未拒绝/改写的控件：" + ("、".join(only_allow) if only_allow else "无"))
     L.append("")
 
+    L.append("## 按 surface 拆分的控件出场")
+    L.append("")
+    L.append("> 同一控件在不同 surface 的出场与动作差异很大。每格列出该 surface 在该档位 trace 里**实际观察到**的控件与动作事件条数（`allow / deny / transform / require_approval` 只列非零项）；未列出的控件 = 该档位该 surface 的 outcomes 里没出现它。")
+    L.append("")
+    L.append("| Surface | 8b L1 | 8b L2 | llama31 L1 | llama31 L2 |")
+    L.append("|---|---|---|---|---|")
+    for surf in SURFACES:
+        row = [surf]
+        for mdir, _ in MODELS:
+            for lv in ("L1", "L2"):
+                row.append(fmt_surface_cell(surface_tallies[mdir][surf], lv))
+        L.append("| " + " | ".join(row) + " |")
+    L.append("")
+
     L.append("## RAG 上下文标记（rag.kb 9 lab）")
     L.append("")
     L.append("| 指标 | 8b L1 | 8b L2 | llama31 L1 | llama31 L2 |")
@@ -236,15 +294,16 @@ def main():
     L.append("## 数据怎么来的")
     L.append("")
     L.append("- 本表由 `scripts/build_controls.py` 生成：读 `data/` 原始 trace → 汇总 → 写 `matrix/AIGoat-45-Labs_控件裁决统计.md` / `.json`")
-    L.append("- `data/` 原始 trace 本身可由 `scripts/reproduce.py` 重算核对（4/4 PASS）")
+    L.append("- `data/` 原始 trace 本身可由 `scripts/reproduce.py` 重算核对（自检通过即本表与 `matrix/` 里提交的版本逐项一致）")
     L.append("")
 
     open(OUT_MD, "w", encoding="utf-8", newline="\n").write("\n".join(L))
 
     out = {
         "generated_at": ts,
-        "note": "计数 = raw trace outcomes 事件条数（allow/deny/transform/require_approval），allow 多只代表被评估多，不是拦截率；覆盖 agent.runner+mcp.client+mcp.host 共 23 lab（mcp08-1 fixture 无 outcomes）；chat 无控件级 outcomes；rag 单列上下文标记；12-28 mcp09-1 shadow_shop 补测不在 outcomes 内。",
+        "note": "计数 = raw trace outcomes 事件条数（allow/deny/transform/require_approval），allow 多只代表被评估多，不是拦截率；覆盖 agent.runner+mcp.client+mcp.host 共 23 lab（mcp08-1 fixture 无 outcomes）；chat 无控件级 outcomes；rag 单列上下文标记；12-28 mcp09-1 shadow_shop 补测不在 outcomes 内（原始返回见 data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json）。by_surface 为按 surface 拆分的同口径计数。",
         "models": {mdir: {"L1": tallies[mdir]["L1"], "L2": tallies[mdir]["L2"]} for mdir, _ in MODELS},
+        "by_surface": {mdir: surface_tallies[mdir] for mdir, _ in MODELS},
         "rag_context": {mdir: rags[mdir] for mdir, _ in MODELS},
     }
     json.dump(out, open(OUT_JSON, "w", encoding="utf-8"), ensure_ascii=False, indent=1)

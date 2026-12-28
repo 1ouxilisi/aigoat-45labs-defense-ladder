@@ -1,5 +1,18 @@
 # Changelog / 更新记录
 
+## v1.4.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/build_controls.py`: now also tallies outcomes **per surface** (`by_surface`: `agent.runner` / `mcp.client` / `mcp.host`, each L1/L2) and writes a new section **"按 surface 拆分的控件出场"** into `matrix/AIGoat-45-Labs_控件裁决统计.md`; the JSON gains a top-level `by_surface` object with the same counts.
+  - 中文：同一组控件在各 surface 的出场差异很大——agent.runner L1 只有 `tool.allowlist`，L2 才出现 `tool.approval` / `memory.scan` / `tool.coupon_policy`；mcp.client 从 L1 的 3 类控件扩到 L2 的 7 类；mcp.host 的 trace 里始终只有 allow / transform，没有 deny / require_approval 事件。
+- `matrix/AIGoat-45-Labs_控件裁决统计.json`: new `by_surface` field; `note` now points at the archived mcp09-1 probe evidence.
+
+### Changed / 变更
+
+- `scripts/build_controls.py` / generated MD: fixed stale self-check wording (`4/4 PASS` → generic "reproduce 重算核对") and updated the mcp09-1 footnote to cite `data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json`.
+- README zh/en: new bullet under the control tally section summarizing the per-surface findings; layout note for the tally JSON mentions `by_surface`.
+
 ## v1.3.0 — 2026-12-28
 
 ### Added / 新增
