@@ -15,6 +15,10 @@
     未知 prompt / 未知参数 / 非法枚举 / 非字符串参数 → -32602
   - completions：initialize capabilities、completion/complete 对 prompt 参数（surface / model）与
     资源模板 lab_id 的前缀补全（含大小写与空值）、非法 ref / argument / context → -32602
+  - HTTP transport：--http 启动 Streamable HTTP（POST /mcp，application/json）：initialize、通知 202、
+    tools/call 与 prompts/get 与 completion/complete 和 stdio 结果逐字段等价、批量请求、JSON-RPC 错误仍 200、
+    非法 JSON 400、非法 MCP-Protocol-Version 400、错误 Content-Type 415、非对象 JSON 400、
+    GET / DELETE 405 + Allow: POST、未知路径 404
   - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
@@ -26,8 +30,12 @@
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -242,7 +250,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.17.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.18.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -714,6 +722,165 @@ def main():
     tool_texts = [json.dumps(by_id.get(rid, {}), ensure_ascii=False) for rid in range(10, 37)]
     check(all("generated_at" not in t for t in tool_texts) and "generated_at" in p.stdout,
           "工具响应不含 generated_at（仅 resources 返回的原始 JSON 保留 generated_at 元数据）")
+
+    # ---- HTTP transport (Streamable HTTP, POST /mcp, application/json)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    http_proc = subprocess.Popen(
+        [sys.executable, mcp_py, "--root", root, "--http", "127.0.0.1:%d" % port],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        errors="replace", env=env, cwd=root,
+    )
+    try:
+        ready = False
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            if http_proc.poll() is not None:
+                break
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.settimeout(0.2)
+            try:
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    ready = True
+                    break
+            finally:
+                probe.close()
+            time.sleep(0.05)
+
+        def http_req(method, path, body=None, headers=None):
+            url = "http://127.0.0.1:%d%s" % (port, path)
+            if body is None:
+                data = None
+            elif isinstance(body, bytes):
+                data = body
+            else:
+                data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs = {"Content-Type": "application/json"}
+            if headers:
+                hdrs.update(headers)
+            req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+        def hjson(raw):
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except Exception:
+                return None
+
+        check(ready, "HTTP transport 启动并监听 127.0.0.1 临时端口", http_proc.poll())
+
+        st, hd, raw = http_req("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "check_mcp_http", "version": "1.0"}},
+        })
+        j = hjson(raw) or {}
+        r = j.get("result") or {}
+        caps_h = r.get("capabilities") or {}
+        check(st == 200 and hd.get("content-type", "").startswith("application/json")
+              and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
+              and (r.get("serverInfo") or {}).get("version") == "1.18.0"
+              and caps_h.get("tools") == {"listChanged": False}
+              and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
+              and caps_h.get("prompts") == {"listChanged": False}
+              and caps_h.get("completions") == {},
+              "HTTP initialize → 200 application/json，协议/版本/四项 capability 与 stdio 一致", [st, hd, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        check(st == 202 and raw == b"",
+              "HTTP 通知（无 id）→ 202 空体（不产生 JSON-RPC 响应）", [st, raw[:80]])
+
+        st, hd, raw = http_req("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 501, "method": "tools/call",
+            "params": {"name": "aigoat_summary", "arguments": {}},
+        }, {"MCP-Protocol-Version": "2025-06-18"})
+        j = hjson(raw) or {}
+        check(st == 200 and j.get("result") == result(10),
+              "HTTP tools/call aigoat_summary（带 MCP-Protocol-Version）与 stdio 结果逐字段一致", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 502, "method": "prompts/get",
+            "params": {"name": "l1_bypass_review", "arguments": {"surface": "rag.kb"}},
+        })
+        j = hjson(raw) or {}
+        check(st == 200 and j.get("result") == result(74),
+              "HTTP prompts/get（rag.kb）与 stdio 提示词结果逐字段一致", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 503, "method": "completion/complete",
+            "params": {"ref": {"type": "ref/resource", "uri": "aigoat://lab/{lab_id}"},
+                       "argument": {"name": "lab_id", "value": "mcp0"}},
+        })
+        j = hjson(raw) or {}
+        check(st == 200 and j.get("result") == result(94),
+              "HTTP completion/complete（lab_id 前缀 mcp0）与 stdio 补全结果逐字段一致", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", [
+            {"jsonrpc": "2.0", "id": 504, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 505, "method": "prompts/list"},
+        ])
+        j = hjson(raw)
+        check(st == 200 and isinstance(j, list) and len(j) == 2
+              and j[0].get("id") == 504 and j[0].get("result") == {}
+              and j[1].get("id") == 505 and len((j[1].get("result") or {}).get("prompts") or []) == 4,
+              "HTTP 批量请求（[ping, prompts/list]）→ 200 且按序返回数组", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 506, "method": "resources/read",
+            "params": {"uri": "aigoat://dataset/nope"},
+        })
+        j = hjson(raw) or {}
+        check(st == 200 and (j.get("error") or {}).get("code") == -32002,
+              "HTTP JSON-RPC 业务错误（未知资源 -32002）仍返回 200 + JSON-RPC error", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", b"{not json")
+        j = hjson(raw) or {}
+        check(st == 400 and (j.get("error") or {}).get("code") == -32700,
+              "HTTP 非法 JSON → 400 + -32700", [st, raw[:120]])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 507, "method": "ping"},
+                               {"MCP-Protocol-Version": "1999-01-01"})
+        j = hjson(raw) or {}
+        check(st == 400 and (j.get("error") or {}).get("code") == -32600
+              and "MCP-Protocol-Version" in (j.get("error") or {}).get("message", ""),
+              "HTTP 不支持的 MCP-Protocol-Version → 400 + -32600", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", {"jsonrpc": "2.0", "id": 508, "method": "ping"},
+                               {"Content-Type": "text/plain"})
+        j = hjson(raw) or {}
+        check(st == 415 and (j.get("error") or {}).get("code") == -32600,
+              "HTTP 非 application/json Content-Type → 415", [st, j])
+
+        st, hd, raw = http_req("POST", "/mcp", json.dumps("hi"))
+        j = hjson(raw) or {}
+        check(st == 400 and (j.get("error") or {}).get("code") == -32600,
+              "HTTP 非对象/数组 JSON 请求体 → 400 + -32600", [st, j])
+
+        st, hd, raw = http_req("GET", "/mcp")
+        check(st == 405 and hd.get("allow", "").upper() == "POST",
+              "HTTP GET /mcp → 405 + Allow: POST（不提供 SSE 流）", [st, hd])
+
+        st, hd, raw = http_req("DELETE", "/mcp")
+        check(st == 405 and hd.get("allow", "").upper() == "POST",
+              "HTTP DELETE /mcp → 405 + Allow: POST（无状态、无会话可删）", [st, hd])
+
+        st, hd, raw = http_req("POST", "/nope", {"jsonrpc": "2.0", "id": 509, "method": "ping"})
+        check(st == 404,
+              "HTTP 未知路径 POST /nope → 404", [st, raw[:80]])
+    finally:
+        if http_proc.poll() is None:
+            http_proc.terminate()
+        try:
+            http_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            http_proc.kill()
+            http_proc.wait()
 
     print("结果：%d/%d mcp checks passed" % (ok, total))
     return 0 if ok == total else 1

@@ -11,7 +11,7 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 工具 + Resources + Prompts + Completions 与复制启动命令）
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 工具 + Resources + Prompts + Completions + Streamable HTTP 与复制启动命令）
   4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
 
@@ -105,6 +105,8 @@ REQUIRED_TEXT = [
     "l1_bypass_review",
     "completion/complete",
     "ref/prompt",
+    "--http 127.0.0.1:8787",
+    "POST /mcp",
 ]
 
 

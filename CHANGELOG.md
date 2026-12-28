@@ -1,5 +1,20 @@
 # Changelog / 更新记录
 
+## v1.18.0 — 2026-12-28
+
+### Added / 新增
+
+- **Streamable HTTP transport** in `scripts/aigoat_mcp.py`: new `--http HOST:PORT` flag (default remains stdio). Single endpoint `POST /mcp`, JSON-RPC object or array body (`Content-Type: application/json`), stateless (`application/json` responses, no SSE stream / `Mcp-Session-Id`), loopback-only by default with no auth (warning when bound to a non-loopback address).
+  - Notifications / client responses → `202` empty body; requests → `200 application/json` (batch → ordered JSON array).
+  - Status codes: invalid JSON → `400` (`-32700`), non-object/array JSON → `400` (`-32600`), unsupported `MCP-Protocol-Version` header → `400`, non-`application/json` Content-Type → `415`, `GET` / `DELETE` / `PUT` / `PATCH /mcp` → `405` + `Allow: POST`, unknown path → `404`, body > 1 MiB → `413`; normal JSON-RPC errors (e.g. `-32002` unknown resource) stay `200` + `error`.
+  - Startup line goes to stderr (e.g. `aigoat-defense-ladder 1.18.0 http listening on http://127.0.0.1:8787/mcp`); access logs are silenced.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **84 → 99** checks (15 HTTP checks: server startup; initialize 200 + capabilities; notification 202 empty body; `tools/call` / `prompts/get` / `completion/complete` field-for-field parity with stdio; batch request; JSON-RPC business error stays 200; invalid JSON 400; bad protocol header 400; wrong Content-Type 415; non-object JSON 400; GET 405 + Allow; DELETE 405 + Allow; unknown path 404); `SERVER_VERSION` / `serverInfo.version` 1.17.0 → **1.18.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 documents `--http 127.0.0.1:8787` / `POST /mcp`; `scripts/check_html.py` copy markers 34 → **36** (`--http 127.0.0.1:8787`, `POST /mcp`), still **20/20 PASS** (46 DOM ids / 20 code markers / 36 copy markers).
+- README zh/en add the Streamable HTTP subsection and HTTP status-code notes; `check_mcp` counts 84/84 → 99/99; version range → v1.18.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.17.0 — 2026-12-28
 
 ### Added / 新增

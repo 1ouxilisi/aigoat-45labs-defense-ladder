@@ -8,9 +8,12 @@
 运行（仓库根目录）：
     python3 scripts/aigoat_mcp.py
     python3 scripts/aigoat_mcp.py --root /path/to/repo
+    python3 scripts/aigoat_mcp.py --http 127.0.0.1:8787   # Streamable HTTP：POST /mcp
     python3 scripts/aigoat_mcp.py --version
 
-协议：JSON-RPC 2.0 over stdio，一行一条消息（newline-delimited）；
+协议：JSON-RPC 2.0；默认 stdio（一行一条消息，newline-delimited）；
+--http 时监听 Streamable HTTP 端点 POST /mcp（请求与响应均为 application/json；
+通知 / 客户端响应返回 202 空体；无鉴权，默认仅绑定 127.0.0.1，勿暴露公网）；
 支持 MCP 方法：initialize / notifications/initialized / ping /
   tools/list / tools/call /
   resources/list / resources/templates/list / resources/read /
@@ -47,6 +50,7 @@ import argparse
 import json
 import os
 import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -60,7 +64,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.17.0"
+SERVER_VERSION = "1.18.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -880,18 +884,180 @@ def serve(data, stdin=None, stdout=None):
     return 0
 
 
+MAX_BODY_BYTES = 1024 * 1024
+HTTP_PATH = "/mcp"
+
+
+def _parse_listen(value):
+    if ":" not in value:
+        host, port_s = "127.0.0.1", value
+    else:
+        host, port_s = value.rsplit(":", 1)
+        host = host or "127.0.0.1"
+    try:
+        port = int(port_s)
+    except ValueError:
+        raise SystemExit("--http 地址格式应为 HOST:PORT（例如 127.0.0.1:8787）")
+    if not (0 <= port <= 65535):
+        raise SystemExit("--http 端口越界：%s" % port_s)
+    return host, port
+
+
+class MCPHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address, handler_cls, data):
+        self.data = data
+        super().__init__(server_address, handler_cls)
+
+
+class MCPHTTPHandler(BaseHTTPRequestHandler):
+    server_version = "aigoat-mcp/" + SERVER_VERSION
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # 静默：不让访问日志污染 stderr/stdout
+        return
+
+    def _send_bytes(self, status, raw, ctype, extra_headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if raw:
+            self.wfile.write(raw)
+
+    def _send_json(self, status, obj, extra_headers=None):
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, raw, "application/json; charset=utf-8", extra_headers)
+
+    def _send_text(self, status, text, extra_headers=None):
+        self._send_bytes(status, text.encode("utf-8"), "text/plain; charset=utf-8", extra_headers)
+
+    def _send_empty(self, status, extra_headers=None):
+        self._send_bytes(status, b"", "application/json; charset=utf-8", extra_headers)
+
+    def _rpc_error_body(self, code, message):
+        return _jsonrpc_error(None, code, message)
+
+    def _check_path(self):
+        path = self.path.split("?", 1)[0]
+        if path != HTTP_PATH:
+            self._send_text(404, "Not Found: 仅提供 %s\n" % HTTP_PATH)
+            return False
+        return True
+
+    def do_POST(self):
+        if not self._check_path():
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            self._send_json(415, self._rpc_error_body(
+                -32600, "Unsupported Media Type: Content-Type 必须是 application/json"))
+            return
+        proto = self.headers.get("MCP-Protocol-Version")
+        if proto is not None and proto.strip() not in SUPPORTED_PROTOCOLS:
+            self._send_json(400, self._rpc_error_body(
+                -32600, "Bad Request: 不支持的 MCP-Protocol-Version：%s（支持：%s）" % (
+                    proto.strip(), " / ".join(SUPPORTED_PROTOCOLS))))
+            return
+        try:
+            clen = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, self._rpc_error_body(-32700, "Parse error: Content-Length 非法"))
+            return
+        if clen <= 0:
+            self._send_json(400, self._rpc_error_body(-32700, "Parse error: 请求体为空"))
+            return
+        if clen > MAX_BODY_BYTES:
+            self._send_json(413, self._rpc_error_body(
+                -32600, "Payload Too Large: 请求体超过 %d 字节" % MAX_BODY_BYTES))
+            return
+        raw = self.rfile.read(clen)
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except Exception as e:
+            self._send_json(400, self._rpc_error_body(-32700, "Parse error: %s" % str(e)[:160]))
+            return
+        if not isinstance(msg, (dict, list)):
+            self._send_json(400, self._rpc_error_body(-32600, "Invalid Request: 需要 JSON 对象或数组"))
+            return
+        if isinstance(msg, list):
+            out = []
+            for item in msg:
+                r = handle_message(item, self.server.data)
+                if r is not None:
+                    out.append(r)
+            if not out:
+                self._send_empty(202)
+            else:
+                self._send_json(200, out)
+            return
+        resp = handle_message(msg, self.server.data)
+        if resp is None:
+            self._send_empty(202)
+            return
+        self._send_json(200, resp)
+
+    def _reject_method(self):
+        if self._check_path():
+            self._send_text(405, "Method Not Allowed: 仅支持 POST %s\n" % HTTP_PATH,
+                            {"Allow": "POST"})
+
+    def do_GET(self):
+        self._reject_method()
+
+    def do_DELETE(self):
+        self._reject_method()
+
+    def do_PUT(self):
+        self._reject_method()
+
+    def do_PATCH(self):
+        self._reject_method()
+
+
+def serve_http(data, listen):
+    host, port = _parse_listen(listen)
+    try:
+        httpd = MCPHTTPServer((host, port), MCPHTTPHandler, data)
+    except OSError as e:
+        sys.stderr.write("无法监听 %s:%d：%s\n" % (host, port, e))
+        return 1
+    actual_host, actual_port = httpd.server_address[:2]
+    sys.stderr.write("%s %s http listening on http://%s:%d%s (POST, application/json)\n" % (
+        SERVER_NAME, SERVER_VERSION, actual_host, actual_port, HTTP_PATH))
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        sys.stderr.write("warning: 绑定非回环地址 %s 且无鉴权，仅用于受信内网/容器\n" % host)
+    sys.stderr.flush()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="aigoat_mcp.py",
         description="AIGoat 45-lab 防守梯度数据集 MCP stdio server（纯标准库、只读）",
     )
     ap.add_argument("--root", default=lq.ROOT, help="仓库根目录（默认：脚本所在仓库）")
+    ap.add_argument("--http", metavar="HOST:PORT", default=None,
+                    help="以 Streamable HTTP 方式监听（端点 POST /mcp，返回 application/json；如 127.0.0.1:8787）；默认 stdio")
     ap.add_argument("--version", action="store_true", help="打印版本后退出")
     args = ap.parse_args(argv)
     if args.version:
         sys.stdout.write("%s %s\n" % (SERVER_NAME, SERVER_VERSION))
         return 0
     data = lq.load_all(os.path.abspath(args.root))
+    if args.http:
+        return serve_http(data, args.http)
     return serve(data)
 
 
