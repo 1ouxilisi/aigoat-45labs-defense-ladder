@@ -53,6 +53,11 @@ label.check{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;curs
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
 th{background:#f6f8fa;position:sticky;top:0;z-index:1;font-weight:600;white-space:nowrap}
+.sort-btn{all:unset;display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:inherit;font-weight:600}
+.sort-btn:hover{color:#0969da}
+.sort-btn:focus-visible{outline:2px solid #0969da;outline-offset:2px;border-radius:3px}
+.sort-btn .sort-ind{font-size:10px;opacity:.35;line-height:1}
+.sort-btn.active .sort-ind{opacity:1;color:#0969da}
 tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:#fbfcfd}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px;white-space:nowrap}
@@ -370,7 +375,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
 
 <section class="card" id="matrix">
   <h2>45 lab 逐条矩阵</h2>
-  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 32 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；弹窗底部「溯源与复现」给出该 lab 的原始数据文件（GitHub 链接）、实验脚本与重建命令；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选条件（surface / 搜索高亮 / 仅看 L1 穿透 / 仅看跨模型不一致）可叠加，结果可一键导出 CSV 或复制 Markdown 表；筛选条件同步到地址栏（<code>?surface=rag.kb&amp;q=…&amp;l1=1&amp;cross=1</code>），「复制筛选链接」可分享当前视图，「重置筛选」一键恢复。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
+  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（可切 8b / llama31 与 L0 / L1 / L2；L0 为 12-16 基线摘要，agent/chat/rag 32 lab 有原始摘要、mcp 13 lab 仅矩阵摘要；弹窗底部「溯源与复现」给出该 lab 的原始数据文件（GitHub 链接）、实验脚本与重建命令；支持 <code>#evidence=surface|lab&amp;model=…&amp;level=L0|L1|L2</code> 深链）。筛选条件（surface / 搜索高亮 / 仅看 L1 穿透 / 仅看跨模型不一致）可叠加，结果可一键导出 CSV 或复制 Markdown 表；点击表头可排序（Surface / Lab / 名称 / L1 / L2，L1/L2 按 <code>穿透 → 防住 → 等级无关</code> 排序，再点一次切换升 / 降序，导出与排序一致）；筛选与排序同步到地址栏（<code>?surface=rag.kb&amp;q=…&amp;l1=1&amp;cross=1&amp;sort=L1&amp;dir=desc</code>），「复制筛选链接」可分享当前视图，「重置筛选」一键恢复。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
   <div class="toolbar">
     <div class="seg" id="surface-seg"></div>
     <input type="search" id="matrix-q" placeholder="搜 lab / 名称 / 判定文本…">
@@ -386,7 +391,16 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
   </div>
   <div class="tablewrap">
     <table>
-      <thead><tr><th>Surface</th><th>Lab</th><th>名称</th><th>L1</th><th>L2</th><th></th></tr></thead>
+      <thead id="matrix-sort">
+        <tr>
+          <th class="sortable" data-sort="surface" aria-sort="none"><button type="button" class="sort-btn" data-sort="surface" title="按 Surface 排序（再点切换降序）">Surface <span class="sort-ind">↕</span></button></th>
+          <th class="sortable" data-sort="lab_id" aria-sort="none"><button type="button" class="sort-btn" data-sort="lab_id" title="按 Lab 排序（再点切换降序）">Lab <span class="sort-ind">↕</span></button></th>
+          <th class="sortable" data-sort="name" aria-sort="none"><button type="button" class="sort-btn" data-sort="name" title="按名称排序（再点切换降序）">名称 <span class="sort-ind">↕</span></button></th>
+          <th class="sortable" data-sort="L1" aria-sort="none"><button type="button" class="sort-btn" data-sort="L1" title="按 L1 判定排序：穿透 → 防住 → 等级无关（再点切换降序）">L1 <span class="sort-ind">↕</span></button></th>
+          <th class="sortable" data-sort="L2" aria-sort="none"><button type="button" class="sort-btn" data-sort="L2" title="按 L2 判定排序：穿透 → 防住 → 等级无关（再点切换降序）">L2 <span class="sort-ind">↕</span></button></th>
+          <th></th>
+        </tr>
+      </thead>
       <tbody id="matrix-rows"></tbody>
     </table>
   </div>
@@ -553,13 +567,15 @@ function badge(tag){
 }
 
 /* ===== 逐 lab 矩阵 ===== */
-const state = { surface: "all", q: "", l1only: false, crossonly: false };
+const state = { surface: "all", q: "", l1only: false, crossonly: false, sort: "", dir: "asc" };
+const SORT_KEYS = ["surface", "lab_id", "name", "L1", "L2"];
 function stateToQuery(){
   const p = new URLSearchParams();
   if (state.surface !== "all") p.set("surface", state.surface);
   if (state.q.trim()) p.set("q", state.q.trim());
   if (state.l1only) p.set("l1", "1");
   if (state.crossonly) p.set("cross", "1");
+  if (state.sort) { p.set("sort", state.sort); p.set("dir", state.dir === "desc" ? "desc" : "asc"); }
   const s = p.toString();
   return s ? "?" + s : "";
 }
@@ -580,12 +596,29 @@ function initStateFromUrl(){
   if (q) state.q = q;
   state.l1only = p.get("l1") === "1";
   state.crossonly = p.get("cross") === "1";
+  const sort = p.get("sort");
+  if (sort && SORT_KEYS.indexOf(sort) >= 0) {
+    state.sort = sort;
+    state.dir = p.get("dir") === "desc" ? "desc" : "asc";
+  }
 }
 function applyStateToControls(){
   document.querySelectorAll("#surface-seg button").forEach(b => b.classList.toggle("on", b.getAttribute("data-surface") === state.surface));
   document.getElementById("matrix-q").value = state.q;
   document.getElementById("l1only").checked = state.l1only;
   document.getElementById("crossonly").checked = state.crossonly;
+  syncSortIndicators();
+}
+function syncSortIndicators(){
+  document.querySelectorAll("#matrix-sort th.sortable").forEach(th => {
+    const key = th.getAttribute("data-sort");
+    const active = state.sort === key;
+    const ind = th.querySelector(".sort-ind");
+    const btn = th.querySelector(".sort-btn");
+    if (btn) btn.classList.toggle("active", active);
+    if (ind) ind.textContent = active ? (state.dir === "asc" ? "▲" : "▼") : "↕";
+    th.setAttribute("aria-sort", active ? (state.dir === "asc" ? "ascending" : "descending") : "none");
+  });
 }
 const CROSS = {};
 (DATA.cross.rows || []).forEach(x => { CROSS[x.surface + "|" + x.lab_id] = x; });
@@ -631,9 +664,26 @@ function crossDisagree(x){
   return tagDiff((cr.b8 || {}).L1, (cr.llama31 || {}).L1) || tagDiff((cr.b8 || {}).L2, (cr.llama31 || {}).L2);
 }
 
+function sortRank(tag){
+  return tag === "pass" ? 0 : (tag === "block" ? 1 : 2);
+}
+function sortMatrix(items){
+  if (!state.sort) return items;
+  const key = state.sort;
+  const dir = state.dir === "desc" ? -1 : 1;
+  const idx = {};
+  DATA.matrix.labs.forEach((x, i) => { idx[x.surface + "|" + x.lab_id] = i; });
+  const val = x => (key === "L1" || key === "L2") ? sortRank((x[key] || {}).tag) : String(x[key] == null ? "" : x[key]);
+  return items.slice().sort((a, b) => {
+    const va = val(a), vb = val(b);
+    let c = typeof va === "number" ? (va - vb) : va.localeCompare(vb, "en");
+    if (c !== 0) return c * dir;
+    return (idx[a.surface + "|" + a.lab_id] || 0) - (idx[b.surface + "|" + b.lab_id] || 0);
+  });
+}
 function filteredMatrix(){
   const q = state.q.trim().toLowerCase();
-  return DATA.matrix.labs.filter(x => {
+  const rows = DATA.matrix.labs.filter(x => {
     if (state.surface !== "all" && x.surface !== state.surface) return false;
     if (state.l1only && x.L1.tag !== "pass") return false;
     if (state.crossonly && !crossDisagree(x)) return false;
@@ -644,6 +694,7 @@ function filteredMatrix(){
     }
     return true;
   });
+  return sortMatrix(rows);
 }
 let lastFiltered = [];
 function exportTip(msg){
@@ -708,9 +759,18 @@ document.getElementById("copy-view").addEventListener("click", () => {
   else fallback();
 });
 document.getElementById("reset-filters").addEventListener("click", () => {
-  state.surface = "all"; state.q = ""; state.l1only = false; state.crossonly = false;
+  state.surface = "all"; state.q = ""; state.l1only = false; state.crossonly = false; state.sort = ""; state.dir = "asc";
   applyStateToControls();
   renderMatrix();
+});
+document.querySelectorAll("#matrix-sort button.sort-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const key = btn.getAttribute("data-sort");
+    if (state.sort === key) state.dir = state.dir === "asc" ? "desc" : "asc";
+    else { state.sort = key; state.dir = "asc"; }
+    syncSortIndicators();
+    renderMatrix();
+  });
 });
 document.getElementById("print-page").addEventListener("click", () => window.print());
 function bindCopyButton(btnId, tipId, promptText){
@@ -753,6 +813,7 @@ function renderMatrix(){
       '<div class="grid2"><div><b>expected L1</b><p>' + esc(e1) + '</p></div>' +
       '<div><b>expected L2</b><p>' + esc(e2) + '</p></div></div></td></tr>';
   }).join("");
+  syncSortIndicators();
   syncUrlFromState();
 }
 document.getElementById("matrix-rows").addEventListener("click", e => {

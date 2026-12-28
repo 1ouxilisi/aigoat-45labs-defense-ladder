@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## v1.14.0 — 2026-12-28
+
+### Added / 新增
+
+- **Matrix header sorting** in `docs/index.html`: click any of the 5 headers (`Surface` / `Lab` / `名称` / `L1` / `L2`) to sort ascending, click again to toggle descending; `L1` / `L2` sort by verdict severity `穿透 → 防住 → 等级无关` (`pass` → `block` → `same`), ties preserve the original dataset order; headers show ▲/▼ and expose `aria-sort` (`ascending` / `descending` / `none`), hover/focus styles added.
+- **Sort state in the URL**: `?sort=L1&dir=desc` (alongside `surface / q / l1 / cross`); invalid `sort` / `dir` values are ignored and normalized out of the URL on first render; 「复制筛选链接」 includes sort params; 「重置筛选」 clears sort + restores the original 45-row order; export CSV and copy Markdown use the currently sorted rows.
+
+### Changed / 变更
+
+- `scripts/check_html.py`: required DOM ids 45 → **46** (`matrix-sort`), code markers 17 → **20** (`const SORT_KEYS = `, `function sortMatrix(`, `function syncSortIndicators(`), copy markers 26 → **28** (`点击表头可排序`, `穿透 → 防住 → 等级无关`); still **20/20 PASS**.
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` / `serverInfo.version` 1.13.0 → **1.14.0**; `scripts/check_mcp.py` version assertion updated; MCP self-check still **36/36 PASS**.
+- HTML matrix subnote documents sorting + URL example; Playwright regression (v1.14) covers default order, asc/desc verdict order, stable ties, reload restore, exported CSV / copied Markdown order, combined filter+sort deep link, invalid-param normalization, surface/name sort, evidence modal + details toggle after sorting, reset, print styles.
+- README zh/en updated (feature bullet, URL example, check_html counts, version range v1.14.0); `reproduce.py` still **14/14 PASS**.
+
 ## v1.13.0 — 2026-12-28
 
 ### Added / 新增

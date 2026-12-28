@@ -10,8 +10,8 @@
   1. 单文件自包含：无外链 <script src> / <link> / @import / url(http…) / <img src=http…>
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
-  3. 页面必备 DOM id、交互函数与文案（筛选 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 / URL 筛选同步与重置 /
-     打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 接入与复制启动命令）
+  3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 接入与复制启动命令）
   4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
 
@@ -39,7 +39,7 @@ REQUIRED_IDS = [
     "chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro",
     "repro-copy", "repro-tip", "mcp-copy", "mcp-tip",
     "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
-    "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows",
+    "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows", "matrix-sort",
     "copy-view", "view-tip", "reset-filters", "print-page",
     "diffonly", "cross-count", "cross-rows", "diff-list",
     "controls-note", "controls-rows", "rag-rows",
@@ -60,6 +60,9 @@ REQUIRED_CODE = [
     "const DATA = ",
     "function bindCopyButton(",
     "function stateToQuery(",
+    "const SORT_KEYS = ",
+    "function sortMatrix(",
+    "function syncSortIndicators(",
     "function syncUrlFromState(",
     "function initStateFromUrl(",
     "function applyStateToControls(",
@@ -88,12 +91,14 @@ REQUIRED_TEXT = [
     "重置筛选",
     "打印 / 导出 PDF",
     "复制原始证据 JSON",
-    "筛选条件同步到地址栏",
+    "筛选与排序同步到地址栏",
     "MCP 接入（可选）",
     "复制启动命令",
     "scripts/aigoat_mcp.py",
     "aigoat_summary",
     "aigoat_evidence",
+    "点击表头可排序",
+    "穿透 → 防住 → 等级无关",
 ]
 
 
