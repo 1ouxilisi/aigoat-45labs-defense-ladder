@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## v1.21.0 — 2026-12-28
+
+### Added / 新增
+
+- **MCP tool `aigoat_controls`** (5th tool in `scripts/aigoat_mcp.py`, `tools/list` order: summary / list / show / evidence / controls): query the control outcome tally (allow / deny / transform / require_approval) with optional filters `model` (`all` or 8b / llama31 aliases, folded via `lab_query.norm_model`), `surface` (5-value enum), `level` (`L1` / `L2` / `all`) and `format` (`json` / `text`, default `json`).
+  - Output object: `{model, surface, level, note, models, by_surface, rag_context}` — counts copied from `matrix/AIGoat-45-Labs_控件裁决统计.json`; filtering keeps only the requested model / levels, narrows `by_surface` to the requested surface (empty per-model objects when absent), and keeps `rag_context` only when `surface` is omitted or `rag.kb`; `note` preserves the counting caveat (raw trace outcomes event counts, not a block rate).
+  - `text` format renders a readable Chinese summary (header + note + per-model / per-level control counts + by-surface breakdown + rag.kb context flags); both formats return `structuredContent` conforming to the new `CONTROLS_OUTPUT_SCHEMA` (`required` = all seven fields), with `annotations` title 「AIGoat 控件裁决统计」 and read-only / non-destructive / idempotent / closed-world hints.
+  - Missing `matrix/AIGoat-45-Labs_控件裁决统计.json` → `isError` with an explicit Chinese message; invalid enum values / unknown arguments hit the same error path as other tools.
+- **MCP resources expanded 4 → 10 static resources** (plus the unchanged `aigoat://lab/{lab_id}` template):
+  - `aigoat://dataset/controls` (`application/json`): raw control outcome tally JSON.
+  - `aigoat://report/defense-ladder`, `aigoat://report/crossmodel`, `aigoat://report/mcp09-1-correction`, `aigoat://overview/defense-ladder` (all `text/markdown`): full report / overview texts read verbatim from the repo files.
+  - `aigoat://chart/defense-ladder` (`image/svg+xml`): the defense-ladder SVG chart.
+  - Resources are loaded via `_load_extras(root)` appended as the 4th element of the loaded data tuple; `resources/read` now emits the true `mimeType` per resource and returns `-32002` when a referenced file is missing.
+
+### Changed / 变更
+
+- `scripts/check_mcp.py`: self-check expanded **127 → 140** checks (13 new: `aigoat_controls` inputSchema enums/defaults/additionalProperties=false; default all-model JSON output equals raw tally for models/by_surface + note; `model=8b level=L2 format=text` folds alias to `qwen3-8b-nt-t07`, keeps only L2, renders readable Chinese summary; `model=llama31 surface=agent.runner` keeps one model/surface and empty rag_context; `surface=rag.kb` empties by_surface and preserves rag_context; structuredContent schema validation across default/filtered/rag outputs; invalid model / unknown argument / invalid level → isError without structuredContent; `resources/read aigoat://dataset/controls` equals raw tally JSON; five new Markdown / SVG resources read byte-for-byte equal to their repo files with correct mimeType and `<svg` root); resource list assertion now expects 10 URIs with per-URI mimeType; tool-count messages / annotations-title uniqueness updated 4 → 5; `SERVER_VERSION` / `serverInfo.version` 1.20.0 → **1.21.0**.
+- `scripts/build_html.py` + `docs/index.html`: 「怎么复跑」 step 5 documents `aigoat_controls` and the 10 static resources (5 JSON + 4 Markdown + 1 SVG); `scripts/check_html.py` copy markers 40 → **45** (`aigoat_controls`, `aigoat://dataset/controls`, `aigoat://report/defense-ladder`, `aigoat://overview/defense-ladder`, `aigoat://chart/defense-ladder`), still **20/20 PASS**; `docs/index.html` 323,298 bytes.
+- README zh/en update tool / resource tables (`aigoat_controls`, controls resource, report / overview / SVG resources with MIME), `check_mcp` counts 127/127 → 140/140, copy markers 40 → 45, version range → v1.21.0; `reproduce.py` still **14/14 PASS**.
+
 ## v1.20.0 — 2026-12-28
 
 ### Added / 新增

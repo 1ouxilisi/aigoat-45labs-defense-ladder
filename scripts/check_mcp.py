@@ -8,13 +8,14 @@
 
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
-  - tools/list：4 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence）与 inputSchema
+  - tools/list：5 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls）与 inputSchema
   - 工具注解与结构化输出：4 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
     idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
     成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence 与 text 同源，
     且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
-  - resources：initialize capabilities、resources/list（4 静态资源）、resources/templates/list（lab 模板）、
-    resources/read 逐字段等于 matrix/ 原始 JSON / CLI 输出、未知资源 -32002、缺参 -32602
+  - resources：initialize capabilities、resources/list（10 静态资源：5 JSON + 4 Markdown + 1 SVG）、
+    resources/templates/list（lab 模板）、resources/read 逐字段等于 matrix/ 原始 JSON / report·overview·chart 文件原文 /
+    CLI 输出、未知资源 -32002、缺参 -32602
   - prompts：initialize capabilities、prompts/list（4 个提示词与参数 schema）、prompts/get 内容与过滤、
     未知 prompt / 未知参数 / 非法枚举 / 非字符串参数 → -32602
   - completions：initialize capabilities、completion/complete 对 prompt 参数（surface / model）与
@@ -118,6 +119,13 @@ def main():
     id_err_unknown_arg = tool("aigoat_summary", {"bogus": 1}, rid=34)
     id_err_type = tool("aigoat_list", {"diff": "yes"}, rid=35)
     id_err_level = tool("aigoat_evidence", {"lab_id": "mcp09-1", "level": "L9"}, rid=36)
+    id_ctrl_default = tool("aigoat_controls", {}, rid=40)
+    id_ctrl_8b_l2 = tool("aigoat_controls", {"model": "8b", "level": "L2", "format": "text"}, rid=41)
+    id_ctrl_llama_surf = tool("aigoat_controls", {"model": "llama31", "surface": "agent.runner"}, rid=42)
+    id_ctrl_rag = tool("aigoat_controls", {"surface": "rag.kb"}, rid=43)
+    id_err_ctrl_model = tool("aigoat_controls", {"model": "gpt-4"}, rid=44)
+    id_err_ctrl_arg = tool("aigoat_controls", {"bogus": 1}, rid=64)
+    id_err_ctrl_level = tool("aigoat_controls", {"level": "L9"}, rid=65)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
     # resources
@@ -127,6 +135,12 @@ def main():
     id_res_matrix = add("resources/read", {"uri": "aigoat://dataset/matrix"}, rid=53)
     id_res_cross = add("resources/read", {"uri": "aigoat://dataset/crossmodel"}, rid=54)
     id_res_ev = add("resources/read", {"uri": "aigoat://dataset/evidence-index"}, rid=55)
+    id_res_ctrl = add("resources/read", {"uri": "aigoat://dataset/controls"}, rid=45)
+    id_res_report_def = add("resources/read", {"uri": "aigoat://report/defense-ladder"}, rid=46)
+    id_res_report_cross = add("resources/read", {"uri": "aigoat://report/crossmodel"}, rid=47)
+    id_res_report_corr = add("resources/read", {"uri": "aigoat://report/mcp09-1-correction"}, rid=48)
+    id_res_overview = add("resources/read", {"uri": "aigoat://overview/defense-ladder"}, rid=49)
+    id_res_chart = add("resources/read", {"uri": "aigoat://chart/defense-ladder"}, rid=63)
     id_res_lab = add("resources/read", {"uri": "aigoat://lab/mcp09-1"}, rid=56)
     id_res_lab2 = add("resources/read", {"uri": "aigoat://lab/llm03-3"}, rid=57)
     id_res_unknown = add("resources/read", {"uri": "aigoat://dataset/nope"}, rid=58)
@@ -297,7 +311,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.20.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.21.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -307,8 +321,8 @@ def main():
           "notifications/initialized 不产生响应；ping 返回 {}", res(2))
     tools = result(4).get("tools") or []
     names = [t.get("name") for t in tools]
-    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence"],
-          "tools/list 返回 4 个工具且顺序正确", names)
+    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls"],
+          "tools/list 返回 5 个工具且顺序正确", names)
     by_name = {t.get("name"): t for t in tools}
     sch_sum = ((by_name.get("aigoat_summary") or {}).get("inputSchema") or {})
     sch_list = ((by_name.get("aigoat_list") or {}).get("inputSchema") or {})
@@ -324,6 +338,18 @@ def main():
         and all(s.get("additionalProperties") is False for s in (sch_sum, sch_list, sch_show, sch_ev)),
         "inputSchema：object / required lab_id / surface·level·model 枚举 / additionalProperties=false",
     )
+    ctrl_sch = ((by_name.get("aigoat_controls") or {}).get("inputSchema") or {})
+    cprops = ctrl_sch.get("properties") or {}
+    check(
+        ctrl_sch.get("type") == "object" and ctrl_sch.get("additionalProperties") is False
+        and cprops.get("model", {}).get("enum") == ["all", "8b", "qwen3-8b-nt-t07", "qwen", "llama31", "llama31-8b-q4", "llama"]
+        and cprops.get("surface", {}).get("enum") == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+        and cprops.get("level", {}).get("enum") == ["L1", "L2", "all"]
+        and cprops.get("format", {}).get("enum") == ["json", "text"]
+        and cprops.get("model", {}).get("default") == "all",
+        "aigoat_controls inputSchema：model 支持 all/8b/llama31、surface·level·format 枚举、additionalProperties=false",
+        {"model": cprops.get("model"), "surface": cprops.get("surface"), "level": cprops.get("level")},
+    )
 
     def validates(tool_name, structured):
         sch = (by_name.get(tool_name) or {}).get("outputSchema")
@@ -332,16 +358,16 @@ def main():
     anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
     check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
               and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
-          "tools/list annotations：4 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+          "tools/list annotations：5 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
     titles = [anns[n].get("title") for n in names]
-    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 4,
-          "tools/list annotations.title：4 个工具均有唯一中文标题", titles)
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 5,
+          "tools/list annotations.title：5 个工具均有唯一中文标题", titles)
     out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
     check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
               and isinstance(s.get("required"), list)
               and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
               for s in out_schemas.values()),
-          "tools/list outputSchema：4 个工具均声明 object schema 且 required ⊂ properties",
+          "tools/list outputSchema：5 个工具均声明 object schema 且 required ⊂ properties",
           {k: list(v.keys()) for k, v in out_schemas.items()})
 
     # ---- summary
@@ -507,6 +533,54 @@ def main():
           "aigoat_evidence structuredContent 符合 outputSchema",
           validates("aigoat_evidence", sc27)[:5] + validates("aigoat_evidence", sc28)[:5])
 
+    # ---- controls
+    raw_controls = json.load(open(os.path.join(root, "matrix", "AIGoat-45-Labs_控件裁决统计.json"), encoding="utf-8"))
+    sc_ctrl = result(40).get("structuredContent") or {}
+    try:
+        ctrl_j = json.loads(text_of(40))
+    except Exception:
+        ctrl_j = None
+    raw_models = raw_controls.get("models") or {}
+    check(ctrl_j == sc_ctrl and sc_ctrl.get("model") == "all" and sc_ctrl.get("level") == "all"
+          and set((sc_ctrl.get("models") or {}).keys()) == {"qwen3-8b-nt-t07", "llama31-8b-q4"}
+          and (sc_ctrl.get("models") or {}).get("qwen3-8b-nt-t07", {}).get("L1") == raw_models.get("qwen3-8b-nt-t07", {}).get("L1")
+          and (sc_ctrl.get("models") or {}).get("llama31-8b-q4", {}).get("L2") == raw_models.get("llama31-8b-q4", {}).get("L2")
+          and set((sc_ctrl.get("by_surface") or {}).keys()) == {"qwen3-8b-nt-t07", "llama31-8b-q4"}
+          and bool(sc_ctrl.get("note")),
+          "aigoat_controls 默认（model=all / json）：models·by_surface 两模型齐全且计数与控件统计 JSON 一致",
+          list(sc_ctrl.keys()) if sc_ctrl else result(40))
+    sc_ctrl2 = result(41).get("structuredContent") or {}
+    t_ctrl2 = text_of(41)
+    check(sc_ctrl2.get("model") == "qwen3-8b-nt-t07" and sc_ctrl2.get("level") == "L2"
+          and list((sc_ctrl2.get("models") or {}).keys()) == ["qwen3-8b-nt-t07"]
+          and list(((sc_ctrl2.get("models") or {}).get("qwen3-8b-nt-t07") or {}).keys()) == ["L2"]
+          and "AIGoat 控件裁决统计（model=qwen3-8b-nt-t07, surface=all, level=L2）" in t_ctrl2
+          and "口径：" in t_ctrl2 and "L2 全部 lab" in t_ctrl2,
+          "aigoat_controls model=8b level=L2 format=text：别名归一 qwen3-8b-nt-t07、仅 L2、可读摘要", t_ctrl2[:140])
+    sc_ctrl3 = result(42).get("structuredContent") or {}
+    check(sc_ctrl3.get("model") == "llama31-8b-q4" and sc_ctrl3.get("surface") == "agent.runner"
+          and list((sc_ctrl3.get("by_surface") or {}).keys()) == ["llama31-8b-q4"]
+          and list(((sc_ctrl3.get("by_surface") or {}).get("llama31-8b-q4") or {}).keys()) == ["agent.runner"]
+          and sc_ctrl3.get("rag_context") == {} and list((sc_ctrl3.get("models") or {}).keys()) == ["llama31-8b-q4"],
+          "aigoat_controls model=llama31 surface=agent.runner：仅该 surface + 单模型，rag_context 为空",
+          sc_ctrl3.get("by_surface"))
+    sc_ctrl4 = result(43).get("structuredContent") or {}
+    rag4 = sc_ctrl4.get("rag_context") or {}
+    raw_rag = raw_controls.get("rag_context") or {}
+    check(sc_ctrl4.get("surface") == "rag.kb"
+          and all(v == {} for v in (sc_ctrl4.get("by_surface") or {}).values())
+          and set(rag4.keys()) == {"qwen3-8b-nt-t07", "llama31-8b-q4"}
+          and rag4.get("qwen3-8b-nt-t07", {}).get("L1") == raw_rag.get("qwen3-8b-nt-t07", {}).get("L1")
+          and rag4.get("llama31-8b-q4", {}).get("L2") == raw_rag.get("llama31-8b-q4", {}).get("L2"),
+          "aigoat_controls surface=rag.kb：by_surface 为空、rag_context 与原始统计一致", rag4)
+    errs_c = (validates("aigoat_controls", sc_ctrl) + validates("aigoat_controls", sc_ctrl2)
+              + validates("aigoat_controls", sc_ctrl3) + validates("aigoat_controls", sc_ctrl4))
+    check(not errs_c, "aigoat_controls structuredContent（默认 / 过滤 / rag）符合 outputSchema", errs_c[:5])
+    check(is_err(44) and "model" in text_of(44) and is_err(64) and "未知参数" in text_of(64)
+          and is_err(65) and "level" in text_of(65),
+          "aigoat_controls 错误路径：非法 model / 未知参数 / 非法 level → isError",
+          [text_of(44)[:40], text_of(64)[:40], text_of(65)[:40]])
+
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
     check(is_err(31) and "status" in text_of(31), "aigoat_list diff=true + status → isError", text_of(31))
@@ -515,7 +589,7 @@ def main():
     check(is_err(34) and "未知参数" in text_of(34), "aigoat_summary 未知参数 → isError", text_of(34))
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
-    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36)
+    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65)
     check(all(is_err(rid) and "structuredContent" not in result(rid) for rid in err_ids),
           "isError 工具结果不携带 structuredContent（仅成功结果返回）",
           [rid for rid in err_ids if "structuredContent" in result(rid)])
@@ -526,13 +600,23 @@ def main():
           and isinstance(caps.get("tools"), dict),
           "initialize capabilities 声明 tools + resources（subscribe=false, listChanged=false）", caps)
     rlist = result(50).get("resources") or []
+    expected_res_mimes = {
+        "aigoat://dataset/summary": "application/json",
+        "aigoat://dataset/matrix": "application/json",
+        "aigoat://dataset/crossmodel": "application/json",
+        "aigoat://dataset/controls": "application/json",
+        "aigoat://dataset/evidence-index": "application/json",
+        "aigoat://report/defense-ladder": "text/markdown",
+        "aigoat://report/crossmodel": "text/markdown",
+        "aigoat://report/mcp09-1-correction": "text/markdown",
+        "aigoat://overview/defense-ladder": "text/markdown",
+        "aigoat://chart/defense-ladder": "image/svg+xml",
+    }
     check(
-        [r.get("uri") for r in rlist] == [
-            "aigoat://dataset/summary", "aigoat://dataset/matrix",
-            "aigoat://dataset/crossmodel", "aigoat://dataset/evidence-index",
-        ]
-        and all(r.get("name") and r.get("description") and r.get("mimeType") == "application/json" for r in rlist),
-        "resources/list 返回 4 个静态资源（summary / matrix / crossmodel / evidence-index，均 application/json）",
+        [r.get("uri") for r in rlist] == list(expected_res_mimes.keys())
+        and all(r.get("name") and r.get("description") for r in rlist)
+        and {r.get("uri"): r.get("mimeType") for r in rlist} == expected_res_mimes,
+        "resources/list 返回 10 个静态资源（5 JSON + 4 Markdown + 1 SVG，mimeType 正确）",
         [(r.get("uri"), r.get("mimeType")) for r in rlist],
     )
     rtpl = result(51).get("resourceTemplates") or []
@@ -577,6 +661,43 @@ def main():
     e_obj, e_c = res_payload(55, "aigoat://dataset/evidence-index")
     check(e_obj == raw_ev and bool(e_obj.get("labs") or e_obj.get("provenance")),
           "resources/read aigoat://dataset/evidence-index = 证据索引原始 JSON", {"keys": sorted((e_obj or {}).keys())[:8]} if e_obj else result(55))
+
+    ctrl_res_obj, ctrl_res_c = res_payload(45, "aigoat://dataset/controls")
+    check(ctrl_res_obj == raw_controls and bool(ctrl_res_obj.get("note")),
+          "resources/read aigoat://dataset/controls = 控件裁决统计原始 JSON", ctrl_res_c if ctrl_res_c else result(45))
+
+    def asset_text(rid, uri, mime):
+        rr = result(rid)
+        contents = rr.get("contents") or []
+        if len(contents) != 1:
+            return None, None, rr
+        c = contents[0]
+        if c.get("uri") != uri or c.get("mimeType") != mime:
+            return None, None, rr
+        return c.get("text"), c, rr
+
+    def read_repo_file(rel):
+        with open(os.path.join(root, *rel.split("/")), "r", encoding="utf-8") as f:
+            return f.read()
+
+    for rid, uri, mime, rel, label in [
+        (46, "aigoat://report/defense-ladder", "text/markdown",
+         "report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md", "防守梯度主报告"),
+        (47, "aigoat://report/crossmodel", "text/markdown",
+         "report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md", "跨模型复验报告"),
+        (48, "aigoat://report/mcp09-1-correction", "text/markdown",
+         "report/CORRECTION-2026-12-28-mcp09-1.md", "mcp09-1 更正说明"),
+        (49, "aigoat://overview/defense-ladder", "text/markdown",
+         "matrix/AIGoat-45-Labs_防守梯度一页总览.md", "一页总览"),
+        (63, "aigoat://chart/defense-ladder", "image/svg+xml",
+         "matrix/AIGoat-45-Labs_防守梯度图.svg", "SVG 总图"),
+    ]:
+        txt, c, rr = asset_text(rid, uri, mime)
+        exp = read_repo_file(rel)
+        check(txt == exp and len(exp) > 100
+              and (uri != "aigoat://chart/defense-ladder" or (txt or "").lstrip().startswith("<svg")),
+              "resources/read %s = %s 文件原文（%s）" % (uri, label, mime),
+              {"mime": c.get("mimeType") if c else None, "len": len(txt) if txt else None, "expected": len(exp)})
 
     cp = cli("show", "mcp09-1", "--json")
     lab_obj, lab_c = res_payload(56, "aigoat://lab/mcp09-1")
@@ -901,7 +1022,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.20.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.21.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

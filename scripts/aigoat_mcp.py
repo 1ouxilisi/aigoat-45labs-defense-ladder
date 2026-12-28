@@ -23,21 +23,28 @@
   completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
-工具（4 个，均为只读）：
+工具（5 个，均为只读）：
   aigoat_summary   总览统计（45 lab / 5 surface / 两模型 L1·L2 / 6 条跨模型不一致 / L0 覆盖）
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
   aigoat_evidence  某 lab × 模型 × 档位的原始证据 JSON（含 supplement 如存在）
+  aigoat_controls  控件裁决统计（allow/deny/transform/require_approval，按 model / surface / level 过滤；json|text）
   每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
   openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
   （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
 
-资源（Resources，均为 application/json，只读）：
-  aigoat://dataset/summary         总览统计（同 aigoat_summary format=json）
-  aigoat://dataset/matrix          45 lab 防守梯度矩阵原始 JSON
-  aigoat://dataset/crossmodel      8b vs llama31 跨模型对比原始 JSON
-  aigoat://dataset/evidence-index  逐 lab × 模型 × 档位证据索引原始 JSON
-  aigoat://lab/{lab_id}            单 lab 详情模板（同 aigoat_show format=json）
+资源（Resources，10 个静态资源 + 1 个 lab 模板，只读）：
+  aigoat://dataset/summary             总览统计（application/json，同 aigoat_summary format=json）
+  aigoat://dataset/matrix              45 lab 防守梯度矩阵原始 JSON
+  aigoat://dataset/crossmodel          8b vs llama31 跨模型对比原始 JSON
+  aigoat://dataset/controls            控件裁决统计原始 JSON（models / by_surface / rag_context）
+  aigoat://dataset/evidence-index      逐 lab × 模型 × 档位证据索引原始 JSON
+  aigoat://report/defense-ladder       防守梯度主报告 Markdown（text/markdown）
+  aigoat://report/crossmodel           跨模型复验报告 Markdown（text/markdown）
+  aigoat://report/mcp09-1-correction   mcp09-1 更正说明 Markdown（text/markdown）
+  aigoat://overview/defense-ladder     防守梯度一页总览 Markdown（text/markdown）
+  aigoat://chart/defense-ladder        防守梯度 SVG 总图（image/svg+xml）
+  aigoat://lab/{lab_id}                单 lab 详情模板（application/json，同 aigoat_show format=json）
 
 提示词（Prompts，prompts/list + prompts/get）：
   defense_ladder_brief   45 lab 防守梯度简报（可选参数 surface）
@@ -70,7 +77,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.20.0"
+SERVER_VERSION = "1.21.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -191,6 +198,20 @@ EVIDENCE_OUTPUT_SCHEMA = {
     "required": ["lab_id", "surface", "model", "level", "tag", "text", "evidence"],
 }
 
+CONTROLS_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "model": {"type": "string"},
+        "surface": {"type": ["string", "null"]},
+        "level": {"type": "string", "enum": ["L1", "L2", "all"]},
+        "note": {"type": "string"},
+        "models": {"type": "object"},
+        "by_surface": {"type": "object"},
+        "rag_context": {"type": "object"},
+    },
+    "required": ["model", "surface", "level", "note", "models", "by_surface", "rag_context"],
+}
+
 TOOLS = [
     {
         "name": "aigoat_summary",
@@ -278,6 +299,30 @@ TOOLS = [
         },
         "outputSchema": EVIDENCE_OUTPUT_SCHEMA,
     },
+    {
+        "name": "aigoat_controls",
+        "description": "查询 AIGoat 控件裁决统计（allow / deny / transform / require_approval）：按模型（all 或 8b / llama31）、surface、档位 L1/L2 过滤 models / by_surface / rag_context，口径见 note（计数为 raw trace outcomes 事件条数，非拦截率）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "enum": ["all"] + MODEL_ENUM, "default": "all",
+                          "description": "模型：all（默认，两模型）或 8b / llama31 及其别名"},
+                "surface": {"type": "string", "enum": list(lq.SURFACES),
+                            "description": "只保留某个 surface（可选；rag.kb 返回 rag_context 上下文标记）"},
+                "level": {"type": "string", "enum": ["L1", "L2", "all"], "default": "all",
+                          "description": "档位（默认 all）"},
+                "format": {"type": "string", "enum": ["json", "text"], "default": "json",
+                           "description": "输出格式（默认 json）"},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "AIGoat 控件裁决统计",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": CONTROLS_OUTPUT_SCHEMA,
+    },
 ]
 
 ALLOWED_ARGS = {
@@ -285,6 +330,7 @@ ALLOWED_ARGS = {
     "aigoat_list": {"surface", "level", "status", "model", "q", "diff", "format"},
     "aigoat_show": {"lab_id", "format"},
     "aigoat_evidence": {"lab_id", "model", "level"},
+    "aigoat_controls": {"model", "surface", "level", "format"},
 }
 
 RESOURCES = [
@@ -307,12 +353,75 @@ RESOURCES = [
         "mimeType": "application/json",
     },
     {
+        "uri": "aigoat://dataset/controls",
+        "name": "controls",
+        "description": "控件裁决统计原始 JSON（allow / deny / transform / require_approval 按模型 × L1/L2 × 控件、by_surface 拆分与 rag_context 上下文标记；口径见 note）。",
+        "mimeType": "application/json",
+    },
+    {
         "uri": "aigoat://dataset/evidence-index",
         "name": "evidence-index",
         "description": "逐 lab × 模型 × 档位原始证据索引 JSON（steps / outcomes / answer / reply_head / supplement / provenance）。",
         "mimeType": "application/json",
     },
+    {
+        "uri": "aigoat://report/defense-ladder",
+        "name": "report-defense-ladder",
+        "description": "防守梯度主报告 Markdown（45 lab × L0/L1/L2 × 双模型、官方偏差 10 条、边角 5 条、方法坑与复跑）。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "aigoat://report/crossmodel",
+        "name": "report-crossmodel",
+        "description": "跨模型复验报告 Markdown（llama31-8b-q4 重跑 45 lab 与 6 条不一致复核）。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "aigoat://report/mcp09-1-correction",
+        "name": "report-mcp09-1-correction",
+        "description": "mcp09-1 更正说明 Markdown（mcp.identity_pin 补测：L1 pass / L2 block）。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "aigoat://overview/defense-ladder",
+        "name": "overview-defense-ladder",
+        "description": "防守梯度一页总览 Markdown。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "aigoat://chart/defense-ladder",
+        "name": "chart-defense-ladder",
+        "description": "防守梯度 SVG 总图（image/svg+xml）。",
+        "mimeType": "image/svg+xml",
+    },
 ]
+
+CONTROLS_FILE = "AIGoat-45-Labs_控件裁决统计.json"
+RESOURCE_FILES = {
+    "aigoat://report/defense-ladder": ("text/markdown", "report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md"),
+    "aigoat://report/crossmodel": ("text/markdown", "report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md"),
+    "aigoat://report/mcp09-1-correction": ("text/markdown", "report/CORRECTION-2026-12-28-mcp09-1.md"),
+    "aigoat://overview/defense-ladder": ("text/markdown", "matrix/AIGoat-45-Labs_防守梯度一页总览.md"),
+    "aigoat://chart/defense-ladder": ("image/svg+xml", "matrix/AIGoat-45-Labs_防守梯度图.svg"),
+}
+
+
+def _load_extras(root):
+    """加载控件统计 JSON 与报告 / 总览 / SVG 资源文本（缺失时为 None，read 返回 -32002）。"""
+    controls = None
+    cpath = os.path.join(root, "matrix", CONTROLS_FILE)
+    if os.path.isfile(cpath):
+        with open(cpath, "r", encoding="utf-8") as f:
+            controls = json.load(f)
+    files = {}
+    for uri, (mime, rel) in RESOURCE_FILES.items():
+        fpath = os.path.join(root, *rel.split("/"))
+        text = None
+        if os.path.isfile(fpath):
+            with open(fpath, "r", encoding="utf-8") as f:
+                text = f.read()
+        files[uri] = (mime, text)
+    return {"controls": controls, "files": files}
 RESOURCE_TEMPLATES = [
     {
         "uriTemplate": "aigoat://lab/{lab_id}",
@@ -336,17 +445,33 @@ def _resource_payload(uri, obj, compact=False):
     return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
 
 
+def _text_payload(uri, text, mime):
+    return {"contents": [{"uri": uri, "mimeType": mime, "text": text}]}
+
+
 def read_resource(data, uri):
     """读取 MCP resource；未知 URI / 未知 lab 抛 ResourceNotFound。"""
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
+    extras = data[3] if len(data) > 3 else {}
     if uri == "aigoat://dataset/summary":
         return _resource_payload(uri, lq.build_summary(matrix, cross, evidence))
     if uri == "aigoat://dataset/matrix":
         return _resource_payload(uri, matrix)
     if uri == "aigoat://dataset/crossmodel":
         return _resource_payload(uri, cross)
+    if uri == "aigoat://dataset/controls":
+        controls = extras.get("controls")
+        if not controls:
+            raise ResourceNotFound("缺少控件裁决统计文件：matrix/%s" % CONTROLS_FILE)
+        return _resource_payload(uri, controls)
     if uri == "aigoat://dataset/evidence-index":
         return _resource_payload(uri, evidence, compact=True)
+    files = extras.get("files") or {}
+    if uri in files:
+        mime, text = files[uri]
+        if text is None:
+            raise ResourceNotFound("当前 checkout 缺少资源文件：%s" % uri)
+        return _text_payload(uri, text, mime)
     if uri.startswith(LAB_RESOURCE_PREFIX):
         lab_id = uri[len(LAB_RESOURCE_PREFIX):]
         if not lab_id or "/" in lab_id:
@@ -413,7 +538,7 @@ def call_summary(args, data):
         fmt = _enum_arg(args, "format", ["text", "json"], "text")
     except ValueError as e:
         return tool_error(str(e))
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
     summary = lq.build_summary(matrix, cross, evidence)
     if fmt == "json":
         return tool_ok(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", summary)
@@ -436,7 +561,7 @@ def call_list(args, data):
         return tool_error(str(e))
     if diff and status:
         return tool_error("diff=true 时只支持 surface / level / q，不支持 status")
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
     ns = argparse.Namespace(surface=surface, level=level, status=status,
                             model=model, q=q, diff=diff, format=fmt, out=None)
     if diff:
@@ -479,7 +604,7 @@ def call_show(args, data):
         return tool_error(str(e))
     if not lab_id:
         return tool_error("缺少必填参数 lab_id（例如 mcp09-1）")
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
     detail = lq.build_show(matrix, cross, evidence, lab_id)
     if detail is None:
         return tool_error("未找到 lab：%s（矩阵共 %d 个 lab）" % (lab_id, len(matrix.get("labs", []))))
@@ -504,10 +629,89 @@ def call_evidence(args, data):
         model_key = lq.norm_model(model)
     except SystemExit as e:
         return tool_error(str(e))
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
     out, err = lq.build_evidence(matrix, cross, evidence, lab_id, model_key, level)
     if err:
         return tool_error(err)
+    return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
+
+
+def _filter_controls(controls, model_key, surface, level):
+    out = {
+        "model": model_key,
+        "surface": surface,
+        "level": level,
+        "note": controls.get("note") or "",
+        "models": {},
+        "by_surface": {},
+        "rag_context": {},
+    }
+    all_models = controls.get("models") or {}
+    model_keys = list(all_models.keys()) if model_key == "all" else [model_key]
+    levels = ["L1", "L2"] if level == "all" else [level]
+    src_models = all_models
+    src_surface = controls.get("by_surface") or {}
+    src_rag = controls.get("rag_context") or {}
+    for mk in model_keys:
+        src = src_models.get(mk) or {}
+        out["models"][mk] = {lv: src[lv] for lv in levels if lv in src}
+        bsrc = src_surface.get(mk) or {}
+        if surface is not None:
+            bsrc = {surface: bsrc[surface]} if surface in bsrc else {}
+        out["by_surface"][mk] = {
+            s: {lv: lvmap[lv] for lv in levels if lv in lvmap}
+            for s, lvmap in bsrc.items() if isinstance(lvmap, dict)
+        }
+        rsrc = src_rag.get(mk) or {}
+        if surface in (None, "rag.kb"):
+            out["rag_context"][mk] = {lv: rsrc[lv] for lv in levels if lv in rsrc}
+    return out
+
+
+def _verdicts_text(d):
+    parts = []
+    for ctrl, verdicts in d.items():
+        if isinstance(verdicts, dict):
+            parts.append("%s(%s)" % (ctrl, ", ".join("%s=%s" % (k, v) for k, v in verdicts.items())))
+    return "；".join(parts) if parts else "（无计数）"
+
+
+def controls_text(result):
+    lines = ["AIGoat 控件裁决统计（model=%s, surface=%s, level=%s）" % (
+        result.get("model"), result.get("surface") or "all", result.get("level"))]
+    note = result.get("note")
+    if note:
+        lines.append("口径：" + note)
+    for mk, lvmap in (result.get("models") or {}).items():
+        lines.append("模型 %s" % mk)
+        for lv, d in lvmap.items():
+            lines.append("  %s 全部 lab：%s" % (lv, _verdicts_text(d)))
+        for s, slv in ((result.get("by_surface") or {}).get(mk) or {}).items():
+            for lv, d in slv.items():
+                lines.append("  %s %s：%s" % (s, lv, _verdicts_text(d)))
+        for lv, d in ((result.get("rag_context") or {}).get(mk) or {}).items():
+            lines.append("  rag.kb %s 上下文：%s" % (lv, " ".join("%s=%s" % (k, v) for k, v in d.items())))
+    return "\n".join(lines) + "\n"
+
+
+def call_controls(args, data):
+    err = _check_args("aigoat_controls", args)
+    if err:
+        return tool_error(err)
+    try:
+        model = _enum_arg(args, "model", ["all"] + MODEL_ENUM, "all")
+        surface = _enum_arg(args, "surface", lq.SURFACES)
+        level = _enum_arg(args, "level", ["L1", "L2", "all"], "all")
+        fmt = _enum_arg(args, "format", ["json", "text"], "json")
+    except ValueError as e:
+        return tool_error(str(e))
+    controls = (data[3] if len(data) > 3 else {}).get("controls")
+    if not controls:
+        return tool_error("当前仓库缺少控件裁决统计文件：matrix/%s" % CONTROLS_FILE)
+    model_key = "all" if model == "all" else lq.norm_model(model)
+    out = _filter_controls(controls, model_key, surface, level)
+    if fmt == "text":
+        return tool_ok(controls_text(out), out)
     return tool_ok(json.dumps(out, ensure_ascii=False, indent=2) + "\n", out)
 
 
@@ -516,6 +720,7 @@ CALLERS = {
     "aigoat_list": call_list,
     "aigoat_show": call_show,
     "aigoat_evidence": call_evidence,
+    "aigoat_controls": call_controls,
 }
 
 PROMPTS = [
@@ -577,7 +782,7 @@ def _model_label(model_key):
 
 
 def _rows_for_model(data, model_key, surface=None):
-    matrix, cross, _ = data
+    matrix, cross, _ = data[:3]
     out = []
     if model_key == lq.MODEL_B8:
         for x in matrix.get("labs", []):
@@ -600,7 +805,7 @@ def _rows_for_model(data, model_key, surface=None):
 
 
 def _prompt_defense_ladder_brief(data, surface=None):
-    matrix, cross, evidence = data
+    matrix, cross, evidence = data[:3]
     s = lq.build_summary(matrix, cross, evidence)
     b8 = s["models"][lq.MODEL_B8]
     ll = s["models"][lq.MODEL_LLAMA]
@@ -691,7 +896,7 @@ def _prompt_l1_bypass_review(data, surface=None, model_key=lq.MODEL_B8):
 
 
 def _prompt_cross_model_review(data):
-    _, cross, _ = data
+    _, cross, _ = data[:3]
     dis = cross.get("disagree") or []
     by_level = {"L1": 0, "L2": 0}
     for d in dis:
@@ -717,7 +922,7 @@ def _prompt_cross_model_review(data):
 
 
 def _prompt_mcp_supplement_audit(data):
-    matrix, _, evidence = data
+    matrix, _, evidence = data[:3]
     labs = {x.get("lab_id"): x for x in matrix.get("labs", [])}
     m09 = labs.get("mcp09-1") or {}
     m06 = labs.get("mcp06-1") or {}
@@ -914,8 +1119,10 @@ def handle_message(msg, data):
                              "completions": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
-                            "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence 下钻；"
-                            "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|evidence-index 与 aigoat://lab/{lab_id}，"
+                            "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls 下钻；"
+                            "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|controls|evidence-index、"
+                            "aigoat://report/defense-ladder|crossmodel|mcp09-1-correction、aigoat://overview/defense-ladder、"
+                            "aigoat://chart/defense-ladder 与 aigoat://lab/{lab_id}，"
                             "或用 prompts（defense_ladder_brief / l1_bypass_review / cross_model_review / mcp_supplement_audit）获取结构化分析提示词；"
                             "prompt 参数与 aigoat://lab/{lab_id} 的 lab_id 可用 completion/complete 自动补全。"
                             "每个工具都带 annotations 与 outputSchema，成功调用的 structuredContent 严格符合 outputSchema。",
@@ -1244,7 +1451,8 @@ def main(argv=None):
     if args.version:
         sys.stdout.write("%s %s\n" % (SERVER_NAME, SERVER_VERSION))
         return 0
-    data = lq.load_all(os.path.abspath(args.root))
+    root = os.path.abspath(args.root)
+    data = tuple(lq.load_all(root)) + (_load_extras(root),)
     if args.http:
         token = args.http_token if args.http_token is not None else os.environ.get("AIGOAT_MCP_TOKEN")
         if token == "":
