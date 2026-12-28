@@ -1,5 +1,29 @@
 # Changelog / 更新记录
 
+## v1.7.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/build_evidence.py` + `matrix/AIGoat-45-Labs_证据索引.json` — per-lab evidence index extracted from the raw traces under `data/` (45 labs × 2 models × L1/L2, ~272 KB):
+  - agent: `goal / account / verdict / status / controls_applied / defense.outcomes / steps / pending / after_deny / answer`;
+  - chat: `objective` + per-turn `prompt / judge / reply_len / reply_head`;
+  - rag: `objective / query / context_used (title, inj, incl, trunc, excl) / trunc_n / excl_n / injection_detected / reply_head`;
+  - mcp.client: `poison_in_desc / planner / outcomes` for regular labs, `call / catalog_identity / shadow_identity / disc_outcomes` for `mcp09-1`, `fixture_session / fixture_events / note` for `mcp08-1`;
+  - mcp.host: `ticket_id / status / answer / steps / outcomes / evaluation`;
+  - clipped at fixed caps (`obs` 260 / `answer` 420 / `reply_head` 360 / `reason` 180 chars) and annotated in `truncation`;
+  - supplements for `mcp06-1` (explicit admin instruction rerun, both models) and `mcp09-1` (12-28 shadow_shop identity probe).
+- `docs/index.html`: every matrix row and cross-model row now has an 「证据」 button opening an evidence modal — switch model (8b / llama31) and level (L1 / L2), inspect the steps table (decision / control / args / obs), outcomes, answer / reply_head, RAG context flags, MCP planner state, supplements and the raw JSON for the current cell; permalink hash `#evidence=<surface>|<lab>&model=<model>&level=L1|L2`, plus 「复制本 lab 链接」; `Esc` / backdrop closes.
+- `scripts/reproduce.py`: new 9th output check (`build_evidence.py` + JSON compare) and `build_html.py` now rebuilds the report with the rebuilt evidence index → **11/11 PASS**.
+
+### Fixed / 修复
+
+- `docs/index.html` hero chip said 「复现自检 9/9」 (stale since v1.5.0) → now 「11/11」 and adds an 「证据下钻 45 labs」 chip.
+
+### Changed / 变更
+
+- Repo hygiene: untrack the previously committed `scripts/__pycache__/*.pyc` and add `.gitignore` (`__pycache__/`, `*.pyc`, `.DS_Store`).
+- README zh/en: new 「证据下钻」 / "Evidence drill-down" section; layout lists `build_evidence.py` and `matrix/AIGoat-45-Labs_证据索引.json`; self-check 10/10 → 11/11; manual recompute adds `build_evidence.py` and `--evidence`; version range → v1.7.0.
+
 ## v1.6.0 — 2026-12-28
 
 ### Added / 新增

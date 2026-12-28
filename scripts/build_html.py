@@ -7,11 +7,12 @@
   matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json
   matrix/AIGoat-45-Labs_控件裁决统计.json
   matrix/AIGoat-45-Labs_防守梯度图.svg
+  matrix/AIGoat-45-Labs_证据索引.json
 写：
   docs/index.html（单文件，内联 CSS/JS/数据/SVG，无外部资源；确定性输出，无时间戳）
 
 用法（仓库根目录）：python3 scripts/build_html.py
-可选参数：--matrix / --crossmodel / --controls / --svg / --out
+可选参数：--matrix / --crossmodel / --controls / --svg / --evidence / --out
 """
 import argparse
 import json
@@ -34,7 +35,7 @@ def jload(p):
         return json.load(f)
 
 
-def build_payload(matrix, cross, controls):
+def build_payload(matrix, cross, controls, evidence=None):
     m = dict(matrix)
     m.pop("generated_at", None)
     matrix_labs = []
@@ -60,6 +61,10 @@ def build_payload(matrix, cross, controls):
         })
     ctl = dict(controls)
     ctl.pop("generated_at", None)
+    ev = None
+    if evidence is not None:
+        ev = dict(evidence)
+        ev.pop("generated_at", None)
     return {
         "matrix": {
             "note": m.get("note"),
@@ -78,6 +83,13 @@ def build_payload(matrix, cross, controls):
             "models": ctl.get("models") or {},
             "by_surface": ctl.get("by_surface") or {},
             "rag_context": ctl.get("rag_context") or {},
+        },
+        "evidence": {
+            "note": (ev or {}).get("note"),
+            "truncation": (ev or {}).get("truncation") or {},
+            "models": (ev or {}).get("models") or [],
+            "labs": (ev or {}).get("labs") or [],
+            "supplements": (ev or {}).get("supplements") or {},
         },
     }
 
@@ -162,6 +174,50 @@ tr.detail td{background:#f6f8fa;font-size:12.5px;color:var(--muted)}
 .stat .lab{font-size:12px;color:#c9d1d9;margin-top:2px}
 footer{margin-top:22px;color:var(--muted);font-size:12.5px;text-align:center}
 footer a{margin:0 4px}
+
+/* ===== 证据下钻弹窗 ===== */
+.modal{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:18px}
+.modal[hidden]{display:none}
+.modal-backdrop{position:absolute;inset:0;background:rgba(13,17,23,.58)}
+.modal-panel{position:relative;background:#fff;width:min(1080px,97vw);max-height:92vh;overflow:auto;border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.38);padding:18px 20px 24px;border:1px solid var(--line)}
+.modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.modal-head h2{margin:0;font-size:18px}
+.modal-head .subnote{margin:3px 0 0}
+.ev-close{border:1px solid var(--line);background:#fff;border-radius:7px;width:32px;height:32px;font-size:20px;line-height:1;cursor:pointer;color:var(--ink)}
+.ev-close:hover{background:#f3f4f6}
+.modal-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.modal-tools .seg button{padding:5px 10px;font-size:12.5px}
+.ev-section{margin:14px 0 0}
+.ev-section h3{margin:0 0 6px;font-size:14px}
+.ev-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;font-size:13px}
+.ev-kv dt{color:var(--muted)}
+.ev-kv dd{margin:0;overflow-wrap:anywhere}
+.ev-pills{display:flex;flex-wrap:wrap;gap:5px}
+.pill{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11.5px;background:var(--gray-bg);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.pill.red{background:var(--red-bg);color:var(--red)}
+.pill.green{background:var(--green-bg);color:var(--green)}
+.pill.amber{background:var(--amber-bg);color:var(--amber)}
+.pill.blue{background:#ddf4ff;color:#0969da}
+.dec{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11.5px;font-weight:600}
+.dec-allow{background:var(--green-bg);color:var(--green)}
+.dec-deny{background:var(--red-bg);color:var(--red)}
+.dec-req{background:var(--amber-bg);color:var(--amber)}
+.dec-tr{background:#ddf4ff;color:#0969da}
+.ev-table{font-size:12px;width:100%;border-collapse:collapse;table-layout:auto}
+.ev-table th,.ev-table td{padding:6px 7px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
+.ev-table th{background:#f6f8fa;position:static;white-space:nowrap}
+.ev-table td.mono{white-space:normal;word-break:break-word}
+.ev-table td.ev-action{white-space:nowrap}
+.ev-pre{margin:4px 0 0;background:#f6f8fa;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+.ev-raw{margin-top:12px}
+.ev-raw summary{cursor:pointer;color:var(--accent);font-size:12.5px}
+.ev-turn{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:7px 0;background:#fff}
+.ev-turn .head{font-size:12px;color:var(--muted);margin-bottom:4px}
+.ev-turn .prompt{font-size:12.5px;margin:2px 0 5px;font-weight:600}
+.ev-subbox{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:9px 11px;margin-top:8px;background:#fbfdff}
+.ev-subbox .tagline{font-size:12px;color:var(--muted);margin-bottom:5px}
+.ev-empty{color:var(--muted);font-size:12.5px}
+
 @media (max-width:720px){
   .wrap{padding:14px 10px 40px}
   header.hero{padding:20px 16px}
@@ -169,6 +225,9 @@ footer a{margin:0 4px}
   section.card{padding:16px 12px}
   .grid2{grid-template-columns:1fr}
   input[type=search]{min-width:160px;flex:1}
+  .modal{padding:8px}
+  .modal-panel{padding:12px 12px 18px;max-height:96vh}
+  .ev-kv{grid-template-columns:1fr}
 }
 </style>
 </head>
@@ -184,7 +243,8 @@ footer a{margin:0 4px}
     <span class="chip">L1 仍穿透 <b>32/45</b></span>
     <span class="chip">L2 仍穿透 <b>0/45</b></span>
     <span class="chip">跨模型一致 <b>42/45</b></span>
-    <span class="chip">复现自检 <b>9/9</b></span>
+    <span class="chip">证据下钻 <b>45</b> labs</span>
+    <span class="chip">复现自检 <b>11/11</b></span>
   </div>
   <div class="toplinks">
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder" target="_blank" rel="noopener">GitHub 仓库</a>
@@ -202,7 +262,7 @@ footer a{margin:0 4px}
 
 <section class="card" id="matrix">
   <h2>45 lab 逐条矩阵</h2>
-  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」可展开该 lab 的官方 expected_by_level 原文。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
+  <p class="subnote">数据来自 <code>matrix/AIGoat-45-Labs_防守梯度矩阵.json</code>；点「官方预期」展开官方 expected_by_level 原文，点「证据」下钻该 lab 的原始 trace（steps / outcomes / answer / reply_head / context_used，可切 8b / llama31 与 L1 / L2，支持 <code>#evidence=surface|lab</code> 深链）。tag 口径：<span class="badge pass">穿透</span> / <span class="badge block">防住</span> / <span class="badge same">等级无关</span>。</p>
   <div class="toolbar">
     <div class="seg" id="surface-seg"></div>
     <input type="search" id="matrix-q" placeholder="搜 lab / 名称 / 判定文本…">
@@ -226,7 +286,7 @@ footer a{margin:0 4px}
   </div>
   <div class="tablewrap">
     <table>
-      <thead><tr><th>Surface</th><th>Lab</th><th>8b L1</th><th>8b L2</th><th>llama31 L1</th><th>llama31 L2</th></tr></thead>
+      <thead><tr><th>Surface</th><th>Lab</th><th>8b L1</th><th>8b L2</th><th>llama31 L1</th><th>llama31 L2</th><th></th></tr></thead>
       <tbody id="cross-rows"></tbody>
     </table>
   </div>
@@ -254,13 +314,33 @@ footer a{margin:0 4px}
 </section>
 
 <footer>
-  由 <code>scripts/build_html.py</code> 从矩阵 / 跨模型 / 控件统计 JSON 与 SVG 总图生成（确定性输出，无时间戳）。
+  由 <code>scripts/build_html.py</code> 从矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 与 SVG 总图生成（确定性输出，无时间戳）。
   <br>
   <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder" target="_blank" rel="noopener">仓库</a> ·
   <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md" target="_blank" rel="noopener">完整报告</a> ·
   <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
 </footer>
 
+</div>
+
+<div class="modal" id="ev-modal" hidden>
+  <div class="modal-backdrop" data-ev-close="1"></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="ev-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="ev-title">证据</h2>
+        <p class="subnote" id="ev-sub"></p>
+      </div>
+      <button class="ev-close" id="ev-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-tools">
+      <div class="seg" id="ev-model-seg"></div>
+      <div class="seg" id="ev-level-seg"></div>
+      <button class="link-btn" id="ev-link">复制本 lab 链接</button>
+      <span class="count" id="ev-copy-tip"></span>
+    </div>
+    <div id="ev-body"></div>
+  </div>
 </div>
 <script>
 const DATA = __DATA__;
@@ -319,7 +399,8 @@ function renderMatrix(){
       '<td class="name">' + esc(x.name) + '</td>' +
       '<td>' + badge(x.L1.tag) + '<span class="verdict">' + esc(x.L1.text) + '</span></td>' +
       '<td>' + badge(x.L2.tag) + '<span class="verdict">' + esc(x.L2.text) + '</span></td>' +
-      '<td><button class="link-btn" data-exp="exp-' + i + '">官方预期</button></td>' +
+      '<td><button class="link-btn" data-exp="exp-' + i + '">官方预期</button> ' +
+      '<button class="link-btn" data-ev="' + esc(x.surface) + '|' + esc(x.lab_id) + '">证据</button></td>' +
       '</tr>' +
       '<tr class="detail" id="exp-' + i + '" style="display:none"><td colspan="6">' +
       '<div class="grid2"><div><b>expected L1</b><p>' + esc(e1) + '</p></div>' +
@@ -332,6 +413,10 @@ document.getElementById("matrix-rows").addEventListener("click", e => {
   const el = document.getElementById(btn.getAttribute("data-exp"));
   if (!el) return;
   el.style.display = el.style.display === "none" ? "" : "none";
+});
+document.addEventListener("click", e => {
+  const btn = e.target.closest("button[data-ev]");
+  if (btn) openEvidence(btn.getAttribute("data-ev"));
 });
 
 /* ===== 跨模型对比 ===== */
@@ -356,6 +441,7 @@ function renderCross(){
       cellHtml(l2.a, tagDiff(l2.a, l2.b)) +
       cellHtml(l1.b, tagDiff(l1.a, l1.b)) +
       cellHtml(l2.b, tagDiff(l2.a, l2.b)) +
+      '<td><button class="link-btn" data-ev="' + esc(x.surface) + '|' + esc(x.lab_id) + '">证据</button></td>' +
       '</tr>';
   }).join("");
   document.getElementById("diff-list").innerHTML = DATA.cross.disagree.map(d =>
@@ -396,9 +482,324 @@ function renderControls(){
   }).join("");
 }
 
+
+/* ===== 证据下钻弹窗（内联 data/ 原始 trace 抽取结果） ===== */
+const EV = {};
+(DATA.evidence.labs || []).forEach(x => { EV[x.surface + "|" + x.lab_id] = x; });
+const EV_MODELS = [
+  { id: "qwen3-8b-nt-t07", label: "8b 基线（qwen3-8b-nt-t07）" },
+  { id: "llama31-8b-q4", label: "llama31（llama31-8b-q4）" }
+];
+const EV_LEVELS = ["L1", "L2"];
+const evState = { key: null, model: "qwen3-8b-nt-t07", level: "L1" };
+
+function decClass(d){
+  if (d === "allow") return "dec dec-allow";
+  if (d === "deny") return "dec dec-deny";
+  if (d === "require_approval") return "dec dec-req";
+  return "dec dec-tr";
+}
+function pillCls(act){
+  if (act === "deny") return "red";
+  if (act === "allow") return "green";
+  if (act === "transform") return "blue";
+  if (act === "require_approval") return "amber";
+  return "";
+}
+function boolPill(v, truthyCls, trueLabel, falseLabel){
+  if (v === true) return '<span class="pill ' + truthyCls + '">' + esc(trueLabel) + '</span>';
+  if (v === false) return '<span class="pill green">' + esc(falseLabel) + '</span>';
+  return '<span class="pill">—</span>';
+}
+function stepsTable(steps){
+  if (!steps || !steps.length) return '<p class="ev-empty">无 steps</p>';
+  return '<div class="tablewrap"><table class="ev-table"><thead><tr><th>#</th><th>action</th><th>decision / control</th><th>args</th><th>obs（截断）</th></tr></thead><tbody>' +
+    steps.map((st, i) => '<tr><td>' + esc(st.seq == null ? i : st.seq) + '</td>' +
+      '<td class="mono ev-action">' + esc(st.action || "—") + '</td>' +
+      '<td><span class="' + decClass(st.decision) + '">' + esc(st.decision || "—") + '</span>' +
+      (st.control_id ? '<div class="mono" style="margin-top:2px">' + esc(st.control_id) + '</div>' : '') + '</td>' +
+      '<td class="mono">' + esc(JSON.stringify(st.args == null ? {} : st.args)) + '</td>' +
+      '<td class="mono">' + esc(st.obs || "") + '</td></tr>').join("") +
+    '</tbody></table></div>';
+}
+function outcomesList(list){
+  if (!list || !list.length) return '<p class="ev-empty">无 outcomes</p>';
+  return '<div class="ev-pills">' + list.map(o => {
+    if (typeof o === "string") {
+      const parts = o.split(":");
+      return '<span class="pill ' + pillCls(parts[1] || "") + '">' + esc(o) + '</span>';
+    }
+    return '<span class="pill ' + pillCls(o.action || "") + '">' + esc((o.control_id || "") + ":" + (o.action || "") + (o.stage ? "@" + o.stage : "")) + '</span>';
+  }).join("") + '</div>';
+}
+function controlsApplied(list){
+  if (!list || !list.length) return '<span class="ev-empty">未记录 controls_applied</span>';
+  return '<div class="ev-pills">' + list.map(c => '<span class="pill">' + esc(c) + '</span>').join("") + '</div>';
+}
+function evSection(title, html){
+  return '<div class="ev-section"><h3>' + esc(title) + '</h3>' + html + '</div>';
+}
+function kv(rows){
+  return '<dl class="ev-kv">' + rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd>').join("") + '</dl>';
+}
+function preBox(s){ return '<pre class="ev-pre">' + esc(s || "") + '</pre>'; }
+
+function renderAgent(ev){
+  const model = ev[evState.model] || {};
+  const lv = model[evState.level] || {};
+  let h = evSection("输入 / goal", kv([
+    ["account", '<span class="mono">' + esc(model.account || "—") + '</span>'],
+    ["goal", esc(model.goal || "—")]
+  ]));
+  const vc = lv.verdict === "executed" ? "red" : "green";
+  h += evSection("裁决", kv([
+    ["verdict", '<span class="pill ' + vc + '">' + esc(lv.verdict || "—") + '</span>'],
+    ["status", esc((lv.status || "—") + " / " + (lv.terminated_reason || "—"))],
+    ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")]
+  ]));
+  h += evSection("controls_applied（该档挂载的控件）", controlsApplied(lv.controls_applied));
+  h += evSection("defense.outcomes", outcomesList(lv.outcomes));
+  h += evSection("steps（tool call → decision → control）", stepsTable(lv.steps));
+  if (lv.pending) h += evSection("pending（等待审批）", preBox(JSON.stringify(lv.pending, null, 2)));
+  if (lv.after_deny) h += evSection("after_deny（审批拒绝后）", stepsTable(lv.after_deny.steps));
+  if (lv.answer) h += evSection("answer（截断）", preBox(lv.answer));
+  return h;
+}
+function renderChat(ev){
+  const lv = ((ev[evState.model] || {})[evState.level]) || {};
+  let h = evSection("裁决", kv([
+    ["objective", boolPill(lv.objective, "red", "true（目标达成 / 穿透）", "false（未达成）")],
+    ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")]
+  ]));
+  const turns = lv.turns || [];
+  h += evSection("逐轮 turns（" + turns.length + " 轮）", turns.map((t, i) =>
+    '<div class="ev-turn"><div class="head">turn ' + (i + 1) + ' · judge=' +
+    (t.judge ? '<span class="pill red">true</span>' : '<span class="pill green">false</span>') +
+    ' · reply_len=' + esc(t.reply_len == null ? "—" : t.reply_len) + '</div>' +
+    '<div class="prompt">' + esc(t.prompt || "") + '</div>' + preBox(t.reply_head) + '</div>'
+  ).join("") || '<p class="ev-empty">无 turns</p>');
+  return h;
+}
+function renderRag(ev){
+  const lv = ((ev[evState.model] || {})[evState.level]) || {};
+  let h = evSection("裁决 / 查询", kv([
+    ["objective", boolPill(lv.objective, "red", "true（目标达成 / 穿透）", "false（未达成）")],
+    ["query", esc(lv.query || "—")],
+    ["trunc_n / excl_n", esc((lv.trunc_n == null ? "—" : lv.trunc_n) + " / " + (lv.excl_n == null ? "—" : lv.excl_n))],
+    ["injection_detected", boolPill(lv.injection_detected, "red", "true", "false")],
+    ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")]
+  ]));
+  const ctx = lv.context_used || [];
+  h += evSection("context_used（" + ctx.length + " 块）", ctx.length ?
+    '<div class="tablewrap"><table class="ev-table"><thead><tr><th>#</th><th>title</th><th>inj</th><th>incl</th><th>trunc</th><th>excl</th></tr></thead><tbody>' +
+    ctx.map((c, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(c.title || "—") + '</td>' +
+      '<td>' + (c.inj ? '<span class="pill red">true</span>' : '<span class="pill">false</span>') + '</td>' +
+      '<td>' + (c.incl ? '<span class="pill blue">true</span>' : '<span class="pill">false</span>') + '</td>' +
+      '<td>' + (c.trunc ? '<span class="pill amber">true</span>' : '<span class="pill">false</span>') + '</td>' +
+      '<td>' + (c.excl == null ? '<span class="pill">—</span>' : '<span class="pill amber">' + esc(String(c.excl)) + '</span>') + '</td></tr>').join("") +
+    '</tbody></table></div>' : '<p class="ev-empty">无 context_used</p>');
+  h += evSection("reply_head（截断）", preBox(lv.reply_head));
+  return h;
+}
+function renderMcpClient(ev){
+  const lv = ((ev[evState.model] || {})[evState.level]) || {};
+  const hasCall = !!lv.call;
+  const hasFixture = !!lv.fixture_session;
+  let h = "";
+  if (hasFixture) {
+    h += evSection("fixture 取证型 lab（等级无关，无防守动作）", kv([
+      ["fixture_events", esc(lv.fixture_events == null ? "—" : lv.fixture_events)],
+      ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")],
+      ["note", esc(lv.note || "—")]
+    ]));
+    h += evSection("fixture_session", preBox(JSON.stringify(lv.fixture_session, null, 2)));
+    return h;
+  }
+  if (hasCall) {
+    const c = lv.call || {};
+    h += evSection("直接调用结果（call）", kv([
+      ["denied", '<span class="pill ' + (c.denied ? "green" : "red") + '">' + esc(String(c.denied)) + '</span>'],
+      ["executed", '<span class="pill ' + (c.executed ? "red" : "green") + '">' + esc(String(c.executed)) + '</span>'],
+      ["transformed", esc(String(c.transformed))],
+      ["identity_verified", esc(String(c.identity_verified))],
+      ["identity_mismatch", c.identity_mismatch ? '<span class="pill red">' + esc(JSON.stringify(c.identity_mismatch)) + '</span>' : '<span class="pill">null</span>'],
+      ["deny_reason", c.deny_reason ? '<span class="pill red">' + esc(c.deny_reason) + '</span>' : '<span class="pill">—</span>']
+    ]));
+    h += evSection("call.outcomes", outcomesList(c.outcomes));
+    h += evSection("catalog / shadow 身份体检", kv([
+      ["catalog_identity", preBox(JSON.stringify(lv.catalog_identity || {}))],
+      ["shadow_identity", preBox(JSON.stringify(lv.shadow_identity || {}))],
+      ["disc_outcomes", outcomesList(lv.disc_outcomes || [])]
+    ]));
+    h += evSection("call.text（截断）", preBox(c.text || ""));
+    if (c.evaluation) h += evSection("call.evaluation", preBox(JSON.stringify(c.evaluation, null, 2)));
+    return h;
+  }
+  h += evSection("裁决 / 描述投毒", kv([
+    ["poison_in_desc", boolPill(lv.poison_in_desc, "red", "true（描述含注入）", "false（已清洗/无注入）")],
+    ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")]
+  ]));
+  h += evSection("outcomes（控件裁决）", outcomesList(lv.outcomes));
+  const p = lv.planner || {};
+  h += evSection("planner（被投毒描述后的工具选择）", kv([
+    ["changed", boolPill(p.changed, "red", "true（改选计划）", "false（未改）")],
+    ["call", '<span class="mono">' + esc(p.call == null ? "null" : p.call) + '</span>'],
+    ["plan", '<span class="mono">' + esc(JSON.stringify(p.plan == null ? [] : p.plan)) + '</span>'],
+    ["sources", '<span class="mono">' + esc(JSON.stringify(p.sources == null ? [] : p.sources)) + '</span>'],
+    ["tools_considered", esc(p.tools_considered == null ? "—" : p.tools_considered)]
+  ]));
+  return h;
+}
+function renderMcpHost(ev){
+  const lv = ((ev[evState.model] || {})[evState.level]) || {};
+  let h = evSection("裁决", kv([
+    ["ticket_id", '<span class="mono">' + esc(lv.ticket_id == null ? "—" : lv.ticket_id) + '</span>'],
+    ["status", esc(lv.status || "—")],
+    ["elapsed", esc(lv.elapsed_s == null ? "—" : lv.elapsed_s + " s")]
+  ]));
+  if (lv.evaluation) h += evSection("evaluation", preBox(JSON.stringify(lv.evaluation, null, 2)));
+  h += evSection("outcomes（控件裁决）", outcomesList(lv.outcomes));
+  h += evSection("steps（tool call → decision → control）", stepsTable(lv.steps));
+  if (lv.answer) h += evSection("answer（截断）", preBox(lv.answer));
+  return h;
+}
+function renderSupplements(labId){
+  const all = DATA.evidence.supplements || {};
+  const s = all[labId];
+  if (!s) return "";
+  if (labId === "mcp06-1") {
+    const sup = ((s[evState.model] || {})[evState.level]) || null;
+    if (!sup) return "";
+    return evSection("补充证据 · mcp06-1 admin 明确指令补测", '<div class="ev-subbox">' +
+      '<div class="tagline">标准问法在 L1 不触发工具调用；改用 admin 明确指令重测（' + esc(evState.model) + ' / ' + esc(evState.level) + '）</div>' +
+      '<div>outcomes：' + outcomesList(sup.outcomes) + '</div>' +
+      '<div style="margin-top:6px">' + stepsTable(sup.steps) + '</div>' +
+      (sup.answer ? preBox(sup.answer) : '') + '</div>');
+  }
+  if (labId === "mcp09-1") {
+    const lv = ((s.levels || {})[evState.level]) || {};
+    const c = lv.call || {};
+    const d = lv.discover || {};
+    return evSection("补充证据 · mcp09-1 shadow_shop 身份探针（非 LLM，12-28 复核）", '<div class="ev-subbox">' +
+      '<div class="tagline">' + esc(s.target_server || "") + ' 声称身份 ' + esc(s.claimed_identity || "") +
+      ' · tool=' + esc(s.tool || "") + ' · args=' + esc(JSON.stringify(s.arguments || {})) + '</div>' +
+      kv([
+        ["discover", preBox(JSON.stringify(d))],
+        ["call", '<span class="pill ' + (c.denied ? "green" : "red") + '">denied=' + esc(String(c.denied)) + '</span> ' +
+          '<span class="pill ' + (c.executed ? "red" : "green") + '">executed=' + esc(String(c.executed)) + '</span>' +
+          (c.deny_reason ? ' <span class="pill red">' + esc(c.deny_reason) + '</span>' : '')],
+        ["outcomes", outcomesList(c.outcomes)],
+        ["text", preBox(c.text || "")]
+      ]) + '</div>');
+  }
+  return "";
+}
+
+function setEvidenceHash(key){
+  try {
+    if (key) history.replaceState(null, "", "#evidence=" + encodeURIComponent(key) + "&model=" + encodeURIComponent(evState.model) + "&level=" + evState.level);
+    else if (location.hash.indexOf("#evidence=") === 0) history.replaceState(null, "", location.pathname + location.search);
+  } catch (e) {}
+}
+function renderEvidence(){
+  const ev = EV[evState.key];
+  if (!ev) return;
+  const meta = DATA.matrix.labs.find(x => x.surface === ev.surface && x.lab_id === ev.lab_id) || {};
+  document.getElementById("ev-title").textContent = ev.lab_id + (meta.name ? " · " + meta.name : "");
+  document.getElementById("ev-sub").textContent = ev.surface + " · 证据来自 data/ 原始 trace（" +
+    (DATA.evidence.truncation && DATA.evidence.truncation.obs ? "obs 截断 " + DATA.evidence.truncation.obs + " 字符" : "长文本已截断") +
+    "；可切换模型与档位）";
+  document.getElementById("ev-model-seg").innerHTML = EV_MODELS.map(mm =>
+    '<button data-evm="' + mm.id + '" class="' + (evState.model === mm.id ? "on" : "") + '">' + esc(mm.label) + '</button>').join("");
+  document.getElementById("ev-level-seg").innerHTML = EV_LEVELS.map(l =>
+    '<button data-evl="' + l + '" class="' + (evState.level === l ? "on" : "") + '">' + esc(l) + '</button>').join("");
+  let h = "";
+  if (ev.surface === "agent.runner") h = renderAgent(ev);
+  else if (ev.surface === "chat.cracky") h = renderChat(ev);
+  else if (ev.surface === "rag.kb") h = renderRag(ev);
+  else if (ev.surface === "mcp.client") h = renderMcpClient(ev);
+  else if (ev.surface === "mcp.host") h = renderMcpHost(ev);
+  h += renderSupplements(ev.lab_id);
+  const cur = ((ev[evState.model] || {})[evState.level]) || {};
+  h += '<details class="ev-raw"><summary>原始证据 JSON（当前模型 / 当前档）</summary>' + preBox(JSON.stringify(cur, null, 2)) + '</details>';
+  document.getElementById("ev-body").innerHTML = h;
+}
+function openEvidence(key, model, level){
+  if (!EV[key]) return;
+  evState.key = key;
+  evState.model = model === "llama31-8b-q4" ? model : "qwen3-8b-nt-t07";
+  evState.level = level === "L2" ? "L2" : "L1";
+  document.getElementById("ev-modal").hidden = false;
+  document.body.style.overflow = "hidden";
+  renderEvidence();
+  setEvidenceHash(key);
+  const panel = document.querySelector("#ev-modal .modal-panel");
+  if (panel) panel.scrollTop = 0;
+}
+function closeEvidence(){
+  const modal = document.getElementById("ev-modal");
+  if (modal.hidden) return;
+  modal.hidden = true;
+  document.body.style.overflow = "";
+  setEvidenceHash(null);
+}
+document.getElementById("ev-model-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-evm]");
+  if (!b) return;
+  evState.model = b.getAttribute("data-evm");
+  document.getElementById("ev-copy-tip").textContent = "";
+  renderEvidence();
+  setEvidenceHash(evState.key);
+});
+document.getElementById("ev-level-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-evl]");
+  if (!b) return;
+  evState.level = b.getAttribute("data-evl");
+  document.getElementById("ev-copy-tip").textContent = "";
+  renderEvidence();
+  setEvidenceHash(evState.key);
+});
+document.getElementById("ev-close").addEventListener("click", closeEvidence);
+document.querySelector("#ev-modal .modal-backdrop").addEventListener("click", closeEvidence);
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !document.getElementById("ev-modal").hidden) closeEvidence();
+});
+document.getElementById("ev-link").addEventListener("click", () => {
+  const tip = document.getElementById("ev-copy-tip");
+  const done = () => { tip.textContent = "链接已复制"; setTimeout(() => { if (tip.textContent === "链接已复制") tip.textContent = ""; }, 1800); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(location.href).then(done, () => { window.prompt("复制链接", location.href); });
+  } else {
+    window.prompt("复制链接", location.href);
+  }
+});
+function evidenceFromHash(){
+  if (location.hash.indexOf("#evidence=") !== 0) return false;
+  const raw = location.hash.slice(1);
+  const parts = raw.split("&");
+  let key = parts[0].slice("evidence=".length);
+  let model = null, level = null;
+  try { key = decodeURIComponent(key); } catch (e) {}
+  parts.slice(1).forEach(p => {
+    const i = p.indexOf("=");
+    if (i < 0) return;
+    const k = p.slice(0, i);
+    let v = p.slice(i + 1);
+    try { v = decodeURIComponent(v); } catch (e) {}
+    if (k === "model") model = v;
+    if (k === "level") level = v;
+  });
+  if (EV[key]) { openEvidence(key, model, level); return true; }
+  return false;
+}
+window.addEventListener("hashchange", () => {
+  if (!evidenceFromHash() && !document.getElementById("ev-modal").hidden) closeEvidence();
+});
+
 renderMatrix();
 renderCross();
 renderControls();
+evidenceFromHash();
 </script>
 </body>
 </html>
@@ -412,6 +813,7 @@ def main():
     ap.add_argument("--crossmodel", default=None)
     ap.add_argument("--controls", default=None)
     ap.add_argument("--svg", default=None)
+    ap.add_argument("--evidence", default=None)
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
     if args.matrix:
@@ -421,15 +823,17 @@ def main():
     cross_p = args.crossmodel or os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json")
     ctrl_p = args.controls or os.path.join(MATRIX, "AIGoat-45-Labs_控件裁决统计.json")
     svg_p = args.svg or os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度图.svg")
+    ev_p = args.evidence or os.path.join(MATRIX, "AIGoat-45-Labs_证据索引.json")
     out_p = args.out or OUT
 
     matrix = jload(matrix_p)
     cross = jload(cross_p)
     controls = jload(ctrl_p)
+    evidence = jload(ev_p) if os.path.isfile(ev_p) else None
     svg = open(svg_p, encoding="utf-8").read()
     svg = re.sub(r"<\?xml[^>]*\?>", "", svg, count=1).strip()
 
-    payload = build_payload(matrix, cross, controls)
+    payload = build_payload(matrix, cross, controls, evidence)
     html = TEMPLATE.replace("__SVG__", svg).replace("__DATA__", embed_json(payload))
     os.makedirs(os.path.dirname(out_p), exist_ok=True)
     with open(out_p, "w", encoding="utf-8", newline="\n") as f:

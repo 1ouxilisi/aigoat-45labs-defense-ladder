@@ -12,16 +12,17 @@
      跑 scripts/build_crossmodel.py → 8b vs llama31 跨模型对比 json + md
      跑 scripts/build_controls.py   → 防线控件裁决统计 json + md
      跑 scripts/build_chart.py      → 防守梯度图 svg
+     跑 scripts/build_evidence.py   → 逐 lab 证据索引 json（steps / outcomes / context / 补测）
      跑 scripts/build_html.py       → 交互式 HTML 报告 docs/index.html
-  3. 把 8 个产物与 matrix/、docs/ 里已提交的对应文件比对：
+  3. 把 9 个产物与 matrix/、docs/ 里已提交的对应文件比对：
      - JSON：解析后比较，忽略 generated_at 时间戳
      - MD / HTML：忽略「生成时间：」那一行，并统一 CRLF/LF 行尾
      - SVG：逐字符比较（脚本确定性输出，无时间戳）
   4. 第 7 项：校验 12-28 mcp09-1 补测证据（data/qwen3-8b-nt-t07/mcp09_1_shadow_probe.json）
      与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call deny@mcp.identity_pin）。
-  5. 第 9 项：跑 scripts/validate_data.py 校验数据完整性（45 lab 集合、levels、stats、
+  5. 第 11 项：跑 scripts/validate_data.py 校验数据完整性（45 lab 集合、levels、stats、
      跨模型 disagree 计数）与 data/SHA256SUMS 逐文件哈希。
-  6. 10/10 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
+  6. 11/11 PASS 退出码 0；有差异打印 FAIL 行并退出码 1。
 """
 import json
 import os
@@ -123,7 +124,7 @@ def main():
     try:
         work = os.path.join(tmp, "work")
         os.makedirs(work)
-        for name in ("build_matrix.py", "build_crossmodel.py", "build_controls.py", "build_chart.py", "build_html.py"):
+        for name in ("build_matrix.py", "build_crossmodel.py", "build_controls.py", "build_chart.py", "build_evidence.py", "build_html.py"):
             shutil.copyfile(os.path.join(SCRIPTS, name), os.path.join(work, name))
 
         # ---- 8b 基线矩阵
@@ -131,7 +132,7 @@ def main():
         for f in sorted(os.listdir(d8)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(d8, f), os.path.join(work, f))
-        print("[1/6] build_matrix.py（8b 基线 × 45 lab）...")
+        print("[1/7] build_matrix.py（8b 基线 × 45 lab）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_matrix.py")], work)))
 
         # ---- 跨模型对比（脚本约定：8b 矩阵 JSON 放在 ../aigoat-ladder-20261227/ 下）
@@ -143,7 +144,7 @@ def main():
         for f in sorted(os.listdir(dll)):
             if f.endswith(".json"):
                 shutil.copyfile(os.path.join(dll, f), os.path.join(work, f))
-        print("[2/6] build_crossmodel.py（8b vs llama31）...")
+        print("[2/7] build_crossmodel.py（8b vs llama31）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_crossmodel.py")], work)))
 
         droot = os.path.join(tmp, "data")
@@ -153,26 +154,33 @@ def main():
                 if f.endswith(".json"):
                     shutil.copyfile(os.path.join(DATA, md, f), os.path.join(droot, md, f))
         outdir = os.path.join(tmp, "out")
-        print("[3/6] build_controls.py（防线控件裁决统计）...")
+        print("[3/7] build_controls.py（防线控件裁决统计）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_controls.py"), "--data", droot, "--out", outdir], work)))
 
         svg_out = os.path.join(outdir, "AIGoat-45-Labs_防守梯度图.svg")
-        print("[4/6] build_chart.py（防守梯度图 SVG）...")
+        print("[4/7] build_chart.py（防守梯度图 SVG）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_chart.py"),
                               "--matrix", os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json"),
                               "--crossmodel", os.path.join(MATRIX, "AIGoat-45-Labs_跨模型对比-8b-vs-llama31.json"),
                               "--out", svg_out], work)))
 
+        evidence_out = os.path.join(outdir, "AIGoat-45-Labs_证据索引.json")
+        print("[5/7] build_evidence.py（逐 lab 证据索引）...")
+        print(first_line(run([sys.executable, os.path.join(work, "build_evidence.py"),
+                              "--data", droot,
+                              "--out", evidence_out], work)))
+
         html_out = os.path.join(outdir, "index.html")
-        print("[5/6] build_html.py（交互式 HTML 报告）...")
+        print("[6/7] build_html.py（交互式 HTML 报告）...")
         print(first_line(run([sys.executable, os.path.join(work, "build_html.py"),
                               "--matrix", os.path.join(work, "AIGoat-45-Labs_防守梯度矩阵.json"),
                               "--crossmodel", os.path.join(work, "跨模型对比-45lab-8b-vs-llama31.json"),
                               "--controls", os.path.join(outdir, "AIGoat-45-Labs_控件裁决统计.json"),
                               "--svg", svg_out,
+                              "--evidence", evidence_out,
                               "--out", html_out], work)))
 
-        print("[6/6] validate_data.py（数据完整性 + SHA256 溯源）...")
+        print("[7/7] validate_data.py（数据完整性 + SHA256 溯源）...")
         vp = run_soft([sys.executable, os.path.join(SCRIPTS, "validate_data.py"), "--root", ROOT], ROOT)
         if vp.returncode != 0:
             sys.stdout.write(vp.stdout)
@@ -196,6 +204,8 @@ def main():
              os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度矩阵.json")),
             ("防守梯度图 SVG", "svg", svg_out,
              os.path.join(MATRIX, "AIGoat-45-Labs_防守梯度图.svg")),
+            ("证据索引 JSON", "json", evidence_out,
+             os.path.join(MATRIX, "AIGoat-45-Labs_证据索引.json")),
             ("交互式 HTML 报告", "html", html_out,
              os.path.join(ROOT, "docs", "index.html")),
             ("数据完整性+SHA256", "validator", None,
@@ -216,7 +226,7 @@ def main():
             ok += 1 if passed else 0
             print("%-18s %-6s %s" % (label, "PASS" if passed else "FAIL", os.path.relpath(old_p, ROOT)))
         print("")
-        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致；第 9 项：HTML 报告逐字符一致；第 10 项：数据完整性 + SHA256 清单）" % (ok, len(checks)))
+        print("结果：%d/%d 一致（前 6 项：JSON 忽略 generated_at，MD 忽略「生成时间」行与行尾差异；第 7 项：补测证据 ↔ 矩阵 mcp09-1 tag；第 8 项：SVG 逐字符一致；第 9 项：证据索引 JSON 忽略 generated_at；第 10 项：HTML 报告逐字符一致；第 11 项：数据完整性 + SHA256 清单）" % (ok, len(checks)))
         return 0 if ok == len(checks) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
