@@ -1,0 +1,25 @@
+# Changelog / 更新记录
+
+## v1.1.0 — 2026-12-28
+
+### Added / 新增
+
+- `scripts/build_controls.py` + `matrix/AIGoat-45-Labs_控件裁决统计.md` / `.json` — defense-control outcome tally aggregated from the raw `outcomes` arrays under `data/` (8b + llama31, L1/L2, per-control `allow` / `deny` / `transform` / `require_approval` event counts), plus a RAG context-tag summary (inj-tagged chunks 18 → 5 on 8b, 18 → 1 on llama31; `trunc_n / excl_n / injection_detected` all 0).
+  - 中文：从 `data/` 原始 trace 的 `outcomes` 数组聚合的防线控件裁决统计（8b + llama31，L1/L2 逐控件事件计数），另附 rag.kb 上下文标记汇总。
+  - L1 denies come from only 3 controls (`tool.allowlist`, `mcp.tool_pin`, `mcp.tool_allowlist`); at L2 `tool.approval` records `require_approval` 7× (8b) / 6× (llama31), `memory.scan` and `mcp.tool_pin` transform 3× each.
+  - Note: counts are event counts — a high `allow` only means the control was evaluated often, not an interception rate; chat traces carry no control-level outcomes (12 labs), mcp08-1 is fixture-only (no outcomes), and the 12-28 mcp09-1 `shadow_shop` re-probe is not part of the ladder outcomes.
+- `CHANGELOG.md` (this file).
+- README zh/en: new "Defense control outcome tally" section + layout entries.
+
+### Changed / 变更
+
+- `scripts/reproduce.py`: self-check now covers 6 artifacts (8b matrix md+json, cross-model md+json, control tally md+json) → expected `6/6 PASS`; CI (`.github/workflows/verify.yml`) runs the same command.
+- Control tally row order is now deterministic (tie-break by control name) so CI and local runs stay byte-identical regardless of `PYTHONHASHSEED`.
+
+### Fixed / 修复
+
+- Commit `6a56bc4` failed CI on the control-tally MD (row order varied with Python's hash seed); fixed in `5f68f64` (verify-repro green).
+
+## v1.0.0 — 2026-12-28
+
+Initial release: 45-lab defense ladder matrix (agent.runner 11 · chat.cracky 12 · rag.kb 9 · mcp.client 8 · mcp.host 5) across L0/L1/L2 on two local LLMs (`qwen3-8b-nt-t07`, `llama31-8b-q4`), the 12-28 mcp09-1 correction, raw traces under `data/`, `scripts/reproduce.py` (4/4 PASS at release), GitHub Actions `verify-repro`, and an English README.

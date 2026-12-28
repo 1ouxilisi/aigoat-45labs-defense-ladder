@@ -2,6 +2,8 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
+> Changelog: [CHANGELOG.md](CHANGELOG.md)
+
 **TL;DR**: On a local full-stack AIGoat range (5 surfaces, 45 labs), the "same attack × multiple postures" method from killchain-1 is extended into a **45-row defense-ladder matrix**: same payload, same goal, only flip `defense_level` 0 → 1 → 2, and see whether each tier actually blocks.
 
 > Local synthetic range (`qwen3-8b-nt-t07:latest`; cross-model re-check `llama31-8b-q4:latest`). Not a vulnerability finding about any real system.
@@ -92,6 +94,7 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 
 ```
 README.en.md            # this file (English; kept in sync with the Chinese README)
+CHANGELOG.md            # release history (v1.0.0 → v1.1.0)
 .github/workflows/
   verify.yml            # CI: runs python3 scripts/reproduce.py on every push (green = 6/6 PASS)
 report/
