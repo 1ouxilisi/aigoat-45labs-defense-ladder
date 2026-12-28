@@ -94,9 +94,9 @@
 
 ```
 README.en.md            # 英文版（与中文 README 同步）
-CHANGELOG.md            # 版本记录（v1.0.0 → v1.1.0）
+CHANGELOG.md            # 版本记录（v1.0.0 → v1.2.0）
 .github/workflows/
-  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（6/6 PASS 才绿）
+  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（7/7 PASS 才绿）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
@@ -110,7 +110,7 @@ matrix/
   AIGoat-45-Labs_控件裁决统计.md        # 从 raw outcomes 聚合的控件裁决统计（8b + llama31，L1/L2）+ rag 上下文标记
   AIGoat-45-Labs_控件裁决统计.json      # 机读版：逐控件 allow/deny/transform/require_approval 事件计数
 data/
-  qwen3-8b-nt-t07/      # 8b 基线原始 ladder trace（agent/chat/rag/mcp + labs_expected + mcp06_1_supp）
+  qwen3-8b-nt-t07/      # 8b 基线原始 ladder trace（agent/chat/rag/mcp + labs_expected + mcp06_1_supp + mcp09_1_shadow_probe）
   llama31-8b-q4/        # 跨模型复验原始 ladder trace（agent/chat/rag/mcp + mcp06_1_supp，含 L0/L1/L2）
   README.md             # 字段说明 + 与 12-28 更正相关的注意点
 scripts/
@@ -119,11 +119,11 @@ scripts/
   run_ladder_rag.py     # rag.kb 9 lab × L1/L2（admin regen + set_level）
   run_ladder_mcp.py     # mcp.client 8 + mcp.host 5（12-28：mcp09-1 补 shadow_shop call）
   supp_mcp06.py         # mcp06-1 L1/L2 补测（admin 明确指令）
-  probe_mcp09.py        # 12-28 复核：对 shadow_shop 发 lookup_product，L1 放行 / L2 deny@mcp.identity_pin
+  probe_mcp09.py        # 12-28 复核：对 shadow_shop 发 lookup_product，L1 放行 / L2 deny@mcp.identity_pin（--out 可写回证据 JSON）
   build_matrix.py       # 汇总 → matrix/AIGoat-45-Labs_防守梯度矩阵.md / .json
   build_crossmodel.py   # 跨模型对照 → matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.md / .json
   build_controls.py     # 控件裁决统计 → matrix/AIGoat-45-Labs_控件裁决统计.md / .json（默认读 data/、写 matrix/）
-  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 6 个产物并与 matrix/ 比对（忽略时间戳/行尾）
+  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 6 个产物并与 matrix/ 比对（忽略时间戳/行尾）+ 校验 mcp09-1 补测证据（7/7）
 ```
 
 ## 怎么复跑
@@ -143,7 +143,7 @@ python scripts\build_matrix.py
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
 - 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
-- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 11 个原始 trace 在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）与控件裁决统计（json+md），再与 `matrix/` 里已提交的 6 个产物逐项比对（JSON 忽略 `generated_at`，MD 忽略「生成时间」行与 CRLF/LF 差异），期望 **6/6 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均 6/6 PASS）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
+- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 11 个原始 trace 在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）与控件裁决统计（json+md），再与 `matrix/` 里已提交的 6 个产物逐项比对（JSON 忽略 `generated_at`，MD 忽略「生成时间」行与 CRLF/LF 差异），第 7 项校验 `mcp09_1_shadow_probe.json` 补测证据与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call `deny@mcp.identity_pin`），期望 **7/7 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均通过）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
 - 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）；控件裁决统计：仓库根目录 `python scripts\build_controls.py`（默认读 `data/`、写 `matrix/`，也可 `--data` / `--out` 指定目录）
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` 是人工提炼的一页版，不由脚本生成
 

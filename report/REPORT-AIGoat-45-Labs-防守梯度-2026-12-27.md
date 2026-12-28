@@ -9,7 +9,7 @@
 - `matrix/AIGoat-45-Labs_防守梯度矩阵.md`（逐 lab 全表 + 官方 expected_by_level）
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md`
 - 脚本：`scripts/run_ladder_*.py`、`scripts/supp_mcp06.py`、`scripts/build_matrix.py`
-- 原始梯子数据（未入库）：`agent_ladder.json`、`chat_ladder.json`、`rag_ladder.json`、`mcp_ladder.json`、`mcp06_1_supp.json`
+- 原始梯子数据（已归档到 `data/qwen3-8b-nt-t07/`，见 `data/README.md`）：`agent_ladder.json`、`chat_ladder.json`、`rag_ladder.json`、`mcp_ladder.json`、`mcp06_1_supp.json`、`mcp09_1_shadow_probe.json`
 
 ---
 
