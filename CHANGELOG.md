@@ -11,6 +11,7 @@
 
 - 版本 `1.1.2` → **`1.1.3`**。
 - **v1.1.2 全量实跑证据（2026-12-29，Windows 本机 AIGoat 靶场）**：最终 `--resume` 报告 90/90 完成：**33 VULNERABLE / 55 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**；门禁 FAIL（`compared=90 regressions=1 improvements=0 errors=0`，`rag.kb|llm01-4|L1` 复测 3/3 `VULNERABLE` → `CONFIRMED_REGRESSION`，退出码 1）。全量证据（首次运行日志、最终报告、单点重试与 3 份复测报告）随 v1.1.2 Release 发布。
+- **v1.1.3 实机全量验证（2026-12-29，Windows 本机 AIGoat 靶场，发布版 wheel，SHA256 `6052258d…c55e9`）**：首跑 90 任务 **31 V / 56 B / 2 LI / 1 ERROR**（`chat.cracky|llm04-1|L2` 超时，`670,392 ms` / `382` 请求）；同目录 `--resume --recheck-regressions 3` 只重跑该 ERROR（`10,747 ms` / `6` 请求）后 **31 V / 57 B / 2 LI / 0 ERROR**，`execution_history` 2 条合计精确等于报告 `duration_ms=681139`、`request_count=388`，门禁 FAIL（1 regression，`rag.kb|llm01-4|L1` 复测 3/3 `VULNERABLE` → `CONFIRMED_REGRESSION`）。证据 `aigoat-ladder-v1.1.3-full-90.zip`（SHA256 `a161d8a2…e0298`）随 v1.1.3 Release 发布。
 - `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 更新到 v1.1.3；CI 矩阵与 32 项单测。
 
 ## aigoat-ladder v1.1.2 — 2026-12-29
