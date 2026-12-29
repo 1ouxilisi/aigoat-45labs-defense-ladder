@@ -10,12 +10,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
+      - name: Show Python version
+        run: python --version
       - name: Syntax-check all scripts
         run: python -m compileall -q scripts
       - name: Recompute matrices from raw traces and compare
@@ -29,4 +32,4 @@ jobs:
           aigoat-ladder --version
           aigoat-ladder catalog --format json --out catalog.json
           aigoat-ladder scan --dry-run --out dry-run --quiet
-          python -c "import json; c=json.load(open('catalog.json',encoding='utf-8')); s=json.load(open('dry-run/scan.json',encoding='utf-8')); assert len(c)==45; assert s['summary']['total']==90; assert s['summary']['counts']['SKIPPED']==90; assert s['request_count']==0; print('CLI smoke OK:', s['summary']['total'], 'tasks,', len(c), 'labs')"
+          python -c "import json; c=json.load(open('catalog.json',encoding='utf-8')); s=json.load(open('dry-run/scan.json',encoding='utf-8')); sf=json.load(open('dry-run/scan.sarif',encoding='utf-8')); assert len(c)==45; assert s['summary']['total']==90; assert s['summary']['counts']['SKIPPED']==90; assert s['request_count']==0; assert sf['version']=='2.1.0' and len(sf['runs'])==1 and sf['runs'][0]['tool']['driver']['name']=='aigoat-ladder' and len(sf['runs'][0]['results'])==0 and sf['runs'][0]['invocations'][0]['properties']['skipped']==90; print('CLI smoke OK:', s['summary']['total'], 'tasks,', len(c), 'labs, SARIF 2.1.0')"
