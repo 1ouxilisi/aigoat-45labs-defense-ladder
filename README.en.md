@@ -4,17 +4,18 @@
 
 [中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.32.0**
 
-> **Production tool entry: `aigoat-ladder` v1.1.1** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit / **SARIF 2.1.0** reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
+> **Production tool entry: `aigoat-ladder` v1.1.2** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit / **SARIF 2.1.0** reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`) with built-in LLM-variance recheck (`--recheck-regressions` → `CONFIRMED_REGRESSION` / `FLAKY` / `INCONCLUSIVE`).
 >
 > ```bash
 > python3 -m pip install --no-build-isolation --no-deps .
 > aigoat-ladder validate-target --url http://127.0.0.1:18080
 > aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/latest
 > aigoat-ladder baseline create reports/latest/scan.json --out baseline.json --label 'qwen3-8b / range-v1'
+> aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/gated
 > aigoat-ladder regression reports/latest/scan.json --baseline baseline.json --require-complete
 > ```
 >
-> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests` (28 tests). v1.1.1 full local-target run: 90 tasks — **31 VULNERABLE / 57 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**, regression gate **PASS** (0 regression / 1 improvements); reports are attached to the v1.1.1 Release. v1.1.1 fixes the `rag.kb|llm02-3` judge false positive and adds `baseline create`, a non-loopback target guard and [DEPLOY.md](DEPLOY.md); v1.1.0 adds `scan.sarif`, atomic report writes and I/O exit-code handling.
+> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests` (31 tests). v1.1.1 first full local-target run: 90 tasks — **31 VULNERABLE / 57 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**, gate **PASS** (reports in the v1.1.1 Release); two consecutive reruns with the same release wheel produced **32 / 56 / 2 / 0** and the gate stably caught the `rag.kb|llm01-4|L1` sampling drift. v1.1.2 adds `scan --baseline` with `--recheck-regressions` classification and confirmed on the local target that `llm01-4|L1` is 3/3 `VULNERABLE` → `CONFIRMED_REGRESSION`, while keeping `baseline create`, the non-loopback target guard and [DEPLOY.md](DEPLOY.md).
 >
 > The matrix, report and Case Study below remain the v1.32.0 evaluation assets; the production tool does not alter the legacy release chain.
 

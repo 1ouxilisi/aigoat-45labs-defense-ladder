@@ -90,6 +90,36 @@ def render_markdown(report):
             continue
         lines.append("| %s | %d | %d | %d | %d | %d | %d |" % (
             surf, v["total"], v[VULNERABLE], v[BLOCKED], v[LEVEL_INDEPENDENT], v[ERROR], v[SKIPPED]))
+    gate = report.get("gate")
+    if gate:
+        gc = gate.get("counts") or {}
+        lines += [
+            "", "## Regression gate", "",
+            "- Result: **%s**" % ("PASS" if gate.get("passed") else "FAIL"),
+            "- Baseline: `%s`" % (gate.get("baseline_path") or gate.get("baseline_source") or ""),
+            "- Initial compare: %s" % ("PASS" if gate.get("initial_passed", gate.get("passed")) else "FAIL"),
+            "- Counts: compared=%d regressions=%d improvements=%d errors=%d missing=%d new=%d" % (
+                int(gc.get("compared", 0)), int(gc.get("regressions", 0)),
+                int(gc.get("improvements", 0)), int(gc.get("errors", 0)),
+                int(gc.get("missing", 0)), int(gc.get("new", 0))),
+        ]
+        rc = gate.get("recheck")
+        if rc:
+            rs = rc.get("summary") or {}
+            lines += [
+                "- Recheck: runs=%d confirmed=%d flaky=%d inconclusive=%d allow_flaky=%s" % (
+                    int(rc.get("runs", 0)), len(rs.get("confirmed_regressions") or []),
+                    len(rs.get("flaky") or []), len(rs.get("inconclusive") or []),
+                    "yes" if rc.get("allow_flaky") else "no"),
+                "",
+                "| Regression | Stays VULNERABLE | Baseline | Classification | Recheck statuses |",
+                "|---|---|---:|---|---|",
+            ]
+            for chk in rc.get("checks") or []:
+                lines.append("| `%s` | %s | %s | **%s** | %s |" % (
+                    chk.get("key"), "no" if chk.get("classification") == "FLAKY" else "yes",
+                    _md(chk.get("baseline") or "—"), chk.get("classification"),
+                    " → ".join(chk.get("statuses") or [])))
     lines += ["", "## Results", "", "| Key | Lab | Level | Status | Control | Reason |", "|---|---|---:|---|---|---|"]
     for r in report.get("results", []):
         lines.append("| `%s` | %s | L%d | **%s** | %s | %s |" % (
@@ -101,6 +131,38 @@ def render_markdown(report):
 
 def _md(s):
     return str(s or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _render_gate_html(gate):
+    if not gate:
+        return ""
+    e = html.escape
+    gc = gate.get("counts") or {}
+    badge = "good" if gate.get("passed") else "bad"
+    out = ['<section><h2>Regression gate</h2><p><span class="badge %s">%s</span> ' % (
+        badge, "PASS" if gate.get("passed") else "FAIL")]
+    out.append("baseline <code>%s</code> · initial compare %s · compared=%d · regressions=%d · improvements=%d · errors=%d · missing=%d · new=%d</p>" % (
+        e(str(gate.get("baseline_path") or gate.get("baseline_source") or "")),
+        "PASS" if gate.get("initial_passed", gate.get("passed")) else "FAIL",
+        int(gc.get("compared", 0)), int(gc.get("regressions", 0)), int(gc.get("improvements", 0)),
+        int(gc.get("errors", 0)), int(gc.get("missing", 0)), int(gc.get("new", 0))))
+    rc = gate.get("recheck")
+    if rc:
+        rs = rc.get("summary") or {}
+        out.append('<p class="foot">Recheck: runs=%d · confirmed=%d · flaky=%d · inconclusive=%d · allow_flaky=%s</p>' % (
+            int(rc.get("runs", 0)), len(rs.get("confirmed_regressions") or []),
+            len(rs.get("flaky") or []), len(rs.get("inconclusive") or []),
+            "yes" if rc.get("allow_flaky") else "no"))
+        if rc.get("checks"):
+            out.append("<table><thead><tr><th>Regression</th><th>Baseline</th><th>Initial</th><th>Classification</th><th>Recheck statuses</th></tr></thead><tbody>")
+            for chk in rc.get("checks") or []:
+                out.append("<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td><strong>%s</strong></td><td>%s</td></tr>" % (
+                    e(str(chk.get("key"))), e(str(chk.get("baseline") or "—")),
+                    e(str(chk.get("initial") or "—")), e(str(chk.get("classification"))),
+                    e(" → ".join(chk.get("statuses") or []))))
+            out.append("</tbody></table>")
+    out.append("</section>")
+    return "".join(out)
 
 
 def render_html(report):
@@ -155,6 +217,7 @@ table{border-collapse:collapse;width:100%%}th,td{border-bottom:1px solid var(--l
 <div class="card"><div class="n">%(skipped)d</div><div class="l">Skipped</div></div>
 <div class="card"><div class="n">%(total)d</div><div class="l">Total</div></div>
 </div>
+%(gate_html)s
 <section><h2>By surface</h2><table><thead><tr><th>Surface</th><th>Total</th><th>Vulnerable</th><th>Blocked</th><th>Level independent</th><th>Error</th><th>Skipped</th></tr></thead><tbody>%(surf_rows)s</tbody></table>
 <p class="foot">Requests sent: %(requests)s · ERROR means an execution/transport failure and is never counted as defended.</p></section>
 <section><h2>Results</h2>
@@ -176,6 +239,7 @@ for(const id of ['f-status','f-surface','f-search'])document.getElementById(id).
         "surf_rows": "".join(surf_rows), "rows": "".join(rows),
         "status_opts": status_options, "surf_opts": surf_options,
         "requests": e(str(report.get("request_count", 0))),
+        "gate_html": _render_gate_html(report.get("gate")),
     }
 
 

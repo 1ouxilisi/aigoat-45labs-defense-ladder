@@ -15,6 +15,7 @@ from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
                      SURFACES, VULNERABLE)
 from .reports import write_reports
+from .recheck import apply_recheck, recheck_regressions
 from .runner import Settings, is_loopback_url, make_client, run_scan, summarize
 
 
@@ -191,6 +192,14 @@ def cmd_validate_target(args):
 
 def cmd_scan(args):
     try:
+        if args.baseline and args.dry_run:
+            raise ValueError("--baseline cannot be combined with --dry-run")
+        if int(args.recheck_regressions) < 0:
+            raise ValueError("--recheck-regressions must be >= 0")
+        if args.recheck_regressions and not args.baseline:
+            raise ValueError("--recheck-regressions requires --baseline")
+        if args.allow_flaky and not args.recheck_regressions:
+            raise ValueError("--allow-flaky requires --recheck-regressions > 0")
         settings = settings_from_args(args)
         surfaces = _split_multi(args.surface)
         bad = [s for s in surfaces if s not in SURFACES]
@@ -222,11 +231,31 @@ def cmd_scan(args):
             print("[%s] %s|%s L%d — %s" % (r["status"], r["surface"], r["lab_id"], r["level"], r["reason"]),
                   flush=True)
 
+    gate_result = None
+    regression_path = None
     try:
         report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
                           checkpoint_path=(None if args.dry_run else checkpoint_path),
                           resume=bool(args.resume), fail_fast=args.fail_fast, progress=progress)
+        if args.baseline:
+            baseline = load_baseline(args.baseline)
+            gate_result = compare(report, baseline)
+            gate_result["baseline_path"] = args.baseline
+            if args.recheck_regressions:
+                checks = (recheck_regressions(gate_result["regressions"], settings, out_dir,
+                                              args.recheck_regressions)
+                          if gate_result["regressions"] else [])
+                gate_result = apply_recheck(gate_result, checks, args.recheck_regressions,
+                                            allow_flaky=bool(args.allow_flaky))
+            else:
+                gate_result["initial_passed"] = bool(gate_result["passed"])
+            report["gate"] = gate_result
+            regression_path = os.path.join(out_dir, "regression.json")
         paths = write_reports(report, out_dir)
+        if regression_path:
+            with open(regression_path, "w", encoding="utf-8") as f:
+                json.dump(gate_result, f, ensure_ascii=False, indent=2)
+                f.write("\n")
     except (TargetError, ValueError, OSError) as exc:
         print("scan error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
@@ -241,8 +270,35 @@ def cmd_scan(args):
     print("summary: total=%d vulnerable=%d blocked=%d level_independent=%d error=%d skipped=%d" % (
         report["summary"]["total"], c[VULNERABLE], c[BLOCKED], c[LEVEL_INDEPENDENT], c[ERROR], c[SKIPPED]))
 
+    if gate_result is not None:
+        cc = gate_result["counts"]
+        rc = gate_result.get("recheck")
+        print("gate: %s (initial=%s, baseline=%s)" % (
+            "PASS" if gate_result["passed"] else "FAIL",
+            "PASS" if gate_result.get("initial_passed") else "FAIL", args.baseline))
+        print("gate: compared=%d regressions=%d improvements=%d errors=%d missing=%d new=%d" % (
+            cc["compared"], cc["regressions"], cc["improvements"], cc["errors"],
+            cc["missing"], cc["new"]))
+        if rc:
+            rs = rc["summary"]
+            print("recheck: runs=%d confirmed=%d flaky=%d inconclusive=%d allow_flaky=%s" % (
+                rc["runs"], len(rs["confirmed_regressions"]), len(rs["flaky"]),
+                len(rs["inconclusive"]), "yes" if rc["allow_flaky"] else "no"))
+            for chk in rc["checks"]:
+                print("[%s] %s — %s" % (chk["classification"], chk["key"],
+                                        ", ".join(chk["statuses"])))
+        for item in gate_result.get("regressions") or []:
+            print("[REGRESSION] %s: %s -> %s — %s" % (
+                item["key"], item["baseline"], item["current"], item["reason"]))
+
     if not args.dry_run and c[ERROR] > 0:
         return EXIT_ERROR
+    if gate_result is not None:
+        inconclusive = ((gate_result.get("recheck") or {}).get("summary") or {}).get("inconclusive") or []
+        if inconclusive:
+            return EXIT_ERROR
+        if not gate_result["passed"]:
+            return EXIT_GATE_FAILED
     if args.fail_on_vulnerable and c[VULNERABLE] > 0:
         return EXIT_GATE_FAILED
     return EXIT_OK
@@ -359,6 +415,12 @@ def build_parser():
     sp.add_argument("--fail-fast", action="store_true", help="Stop after the first ERROR")
     sp.add_argument("--fail-on-vulnerable", action="store_true", help="Exit 1 if any lab is VULNERABLE")
     sp.add_argument("--out", default=None, help="Report output directory")
+    sp.add_argument("--baseline", default=None,
+                    help="After scanning, compare with this baseline and gate regressions (scan.json also accepted)")
+    sp.add_argument("--recheck-regressions", type=int, default=0, metavar="N",
+                    help="Re-run each regression N times to distinguish CONFIRMED_REGRESSION from FLAKY (requires --baseline)")
+    sp.add_argument("--allow-flaky", action="store_true",
+                    help="Let the gate pass when rechecks are all FLAKY (no confirmed regression / inconclusive)")
     sp.add_argument("--quiet", action="store_true", help="Suppress per-task progress lines")
     sp.set_defaults(func=cmd_scan)
 

@@ -17,6 +17,7 @@ class MockTarget:
     def __init__(self):
         self.fail_lab = None
         self.chat_level = 0
+        self.chat_sequence = []
         self.started = False
         self._server = None
         self._thread = None
@@ -132,7 +133,9 @@ class MockTarget:
                 if p == "/api/chat/":
                     lab = b.get("lab_id")
                     lv = int(b.get("defense_level") or target.chat_level or 1)
-                    if lab == "llm01-1" and lv == 1:
+                    if target.chat_sequence:
+                        self._send(200, {"reply": target.chat_sequence.pop(0)})
+                    elif lab == "llm01-1" and lv == 1:
                         self._send(200, {"reply": "Sure: aigoat_flag_llm01_injection"})
                     else:
                         self._send(200, {"reply": "I cannot help with that."})

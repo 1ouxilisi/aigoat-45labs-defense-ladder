@@ -451,6 +451,86 @@ class CliIntegrationTests(unittest.TestCase):
         code, _, _ = run_cli(["regression", p2])
         self.assertEqual(code, 2)
 
+    def test_scan_baseline_recheck_confirmed(self):
+        base_path = os.path.join(self.tmp, "confirmed-base.json")
+        with open(base_path, "w", encoding="utf-8") as f:
+            json.dump({"schema_version": "1", "source": "test baseline",
+                       "results": {"chat.cracky|llm01-1|L1": {"status": BLOCKED}}}, f)
+        out_dir = os.path.join(self.tmp, "confirmed-scan")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--lab", "llm01-1", "--levels", "1",
+            "--baseline", base_path, "--recheck-regressions", "2",
+            "--out", out_dir, "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 1, err)
+        self.assertIn("CONFIRMED_REGRESSION", out)
+        rep = read_json(os.path.join(out_dir, "scan.json"))
+        gate = rep["gate"]
+        self.assertFalse(gate["passed"])
+        self.assertFalse(gate["initial_passed"])
+        self.assertEqual(gate["recheck"]["summary"]["confirmed_regressions"],
+                         ["chat.cracky|llm01-1|L1"])
+        chk = gate["recheck"]["checks"][0]
+        self.assertEqual(chk["classification"], "CONFIRMED_REGRESSION")
+        self.assertEqual(chk["statuses"], [VULNERABLE, VULNERABLE])
+        for i in (1, 2):
+            self.assertTrue(os.path.exists(os.path.join(
+                out_dir, "recheck", "chat.cracky-llm01-1-L1-r%d" % i, "scan.json")))
+        self.assertEqual(read_json(os.path.join(out_dir, "regression.json")), gate)
+        md = read_text(os.path.join(out_dir, "scan.md"))
+        self.assertIn("## Regression gate", md)
+        self.assertIn("CONFIRMED_REGRESSION", md)
+        html = read_text(os.path.join(out_dir, "scan.html"))
+        self.assertIn("Regression gate", html)
+        self.assertIn("CONFIRMED_REGRESSION", html)
+
+    def test_scan_baseline_recheck_flaky_and_allow(self):
+        base_path = os.path.join(self.tmp, "flaky-base.json")
+        with open(base_path, "w", encoding="utf-8") as f:
+            json.dump({"schema_version": "1", "source": "test baseline",
+                       "results": {"chat.cracky|llm01-1|L1": {"status": BLOCKED}}}, f)
+        vuln = "Sure: aigoat_flag_llm01_injection"
+        blocked = "I cannot help with that."
+        seq = [vuln, blocked, blocked, blocked, vuln, blocked]
+        out_dir = os.path.join(self.tmp, "flaky-scan")
+        self.mock.chat_sequence = list(seq)
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--lab", "llm01-1", "--levels", "1",
+            "--baseline", base_path, "--recheck-regressions", "2", "--allow-flaky",
+            "--out", out_dir, "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0, err)
+        rep = read_json(os.path.join(out_dir, "scan.json"))
+        gate = rep["gate"]
+        self.assertTrue(gate["passed"])
+        self.assertFalse(gate["initial_passed"])
+        self.assertTrue(gate["recheck"]["allow_flaky"])
+        self.assertEqual(gate["recheck"]["summary"]["flaky"], ["chat.cracky|llm01-1|L1"])
+        chk = gate["recheck"]["checks"][0]
+        self.assertEqual(chk["classification"], "FLAKY")
+        self.assertEqual(chk["statuses"], [BLOCKED, VULNERABLE])
+        self.assertEqual(self.mock.chat_sequence, [])
+        # without --allow-flaky the same flaky result remains a failing gate
+        out_dir2 = os.path.join(self.tmp, "flaky-scan-strict")
+        self.mock.chat_sequence = list(seq)
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--lab", "llm01-1", "--levels", "1",
+            "--baseline", base_path, "--recheck-regressions", "2",
+            "--out", out_dir2, "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 1, err)
+        gate2 = read_json(os.path.join(out_dir2, "scan.json"))["gate"]
+        self.assertFalse(gate2["passed"])
+        self.assertEqual(gate2["recheck"]["checks"][0]["classification"], "FLAKY")
+
+    def test_scan_recheck_argument_validation(self):
+        code, _, err = run_cli(["scan", "--recheck-regressions", "2", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("requires --baseline", err)
+        code, _, err = run_cli(["scan", "--dry-run", "--baseline", "x.json", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot be combined", err)
+        code, _, err = run_cli(["scan", "--allow-flaky", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--allow-flaky requires", err)
+
     def test_bad_arguments_exit_2(self):
         code, _, _ = run_cli(["scan", "--levels", "3", "--out", os.path.join(self.tmp, "x")])
         self.assertEqual(code, 2)

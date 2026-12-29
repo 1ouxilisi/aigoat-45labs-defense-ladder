@@ -1,5 +1,20 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.1.2 — 2026-12-29
+
+### Added / 新增
+
+- **`scan --baseline` 集成门禁**：一次命令完成扫描、与基线逐任务比较并写出 `regression.json`（同时把结果写入 `scan.json` 的 `gate` 字段与 Markdown/HTML 报告）；`--baseline` 接受 `baseline create` JSON 或完整 `scan.json`，不能与 `--dry-run` 同用。
+- **`--recheck-regressions N` 采样波动复测**：对初始扫描中的每条回归任务用同一目标重跑 N 次，每次完整报告写入 `<out>/recheck/<surface>-<lab>-L<level>-r<i>/`；按结果分类为 `CONFIRMED_REGRESSION`（N 次全部 `VULNERABLE`）、`FLAKY`（至少一次非 `VULNERABLE` 且无 `ERROR`）或 `INCONCLUSIVE`（出现 `ERROR`）。
+- **`--allow-flaky` 显式门禁策略**：默认严格（真回归与 flaky 都失败退出码 1，`INCONCLUSIVE` 退出码 2）；只有显式加 `--allow-flaky` 时，仅 flaky（无真回归、无 inconclusive）才放行。复测证据、分类和统计写入 `gate.recheck`。
+- 测试由 28 项增至 **31 项**：新增 `scan --baseline` 真回归确认、flaky 翻转与 `--allow-flaky` 开关、复测参数校验，并扩展 mock 靶场支持逐次响应序列。
+
+### Changed / 变更
+
+- 版本 `1.1.1` → **`1.1.2`**。
+- 实机验证（2026-12-29，Windows 本机 AIGoat 靶场）：安装 v1.1.2 wheel 后运行 `scan --surface rag.kb --lab llm01-4 --levels 1 --baseline <builtin> --recheck-regressions 3`，初始 `VULNERABLE`，3 次复测全为 `VULNERABLE` → `CONFIRMED_REGRESSION`，门禁退出码 1；该结果确认 `llm01-4|L1` 在当前靶场稳定复现，同时验证自动复测/分类/证据落盘路径。
+- `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md` 更新到 v1.1.2；CI 矩阵与 31 项单测。
+
 ## aigoat-ladder v1.1.1 — 2026-12-29
 
 ### Fixed / 修复

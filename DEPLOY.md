@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.1/aigoat_ladder-1.1.1-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.1/aigoat_ladder-1.1.1-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.1.1-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.1.1-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.2/aigoat_ladder-1.1.2-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.2/aigoat_ladder-1.1.2-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.1.2-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.1.2-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,26 +107,25 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.1.1-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.1.2-py3-none-any.whl
 
-# 3) 扫描（完整 90 任务；按需调整 --workers 与 --rate-limit）
+# 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
+#    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
+#    如果团队接受把模型采样波动记为 flaky 并放行，再加 --allow-flaky
 OUT="reports/$(date -u +%Y%m%d-%H%M%S)"
 aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
-  --out "$OUT" --workers 2 --rate-limit 4 --timeout 30 --retries 2
+  --out "$OUT" --baseline baselines/qwen3-8b-target-v1.json \
+  --recheck-regressions 3 --workers 2 --rate-limit 4 --timeout 30 --retries 2
 
-# 4) 回归门禁；退出码 1 = 门禁失败，2 = 执行错误
-aigoat-ladder regression "$OUT/scan.json" \
-  --baseline baselines/qwen3-8b-target-v1.json \
-  --require-complete --max-regressions 0 --max-errors 0 \
-  --out "$OUT/gate.json"
+# 4) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/
 ```
 
 门禁失败排查顺序（LLM 防线采样波动）：
 
-1. 先用同一目标快照单点复测 2–3 次：`aigoat-ladder scan --url ... --surface <surface> --lab <lab> --levels <level> --out reports/retest-<key>`（例如 `--surface rag.kb --lab llm01-4 --levels 1`）。
-2. 若单点复测在 `BLOCKED` / `VULNERABLE` 间翻转，记录为模型采样/靶场波动并保留两次报告；不要把 `--max-regressions` 调大来静默通过。
-3. 若单点复测稳定复现 `VULNERABLE`，按真实回归处理：先修靶场/提示词/防线配置，再决定是否更新基线，并在基线文件外记录变更原因。
-4. 若目标支持，CI 固定模型版本、seed 与温度；`ERROR` 始终按执行错误处理，不能用回归容差掩盖。
+1. 用内置复测重跑：`aigoat-ladder scan --url ... --baseline <baseline> --recheck-regressions 3 --out reports/retest-<key>`（加 `--surface` / `--lab` / `--levels` 可只跑相关任务；例如 `--surface rag.kb --lab llm01-4 --levels 1`）。看输出与 `scan.json` 的 `gate.recheck.summary` 分类。
+2. `FLAKY`（复测在 `BLOCKED` / `VULNERABLE` 间翻转）→ 记录为模型采样/靶场波动并保留 `recheck/` 下每次报告；默认严格门禁仍会失败，只有团队明确接受波动时才加 `--allow-flaky`，不要把 `--max-regressions` 调大来静默通过。
+3. `CONFIRMED_REGRESSION`（N 次复测全部 `VULNERABLE`）→ 按真实回归处理：先修靶场/提示词/防线配置，再决定是否更新基线，并在基线文件外记录变更原因。
+4. `INCONCLUSIVE`（复测出现 `ERROR`）→ 按退出码 2 处理，先排查目标/网络/登录；若目标支持，CI 固定模型版本、seed 与温度。
 
 建议：
 
@@ -140,10 +139,10 @@ aigoat-ladder regression "$OUT/scan.json" \
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 / 门禁通过 |
-| `1` | 门禁失败（`regression` 回归或缺失，或 `scan --fail-on-vulnerable` 有漏洞） |
-| `2` | 执行/配置/IO 错误（`ERROR` 任务、登录失败、参数错误、报告或 checkpoint 写入失败） |
+| `1` | 门禁失败（`regression` 回归或缺失；`scan --baseline` 有 `CONFIRMED_REGRESSION`、未加 `--allow-flaky` 的 `FLAKY`，或 `scan --fail-on-vulnerable` 有漏洞） |
+| `2` | 执行/配置/IO 错误（`ERROR` 任务、复测 `INCONCLUSIVE`、登录失败、参数错误、报告或 checkpoint 写入失败） |
 
-一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）。
+一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）；带 `--baseline` 时额外输出 `regression.json`，带 `--recheck-regressions` 时在 `recheck/<task>-r<i>/` 保存每次复测完整报告。
 
 ## 7. 运维边界与升级
 
