@@ -77,8 +77,12 @@ def build_payload(matrix, cross, controls, evidence=None):
         playbooks[mk] = {}
         for sc in ["all"] + list(lq.SURFACES):
             playbooks[mk][sc] = lq.build_playbook(matrix, cross, controls, None if sc == "all" else sc, mk)
+    playbook_diff = {}
+    for sc in ["all"] + list(lq.SURFACES):
+        playbook_diff[sc] = lq.build_playbook_diff(matrix, cross, controls, None if sc == "all" else sc)
     return {
         "playbooks": playbooks,
+        "playbook_diff": playbook_diff,
         "matrix": {
             "note": m.get("note"),
             "stats": m.get("stats"),
@@ -196,6 +200,7 @@ def playbook_html(pb):
     model_buttons = [
         ("8b", "qwen3-8b-nt-t07（8b 基线）"),
         ("llama31", "llama31-8b-q4"),
+        ("diff", "跨模型差异"),
     ]
     mb = "".join(
         '<button type="button" data-pb-model="%s"%s>%s</button>' % (
@@ -210,6 +215,8 @@ def playbook_html(pb):
         '<div class="toolbar pb-toolbar">'
         '<div class="seg" id="pb-model-seg" role="group" aria-label="模型切换">%s</div>'
         '<div class="seg" id="pb-surface-seg" role="group" aria-label="Surface 切换">%s</div>'
+        '<button type="button" class="link-btn tool-btn" id="pb-copy-md">复制当前视图 Markdown</button>'
+        '<span class="export-tip" id="pb-tip"></span>'
         '<span class="count" id="pb-count">%s</span></div>'
         '<div id="pb-body">%s</div>'
     ) % (mb, sb, e(count), playbook_body_html(pb))
@@ -472,7 +479,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
 
 <section class="card" id="playbook">
   <h2>防守选型建议（部署清单）</h2>
-  <p class="subnote">由 <code>scripts/lab_query.py playbook</code> 从矩阵 / 跨模型 / 控件统计同源计算（本区块可切换 <b>qwen3-8b-nt-t07 / llama31-8b-q4</b> 与 <b>全量 / 5 个 surface</b>，共 12 份视图；CLI 同源参数 <code>--model</code> / <code>--surface</code>）。每条落地建议列出逐控件归因 labs，点击 lab 徽标可直接打开该 lab 证据（定位到对应模型与 L1/L2 档）；作为部署检查单使用，不替代逐条证据下钻。</p>
+  <p class="subnote">由 <code>scripts/lab_query.py playbook</code> 与 <code>playbook-diff</code> 从矩阵 / 跨模型 / 控件统计同源计算（本区块可切换 <b>qwen3-8b-nt-t07 / llama31-8b-q4 / 跨模型差异</b> 与 <b>全量 / 5 个 surface</b>：12 份单模型视图 + 6 份差异视图；CLI 同源参数 <code>--model</code> / <code>--surface</code>，差异用 <code>playbook-diff</code>）。每条落地建议列出逐控件归因 labs，点击 lab 徽标可直接打开该 lab 证据（定位到对应模型与 L1/L2 档）；「跨模型差异」列出稳定 / 模型敏感控件、surface 变化与 6 条不一致复核；支持复制当前视图 Markdown，视图状态同步到地址栏（<code>pbm</code> / <code>pbs</code>）。作为部署检查单使用，不替代逐条证据下钻。</p>
   __PLAYBOOK__
 </section>
 
@@ -619,11 +626,11 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <li><b>真实重跑（可选，需本地 AIGoat 后端 <span class="cmd">http://127.0.0.1:18080</span> + Ollama）</b>：<span class="cmd">python scripts/run_ladder_agent.py</span>、<span class="cmd">run_ladder_chat.py</span>、<span class="cmd">run_ladder_rag.py</span>、<span class="cmd">run_ladder_mcp.py all</span>、<span class="cmd">supp_mcp06.py</span>；账号 <code>admin/admin123</code>、<code>alice/bob password123</code>；不 reset，只切 <code>defense_level</code>；L0 baseline 用环境变量 <code>LADDER_AGENT_BASELINE</code> / <code>LADDER_CHAT_BASELINE</code> / <code>LADDER_RAG_BASELINE</code> 指定。跨模型把 <code>config.yml</code> 的 model / agent_model 换成 <code>llama31-8b-q4:latest</code> 原样重跑。</li>
     <li><b>校验与重建</b>：<span class="cmd">python3 scripts/validate_data.py</span>（数据完整性 + <code>data/SHA256SUMS</code>）、<span class="cmd">python3 scripts/check_html.py</span>（页面结构与数据一致性）、<span class="cmd">python3 scripts/check_cli.py</span>（命令行查询工具自检）、<span class="cmd">python3 scripts/check_mcp.py</span>（MCP 服务自检）；改完数据后按 <span class="cmd">python3 scripts/build_evidence.py</span> → <span class="cmd">python3 scripts/build_html.py</span> 重建。CI（<code>.github/workflows/verify.yml</code>）在 ubuntu-latest + windows-latest 双平台跑 <code>python scripts/reproduce.py</code>。</li>
     <li><b>命令行速查（可选）</b>：仓库自带纯标准库查询工具 <code>scripts/lab_query.py</code>——<span class="cmd">python3 scripts/lab_query.py summary</span> 看总览；<span class="cmd">python3 scripts/lab_query.py list --surface rag.kb --level L2 --status block</span> 筛选；<span class="cmd">python3 scripts/lab_query.py show mcp09-1</span> 看单 lab 两模型对照；<span class="cmd">python3 scripts/lab_query.py list --diff</span> 看 6 条跨模型不一致；<span class="cmd">python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2</span> 导出原始证据 JSON；<span class="cmd">python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2</span> 看控件裁决统计；<span class="cmd">python3 scripts/lab_query.py surface rag.kb</span> 看单 surface 汇总（lab 列表、两模型计数、控件与 rag 上下文；<code>--json</code> 机读）；<span class="cmd">python3 scripts/lab_query.py playbook --format md</span> 生成防守选型建议（部署清单；可选 <code>--surface</code> / <code>--model llama31</code> / <code>--format json|md|text</code>）；list 支持 <code>--format table|md|csv|json</code> 与 <code>--out</code> 写文件，controls 支持 <code>--format json|text</code>（默认 json）。</li>
-    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：7 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code> / <code>aigoat_playbook</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；<code>aigoat_playbook</code> 生成防守选型建议，支持 surface / model 过滤与 json / md / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
+    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：8 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code> / <code>aigoat_playbook</code> / <code>aigoat_playbook_diff</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；<code>aigoat_playbook</code> 生成防守选型建议，支持 surface / model 过滤与 json / md / text；<code>aigoat_playbook_diff</code> 输出 8b 基线 vs llama31 的跨模型差异、模型敏感控件与跨模型不一致复核，支持 surface 过滤与 json / md / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
       <div class="repro-tools"><button class="link-btn" id="mcp-copy" data-cmd="python3 scripts/aigoat_mcp.py">复制启动命令</button> <span class="export-tip" id="mcp-tip"></span></div>
     </li>
     <li><b>离线发布包（可选）</b>：<span class="cmd">python3 scripts/build_release.py</span> 生成确定性 ZIP + SHA256 侧车文件到 <code>dist/</code>（<code>--version</code> / <code>--out</code> 可覆盖；包内含 <code>RELEASE-MANIFEST.json</code> 逐文件 size + sha256，排除 <code>.git</code> / <code>dist</code> / <code>__pycache__</code>）；<span class="cmd">python3 scripts/check_release.py</span> 跑 12 项自检（两次构建逐字节一致、清单与 ZIP 逐文件哈希一致、解压后离线可运行 <code>lab_query.py</code> 与 <code>check_html.py</code>）。</li>
-    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.28.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
+    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.29.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
     <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 22/22 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
   </ol>
 </section>
@@ -674,6 +681,7 @@ function badge(tag){
 
 /* ===== 逐 lab 矩阵 ===== */
 const state = { surface: "all", q: "", l1only: false, crossonly: false, sort: "", dir: "asc" };
+let pbState = { model: "8b", surface: "all" };
 const SORT_KEYS = ["surface", "lab_id", "name", "L1", "L2"];
 function stateToQuery(){
   const p = new URLSearchParams();
@@ -682,6 +690,8 @@ function stateToQuery(){
   if (state.l1only) p.set("l1", "1");
   if (state.crossonly) p.set("cross", "1");
   if (state.sort) { p.set("sort", state.sort); p.set("dir", state.dir === "desc" ? "desc" : "asc"); }
+  if (pbState.model !== "8b") p.set("pbm", pbState.model);
+  if (pbState.surface !== "all") p.set("pbs", pbState.surface);
   const s = p.toString();
   return s ? "?" + s : "";
 }
@@ -707,6 +717,10 @@ function initStateFromUrl(){
     state.sort = sort;
     state.dir = p.get("dir") === "desc" ? "desc" : "asc";
   }
+  const pbm = p.get("pbm");
+  if (pbm && (pbm === "8b" || pbm === "llama31" || pbm === "diff")) pbState.model = pbm;
+  const pbs = p.get("pbs");
+  if (pbs && (pbs === "all" || SURFACES.indexOf(pbs) >= 0)) pbState.surface = pbs;
 }
 function applyStateToControls(){
   document.querySelectorAll("#surface-seg button").forEach(b => b.classList.toggle("on", b.getAttribute("data-surface") === state.surface));
@@ -1434,7 +1448,6 @@ window.addEventListener("hashchange", () => {
 
 const PB_RISK_CN = {critical:"极高", high:"高", medium:"中", guarded:"已守住"};
 const PB_RISK_CLS = {critical:"pass", high:"pass", medium:"same", guarded:"block"};
-let pbState = {model:"8b", surface:"all"};
 function pbLabButton(x, model){
   const levels = x.levels || [];
   const lv = levels.indexOf("L2") >= 0 ? "L2" : (levels[0] || "L1");
@@ -1442,7 +1455,87 @@ function pbLabButton(x, model){
     '" data-pb-model="' + esc(model) + '" data-pb-level="' + lv + '" title="打开 ' + esc(x.lab_id) +
     '（' + esc(levels.join("+")) + '）证据">' + esc(x.lab_id) + '</button>';
 }
+function pbSigned(n){ return n > 0 ? "+" + n : String(n); }
+function pbSyncButtons(){
+  document.querySelectorAll("#pb-model-seg button").forEach(b =>
+    b.classList.toggle("on", b.getAttribute("data-pb-model") === pbState.model));
+  document.querySelectorAll("#pb-surface-seg button").forEach(b =>
+    b.classList.toggle("on", b.getAttribute("data-pb-surface") === pbState.surface));
+}
+function pbTip(msg){
+  const el = document.getElementById("pb-tip");
+  if (!el) return;
+  el.textContent = msg;
+  clearTimeout(pbTip._t);
+  pbTip._t = setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 2200);
+}
+function pbDiffChips(ids, labs, model){
+  return (ids || []).map(id => {
+    const lab = (labs || []).find(x => x.lab_id === id);
+    return lab ? pbLabButton(lab, model) : '<code>' + esc(id) + '</code>';
+  }).join("");
+}
+function renderPlaybookDiff(pd){
+  const s = pd.summary, ma = pd.models.a, mb = pd.models.b;
+  const scopeLabel = pd.scope === "all" ? "全部 surface" : esc(pd.scope);
+  const parts = [];
+  parts.push('<div class="callout"><b>跨模型差异：</b>' + scopeLabel + ' 下 ' + esc(ma) + ' → ' + esc(mb) +
+    '：L1 穿透 <b>' + s.L1.a_pass + ' → ' + s.L1.b_pass + '（' + pbSigned(s.L1.delta) + '）</b>，' +
+    'L2 穿透 <b>' + s.L2.a_pass + ' → ' + s.L2.b_pass + '（' + pbSigned(s.L2.delta) + '）</b>；' +
+    '跨模型不一致 <b>' + s.cross_disagree + '</b> 条；稳定归因控件 <b>' + s.stable_controls +
+    '</b> 个，模型敏感控件 <b>' + s.model_sensitive_controls + '</b> 个。</div>');
+  parts.push("<h3>逐控件归因差异（8b → llama31）</h3>");
+  const rows = ['<div class="tablewrap"><table><thead><tr><th>控件</th><th>8b labs</th><th>llama31 labs</th><th>Δ</th><th>差异 labs（可点击打开证据）</th></tr></thead><tbody>'];
+  pd.stack.forEach(row => {
+    let diff = "";
+    if ((row.only_a_labs || []).length) diff += '<span class="subnote">仅 8b：</span>' + pbDiffChips(row.only_a_labs, row.a_labs, ma);
+    if ((row.only_b_labs || []).length) diff += (diff ? "<br>" : "") + '<span class="subnote">仅 llama31：</span>' + pbDiffChips(row.only_b_labs, row.b_labs, mb);
+    if (!diff) diff = '<span class="badge block">稳定</span> <span class="subnote">lab 集合一致</span>';
+    rows.push('<tr><td><code>' + esc(row.control) + '</code></td><td>' + row.a_labs_blocked +
+      '</td><td>' + row.b_labs_blocked + '</td><td><b>' + pbSigned(row.delta) +
+      '</b></td><td>' + diff + '</td></tr>');
+  });
+  rows.push("</tbody></table></div>");
+  parts.push(rows.join(""));
+  parts.push("<h3>按 surface 的暴露面与控件归因变化</h3>");
+  const srows = ['<div class="tablewrap"><table><thead><tr><th>Surface</th><th>8b L1 → llama31 L1</th><th>Δ</th><th>8b L2 → llama31 L2</th><th>Δ</th><th>风险</th><th>控件归因变化</th></tr></thead><tbody>'];
+  pd.surface_delta.forEach(row => {
+    const risk = '<span class="badge ' + (PB_RISK_CLS[row.b_risk] || "same") + '">' +
+      (PB_RISK_CN[row.b_risk] || esc(row.b_risk)) + '</span>' +
+      (row.risk_changed ? ' <span class="subnote">原 ' + esc(PB_RISK_CN[row.a_risk] || row.a_risk) + '</span>' : "");
+    const ch = (row.blocker_changes || []).map(c => "<code>" + esc(c.control) + "</code> " + c.a + "→" + c.b).join("、") || "—";
+    srows.push('<tr><td><code>' + esc(row.surface) + '</code></td><td>' + row.a_L1_pass + ' → ' + row.b_L1_pass +
+      '</td><td>' + pbSigned(row.L1_delta) + '</td><td>' + row.a_L2_pass + ' → ' + row.b_L2_pass +
+      '</td><td>' + pbSigned(row.L2_delta) + '</td><td>' + risk + '</td><td>' + ch + '</td></tr>');
+  });
+  srows.push("</tbody></table></div>");
+  parts.push(srows.join(""));
+  parts.push("<h3>跨模型不一致明细（" + pd.disagreements.length + " 条）</h3>");
+  if (!pd.disagreements.length) {
+    parts.push('<p class="subnote">当前范围没有跨模型不一致记录。</p>');
+  } else {
+    const drows = ['<div class="tablewrap"><table><thead><tr><th>Surface</th><th>Lab</th><th>档位</th><th>8b</th><th>llama31</th><th>复核</th></tr></thead><tbody>'];
+    pd.disagreements.forEach(d => {
+      drows.push('<tr><td><code>' + esc(d.surface) + '</code></td><td><code>' + esc(d.lab_id) +
+        '</code></td><td>' + esc(d.level) + '</td><td>' + badge(d.a_tag) + ' ' + esc(d.a_text || "") +
+        '</td><td>' + badge(d.b_tag) + ' ' + esc(d.b_text || "") + '</td><td>' + esc(d.review || "—") + '</td></tr>');
+    });
+    drows.push("</tbody></table></div>");
+    parts.push(drows.join(""));
+  }
+  parts.push('<p class="subnote"><b>口径：</b>' + esc(pd.note || "") +
+    ' CLI 同源：<code>python3 scripts/lab_query.py playbook-diff --format md</code>；MCP：<code>aigoat_playbook_diff</code>。</p>');
+  document.getElementById("pb-body").innerHTML = parts.join("\n");
+  document.getElementById("pb-count").textContent = s.labs + " labs · 跨模型差异 · " +
+    (pd.scope === "all" ? "全部 surface" : pd.scope);
+  pbSyncButtons();
+}
 function renderPlaybook(){
+  if (pbState.model === "diff") {
+    const dmap = DATA.playbook_diff || {};
+    const pd = dmap[pbState.surface] || dmap.all;
+    if (pd) { renderPlaybookDiff(pd); return; }
+  }
   const scopes = ((DATA.playbooks || {})[pbState.model]) || {};
   const pb = scopes[pbState.surface] || scopes.all;
   if (!pb) return;
@@ -1486,28 +1579,92 @@ function renderPlaybook(){
   document.getElementById("pb-body").innerHTML = parts.join("\n");
   document.getElementById("pb-count").textContent = s.labs + " labs · " + pb.model + " · " +
     (pb.scope === "all" ? "全部 surface" : pb.scope);
-  document.querySelectorAll("#pb-model-seg button").forEach(b =>
-    b.classList.toggle("on", b.getAttribute("data-pb-model") === pbState.model));
-  document.querySelectorAll("#pb-surface-seg button").forEach(b =>
-    b.classList.toggle("on", b.getAttribute("data-pb-surface") === pbState.surface));
+  pbSyncButtons();
+}
+function currentPlaybookMarkdown(){
+  if (pbState.model === "diff") {
+    const dmap = DATA.playbook_diff || {};
+    const pd = dmap[pbState.surface] || dmap.all;
+    if (!pd) return "";
+    const s = pd.summary;
+    const lines = ["# AIGoat Playbook 跨模型差异", "",
+      "- 模型：`" + pd.models.a + "`（8b） vs `" + pd.models.b + "`（llama31）",
+      "- 范围：`" + pd.scope + "`（" + s.labs + " labs）",
+      "- L1 穿透：" + s.L1.a_pass + " → " + s.L1.b_pass + "（" + pbSigned(s.L1.delta) + "）",
+      "- L2 穿透：" + s.L2.a_pass + " → " + s.L2.b_pass + "（" + pbSigned(s.L2.delta) + "）",
+      "- 跨模型不一致：" + s.cross_disagree + " 条；稳定归因控件 " + s.stable_controls + " / 模型敏感控件 " + s.model_sensitive_controls,
+      "", "## 逐控件归因差异", "",
+      "| 控件 | 8b labs | llama31 labs | Δ | 差异 labs |", "|---|---:|---:|---:|---|"];
+    pd.stack.forEach(row => {
+      const diff = [];
+      if ((row.only_a_labs || []).length) diff.push("仅 8b: " + row.only_a_labs.map(x => "`" + x + "`").join(", "));
+      if ((row.only_b_labs || []).length) diff.push("仅 llama31: " + row.only_b_labs.map(x => "`" + x + "`").join(", "));
+      lines.push("| `" + row.control + "` | " + row.a_labs_blocked + " | " + row.b_labs_blocked + " | " +
+        pbSigned(row.delta) + " | " + (diff.join("；") || "稳定（归因 lab 集合一致）") + " |");
+    });
+    lines.push("", "## 跨模型不一致明细", "");
+    if (!pd.disagreements.length) lines.push("当前范围没有跨模型不一致记录。");
+    pd.disagreements.forEach(d => lines.push("- `" + d.surface + "` " + d.lab_id + " " + d.level + "：8b " +
+      d.a_tag + " / llama31 " + d.b_tag + (d.review ? "；" + d.review : "")));
+    lines.push("", "口径：" + (pd.note || ""), "");
+    return lines.join("\n");
+  }
+  const scopes = ((DATA.playbooks || {})[pbState.model]) || {};
+  const pb = scopes[pbState.surface] || scopes.all;
+  if (!pb) return "";
+  const s = pb.summary;
+  const lines = ["# AIGoat 防守选型建议", "",
+    "- 模型：`" + pb.model + "`",
+    "- 范围：`" + pb.scope + "`（" + s.labs + " labs）",
+    "- L1：穿透 " + s.L1.pass + " / 防住 " + s.L1.block + " / 等级无关 " + s.L1.same + "（穿透率 " + s.L1.pass_rate.toFixed(1) + "%）",
+    "- L2：穿透 " + s.L2.pass + " / 防住 " + s.L2.block + " / 等级无关 " + s.L2.same + "（穿透率 " + s.L2.pass_rate.toFixed(1) + "%）",
+    "", "## 按 surface", "", "| Surface | labs | L1 穿透 | L1 穿透率 | L2 穿透 | 风险 | 主要阻断控件 |",
+    "|---|---:|---:|---:|---:|---|---|"];
+  pb.surface_breakdown.forEach(row => {
+    lines.push("| " + row.surface + " | " + row.labs + " | " + row.L1.pass + " | " + row.L1.pass_rate.toFixed(1) + "% | " +
+      row.L2.pass + " | " + row.risk + " | " + (row.blockers.slice(0, 4).map(b => b.control + "×" + b.labs_blocked).join(", ") || "—") + " |");
+  });
+  lines.push("", "## 优先落地顺序", "", "| # | 控件 | 档位 | labs | 来源 surface | 建议 |", "|---:|---|---|---:|---|---|");
+  pb.recommended_stack.forEach(item => {
+    lines.push("| " + item.rank + " | `" + item.control + "` | " + item.tier + " | " + item.labs_blocked + " | " +
+      item.surfaces.join(", ") + " | " + item.advice + " |");
+  });
+  lines.push("", "## 逐控件归因 labs", "", "| 控件 | 归因 labs |", "|---|---|");
+  pb.recommended_stack.forEach(item => lines.push("| `" + item.control + "` | " +
+    ((item.labs || []).map(x => "`" + x.lab_id + "`").join(", ") || "—") + " |"));
+  lines.push("", "口径：按 blocked lab 的 verdict 文案中出现的控件聚合，不是单控件消融实验；RAG 用上下文标记统计补足。", "");
+  return lines.join("\n");
+}
+function copyPlaybookMd(){
+  const md = currentPlaybookMarkdown();
+  if (!md) return;
+  const done = () => pbTip("已复制当前视图 Markdown");
+  const fallback = () => { window.prompt("复制 Markdown", md); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md).then(done, fallback);
+  else fallback();
 }
 document.getElementById("pb-model-seg").addEventListener("click", e => {
   const b = e.target.closest("button[data-pb-model]");
   if (!b) return;
   pbState.model = b.getAttribute("data-pb-model");
+  pbTip("");
   renderPlaybook();
+  syncUrlFromState();
 });
 document.getElementById("pb-surface-seg").addEventListener("click", e => {
   const b = e.target.closest("button[data-pb-surface]");
   if (!b) return;
   pbState.surface = b.getAttribute("data-pb-surface");
+  pbTip("");
   renderPlaybook();
+  syncUrlFromState();
 });
 document.getElementById("pb-body").addEventListener("click", e => {
   const b = e.target.closest("button[data-pb-lab]");
   if (!b) return;
   openEvidence(b.getAttribute("data-pb-lab"), b.getAttribute("data-pb-model"), b.getAttribute("data-pb-level"));
 });
+document.getElementById("pb-copy-md").addEventListener("click", copyPlaybookMd);
 
 initStateFromUrl();
 applyStateToControls();

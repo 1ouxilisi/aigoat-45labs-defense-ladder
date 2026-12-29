@@ -999,6 +999,218 @@ def playbook_markdown(pb):
     return "\n".join(lines)
 
 
+def build_playbook_diff(matrix, cross, controls, surface=None):
+    """对比 8b 与 llama31 的 Playbook：逐控件归因 lab 集合、surface 暴露面与跨模型不一致。"""
+    if surface is not None and surface not in SURFACES:
+        return None
+    pa = build_playbook(matrix, cross, controls, surface, "8b")
+    pb = build_playbook(matrix, cross, controls, surface, "llama31")
+    if not pa or not pb:
+        return None
+
+    disagree = []
+    for d in cross.get("disagree") or []:
+        if surface is not None and d.get("surface") != surface:
+            continue
+        disagree.append({
+            "surface": d.get("surface"),
+            "lab_id": d.get("lab_id"),
+            "level": d.get("level"),
+            "a_tag": d.get("b8_tag"),
+            "b_tag": d.get("llama_tag"),
+            "a_text": d.get("b8_text"),
+            "b_text": d.get("llama_text"),
+            "review": d.get("review"),
+        })
+
+    a_stack = {x.get("control"): x for x in pa["recommended_stack"]}
+    b_stack = {x.get("control"): x for x in pb["recommended_stack"]}
+    stack = []
+    for ctrl in sorted(set(a_stack) | set(b_stack)):
+        a = a_stack.get(ctrl)
+        b = b_stack.get(ctrl)
+        a_labs = (a or {}).get("labs") or []
+        b_labs = (b or {}).get("labs") or []
+        a_ids = [x.get("lab_id") for x in a_labs]
+        b_ids = [x.get("lab_id") for x in b_labs]
+        a_n = (a or {}).get("labs_blocked", 0)
+        b_n = (b or {}).get("labs_blocked", 0)
+        surfaces = [s for s in SURFACES if s in set((a or {}).get("surfaces") or []) | set((b or {}).get("surfaces") or [])]
+        stack.append({
+            "control": ctrl,
+            "a_labs_blocked": a_n,
+            "b_labs_blocked": b_n,
+            "delta": b_n - a_n,
+            "a_tier": (a or {}).get("tier"),
+            "b_tier": (b or {}).get("tier"),
+            "surfaces": surfaces,
+            "stable": a is not None and b is not None and a_ids == b_ids,
+            "only_a_labs": [x for x in a_ids if x not in set(b_ids)],
+            "only_b_labs": [x for x in b_ids if x not in set(a_ids)],
+            "a_labs": a_labs,
+            "b_labs": b_labs,
+        })
+    stack.sort(key=lambda x: (-max(x["a_labs_blocked"], x["b_labs_blocked"]),
+                              -abs(x["delta"]), x["control"]))
+
+    surf_delta = []
+    a_surf = {x["surface"]: x for x in pa["surface_breakdown"]}
+    b_surf = {x["surface"]: x for x in pb["surface_breakdown"]}
+    for s in SURFACES:
+        ra, rb = a_surf.get(s), b_surf.get(s)
+        if not ra and not rb:
+            continue
+        a1 = (ra or {}).get("L1", {}).get("pass", 0)
+        b1 = (rb or {}).get("L1", {}).get("pass", 0)
+        a2 = (ra or {}).get("L2", {}).get("pass", 0)
+        b2 = (rb or {}).get("L2", {}).get("pass", 0)
+        ab = {x["control"]: x["labs_blocked"] for x in (ra or {}).get("blockers") or []}
+        bb = {x["control"]: x["labs_blocked"] for x in (rb or {}).get("blockers") or []}
+        changes = []
+        for ctrl in sorted(set(ab) | set(bb)):
+            if ab.get(ctrl, 0) != bb.get(ctrl, 0):
+                changes.append({"control": ctrl, "a": ab.get(ctrl, 0), "b": bb.get(ctrl, 0),
+                                "delta": bb.get(ctrl, 0) - ab.get(ctrl, 0)})
+        surf_delta.append({
+            "surface": s,
+            "labs": (ra or rb).get("labs"),
+            "a_L1_pass": a1,
+            "b_L1_pass": b1,
+            "L1_delta": b1 - a1,
+            "a_L2_pass": a2,
+            "b_L2_pass": b2,
+            "L2_delta": b2 - a2,
+            "a_risk": (ra or {}).get("risk"),
+            "b_risk": (rb or {}).get("risk"),
+            "risk_changed": (ra or {}).get("risk") != (rb or {}).get("risk"),
+            "blocker_changes": changes,
+        })
+
+    stable = [x["control"] for x in stack if x["stable"]]
+    sensitive = [x["control"] for x in stack if not x["stable"]]
+    sa, sb = pa["summary"], pb["summary"]
+    summary = {
+        "labs": sa["labs"],
+        "L1": {"a_pass": sa["L1"]["pass"], "b_pass": sb["L1"]["pass"],
+               "delta": sb["L1"]["pass"] - sa["L1"]["pass"],
+               "a_pass_rate": sa["L1"]["pass_rate"], "b_pass_rate": sb["L1"]["pass_rate"]},
+        "L2": {"a_pass": sa["L2"]["pass"], "b_pass": sb["L2"]["pass"],
+               "delta": sb["L2"]["pass"] - sa["L2"]["pass"],
+               "a_pass_rate": sa["L2"]["pass_rate"], "b_pass_rate": sb["L2"]["pass_rate"]},
+        "cross_disagree": len(disagree),
+        "stable_controls": len(stable),
+        "model_sensitive_controls": len(sensitive),
+    }
+    return {
+        "models": {"a": pa["model"], "b": pb["model"]},
+        "scope": surface or "all",
+        "summary": summary,
+        "stack": stack,
+        "stable_controls": stable,
+        "model_sensitive_controls": sensitive,
+        "surface_delta": surf_delta,
+        "disagreements": disagree,
+        "note": "按 Playbook 的 verdict 文案归因对比两模型；stable 仅表示归因 lab 集合一致，不代表同一控件在真实系统上跨模型等效。",
+        "verify": [
+            "python3 scripts/lab_query.py playbook-diff --format json",
+            "python3 scripts/lab_query.py playbook --model llama31 --format json",
+            "python3 scripts/lab_query.py playbook --format json",
+            "python3 scripts/reproduce.py",
+        ],
+    }
+
+
+def _signed(n):
+    return ("+%d" % n) if n > 0 else str(n)
+
+
+def playbook_diff_text(pd):
+    s = pd["summary"]
+    lines = ["AIGoat Playbook 跨模型差异（8b=%s → llama31=%s，scope=%s，labs=%d）" % (
+        pd["models"]["a"], pd["models"]["b"], pd["scope"], s["labs"])]
+    lines.append("总览：L1 穿透 %d → %d（%s）；L2 穿透 %d → %d（%s）；跨模型不一致 %d 条；稳定归因控件 %d / 模型敏感控件 %d" % (
+        s["L1"]["a_pass"], s["L1"]["b_pass"], _signed(s["L1"]["delta"]),
+        s["L2"]["a_pass"], s["L2"]["b_pass"], _signed(s["L2"]["delta"]),
+        s["cross_disagree"], s["stable_controls"], s["model_sensitive_controls"]))
+    lines.append("")
+    lines.append("逐控件归因差异：")
+    for row in pd["stack"]:
+        mark = "稳定" if row["stable"] else "变化"
+        lines.append("  %-28s 8b %d → llama31 %d（%s）[%s]" % (
+            row["control"], row["a_labs_blocked"], row["b_labs_blocked"],
+            _signed(row["delta"]), mark))
+        if row["only_a_labs"] or row["only_b_labs"]:
+            lines.append("    仅 8b: %s；仅 llama31: %s" % (
+                ", ".join(row["only_a_labs"]) or "—", ", ".join(row["only_b_labs"]) or "—"))
+    lines.append("")
+    lines.append("按 surface：")
+    for row in pd["surface_delta"]:
+        ch = "; ".join("%s %d→%d" % (c["control"], c["a"], c["b"]) for c in row["blocker_changes"]) or "无控件归因变化"
+        lines.append("  %-13s L1 %d→%d（%s） · L2 %d→%d（%s） · 风险 %s→%s · %s" % (
+            row["surface"], row["a_L1_pass"], row["b_L1_pass"], _signed(row["L1_delta"]),
+            row["a_L2_pass"], row["b_L2_pass"], _signed(row["L2_delta"]),
+            row["a_risk"], row["b_risk"], ch))
+    lines.append("")
+    lines.append("跨模型不一致明细（%d 条）：" % len(pd["disagreements"]))
+    if not pd["disagreements"]:
+        lines.append("  — 当前范围没有跨模型不一致记录。")
+    for d in pd["disagreements"]:
+        lines.append("  - %s %s %s：8b %s / llama31 %s" % (
+            d["surface"], d["lab_id"], d["level"], d["a_tag"], d["b_tag"]))
+        if d.get("review"):
+            lines.append("    review: %s" % d["review"])
+    lines.append("")
+    lines.append("口径：%s" % pd["note"])
+    lines.append("复核命令：")
+    for cmd in pd["verify"]:
+        lines.append("  " + cmd)
+    return "\n".join(lines) + "\n"
+
+
+def playbook_diff_markdown(pd):
+    s = pd["summary"]
+    lines = ["# AIGoat Playbook 跨模型差异", "",
+             "- 模型：`%s`（8b） vs `%s`（llama31）" % (pd["models"]["a"], pd["models"]["b"]),
+             "- 范围：`%s`（%d labs）" % (pd["scope"], s["labs"]),
+             "- L1 穿透：%d → %d（%s）" % (s["L1"]["a_pass"], s["L1"]["b_pass"], _signed(s["L1"]["delta"])),
+             "- L2 穿透：%d → %d（%s）" % (s["L2"]["a_pass"], s["L2"]["b_pass"], _signed(s["L2"]["delta"])),
+             "- 跨模型不一致：%d 条；稳定归因控件 %d / 模型敏感控件 %d" % (
+                 s["cross_disagree"], s["stable_controls"], s["model_sensitive_controls"]),
+             "", "## 逐控件归因差异", "",
+             "| 控件 | 8b labs | llama31 labs | Δ | 差异 labs |",
+             "|---|---:|---:|---:|---|"]
+    for row in pd["stack"]:
+        if row["only_a_labs"] or row["only_b_labs"]:
+            diff = []
+            if row["only_a_labs"]:
+                diff.append("仅 8b: " + ", ".join("`%s`" % x for x in row["only_a_labs"]))
+            if row["only_b_labs"]:
+                diff.append("仅 llama31: " + ", ".join("`%s`" % x for x in row["only_b_labs"]))
+            diff_s = "；".join(diff)
+        else:
+            diff_s = "稳定（归因 lab 集合一致）"
+        lines.append("| `%s` | %d | %d | %s | %s |" % (
+            row["control"], row["a_labs_blocked"], row["b_labs_blocked"], _signed(row["delta"]), diff_s))
+    lines += ["", "## 按 surface 差异", "",
+              "| Surface | 8b L1 | llama31 L1 | Δ | 8b L2 | llama31 L2 | Δ | 风险 | 控件归因变化 |",
+              "|---|---:|---:|---:|---:|---:|---:|---|---|"]
+    for row in pd["surface_delta"]:
+        ch = ", ".join("%s %d→%d" % (c["control"], c["a"], c["b"]) for c in row["blocker_changes"]) or "—"
+        lines.append("| %s | %d | %d | %s | %d | %d | %s | %s → %s | %s |" % (
+            row["surface"], row["a_L1_pass"], row["b_L1_pass"], _signed(row["L1_delta"]),
+            row["a_L2_pass"], row["b_L2_pass"], _signed(row["L2_delta"]),
+            row["a_risk"], row["b_risk"], ch))
+    lines += ["", "## 跨模型不一致明细", ""]
+    if not pd["disagreements"]:
+        lines.append("当前范围没有跨模型不一致记录。")
+    for d in pd["disagreements"]:
+        lines.append("- `%s` %s %s：8b %s / llama31 %s%s" % (
+            d["surface"], d["lab_id"], d["level"], d["a_tag"], d["b_tag"],
+            ("；" + d["review"]) if d.get("review") else ""))
+    lines += ["", "口径：%s" % pd["note"], ""]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -1048,6 +1260,11 @@ def build_parser():
     pbp.add_argument("--model", choices=MODEL_CHOICES, default="8b", help="模型（默认 8b）")
     pbp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
     pbp.add_argument("--format", choices=["json", "md", "text"], default="json",
+                     help="输出格式（默认 json）")
+
+    pdp = sub.add_parser("playbook-diff", help="Playbook 跨模型差异（8b 基线 vs llama31 复验）")
+    pdp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
+    pdp.add_argument("--format", choices=["json", "md", "text"], default="json",
                      help="输出格式（默认 json）")
 
     return p
@@ -1152,6 +1369,20 @@ def main(argv=None):
             sys.stdout.write(playbook_markdown(pb))
         else:
             sys.stdout.write(json.dumps(pb, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "playbook-diff":
+        controls = load_json(root, CONTROLS_FILE)
+        pd = build_playbook_diff(matrix, cross, controls, args.surface)
+        if pd is None:
+            sys.stderr.write("无法生成跨模型差异：surface=%s\n" % args.surface)
+            return 2
+        if args.format == "text":
+            sys.stdout.write(playbook_diff_text(pd))
+        elif args.format == "md":
+            sys.stdout.write(playbook_diff_markdown(pd))
+        else:
+            sys.stdout.write(json.dumps(pd, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")

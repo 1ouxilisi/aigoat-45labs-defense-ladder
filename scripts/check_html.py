@@ -11,10 +11,11 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 7 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议）
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 8 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议）
   4. 报告正文卡片：页内目录 9 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__ / __PLAYBOOK__），内联 SVG 存在；防守选型区块含 8b 基线关键内容、
-     模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源；溯源元数据指向的 data/ 文件真实存在
+     模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源、6 份 playbook_diff 与 lab_query.build_playbook_diff 同源；
+     跨模型差异视图 / 复制 Markdown / URL 参数；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -46,7 +47,7 @@ REQUIRED_IDS = [
     "controls-note", "controls-rows", "rag-rows",
     "ev-modal", "ev-title", "ev-sub", "ev-close", "ev-model-seg", "ev-level-seg",
     "ev-link", "ev-copy-json", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
-    "pb-model-seg", "pb-surface-seg", "pb-count", "pb-body",
+    "pb-model-seg", "pb-surface-seg", "pb-count", "pb-body", "pb-copy-md", "pb-tip",
 ]
 
 REQUIRED_CODE = [
@@ -71,8 +72,14 @@ REQUIRED_CODE = [
     "new URLSearchParams(location.search)",
     "window.print()",
     "function renderPlaybook(",
+    "function renderPlaybookDiff(",
+    "function currentPlaybookMarkdown(",
     "DATA.playbooks",
+    "DATA.playbook_diff",
     "data-pb-lab",
+    'pbState.model !== "8b"',
+    'pbm',
+    'pbs',
 ]
 
 REQUIRED_TEXT = [
@@ -139,10 +146,14 @@ REQUIRED_TEXT = [
     "端到端验收发布包（可选）",
     "check_bundle.py",
     "AIGOAT_BUNDLE_SELFCHECK",
-    "12 份视图",
+    "12 份单模型视图 + 6 份差异视图",
     "含逐控件归因 labs",
     "qwen3-8b-nt-t07（8b 基线）",
     "llama31-8b-q4",
+    "跨模型差异",
+    "复制当前视图 Markdown",
+    "8 个只读工具",
+    "aigoat_playbook_diff",
 ]
 
 
@@ -258,6 +269,15 @@ def main():
                      and pbs.get("llama31", {}).get("agent.runner") == expl
                      and len(((pbs.get("8b", {}).get("all") or {}).get("recommended_stack") or [{}])[0].get("labs") or []) == 9)
             check(pb_ok, "内联 12 份 playbook 与 lab_query.build_playbook 同源（8b 全量 / llama31 agent.runner + 首项 9 labs）")
+            pbd = data.get("playbook_diff") or {}
+            exd = lq.build_playbook_diff(matrix, cross, controls, None)
+            exc = lq.build_playbook_diff(matrix, cross, controls, "chat.cracky")
+            pbd_ok = (sorted(pbd.keys()) == sorted(["all"] + SURFACES) and len(pbd) == 6
+                      and pbd.get("all") == exd and pbd.get("chat.cracky") == exc
+                      and exd["summary"]["model_sensitive_controls"] == 2
+                      and exd["summary"]["cross_disagree"] == 6
+                      and exc["stack"] == [])
+            check(pbd_ok, "内联 6 份 playbook_diff 与 lab_query.build_playbook_diff 同源（all 敏感控件 2 / chat 6 条不一致 / stack=[]）")
         except Exception as e:  # noqa
             check(False, "内联 12 份 playbook 与 lab_query.build_playbook 同源", repr(e))
 
@@ -278,8 +298,13 @@ def main():
     pb_html = html[pb_start:pb_end] if pb_start >= 0 and pb_end > pb_start else ""
     check(pb_start >= 0 and all(k in pb_html for k in ["防守选型建议", "rag.context_sanitisation", "tool.approval", "L1 仍穿透"])
           and 'data-pb-model="llama31"' in pb_html and 'data-pb-surface="rag.kb"' in pb_html
-          and 'class="link-btn pb-lab"' in pb_html and "pb-model-seg" in pb_html,
+          and 'class="link-btn pb-lab"' in pb_html and "pb-model-seg" in pb_html
+          and 'data-pb-model="diff"' in pb_html and 'id="pb-copy-md"' in pb_html,
           "防守选型区块含 8b 基线关键内容 + 模型/surface 切换器 + lab 证据按钮")
+    check(all(k in html for k in ['data-pb-model="diff"', 'id="pb-copy-md"', "function renderPlaybookDiff(",
+                                     "function currentPlaybookMarkdown(", "DATA.playbook_diff", 'p.set("pbm"', 'p.set("pbs"'])
+          and "跨模型不一致明细" in html and "仅 llama31" in html and "已复制当前视图 Markdown" in html,
+          "跨模型差异视图 / 复制 Markdown / URL 同步标记齐全")
     check(html.count('data-dev-row="1"') == 10, "官方 expected 偏差表 10 行", str(html.count('data-dev-row="1"')))
     check(html.count('data-note-row="1"') == 5, "值得记住的边角表 5 行", str(html.count('data-note-row="1"')))
     has_meta = bool(re.search(r'<meta name="description" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:title" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:description" content="[^"]+"', html))

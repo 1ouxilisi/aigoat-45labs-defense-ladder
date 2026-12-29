@@ -6,7 +6,7 @@
     python3 scripts/check_cli.py
     python scripts\\check_cli.py
 
-检查 lab_query.py 的 summary / list / show / evidence / controls / surface / playbook 七个子命令与
+检查 lab_query.py 的 summary / list / show / evidence / controls / surface / playbook / playbook-diff 八个子命令与
 matrix/ 下已提交 JSON 的一致性：
   - summary 数字 = 矩阵 / 跨模型 / 证据索引独立重算结果；
   - list 过滤（surface / level / status / model / q / diff）逐行等于独立重算；
@@ -17,6 +17,7 @@ matrix/ 下已提交 JSON 的一致性：
     matrix/AIGoat-45-Labs_控件裁决统计.json 一致；
   - surface 各 surface 的计数 / 跨模型不一致 / by_surface 控件 / rag.kb 上下文 /
     text 摘要 / 非法参数 / 确定性与矩阵·跨模型·控件统计一致；
+  - playbook-diff 跨模型差异：8b vs llama31 的逐控件归因差异、敏感/稳定控件、surface 变化与 6 条不一致；
   - playbook 选型建议：默认 8b 全量汇总/分布/落地顺序、surface 与 llama31 过滤、
     md/text 输出、非法参数与确定性（无 generated_at）；
   - 非法参数 / 未知 lab 返回非零；输出确定性、不含 generated_at。
@@ -508,6 +509,85 @@ def main():
     p2 = run("playbook", "--model", "gpt-4")
     c.check(p.returncode == 2 and p2.returncode == 2 and p.stdout == "" and p2.stdout == "",
             "playbook 非法参数：--surface / --model exit 2", (p.returncode, p2.returncode))
+
+    # ---- playbook-diff
+    pd = jrun("playbook-diff")
+    dsum = pd.get("summary") or {}
+    dstack = pd.get("stack") or []
+    dmap = {x.get("control"): x for x in dstack}
+    c.check(pd.get("models") == {"a": MODEL_B8, "b": MODEL_LLAMA} and pd.get("scope") == "all"
+            and dsum.get("labs") == 45
+            and dsum.get("L1") == {"a_pass": 32, "b_pass": 29, "delta": -3, "a_pass_rate": 71.1, "b_pass_rate": 64.4}
+            and dsum.get("L2") == {"a_pass": 0, "b_pass": 3, "delta": 3, "a_pass_rate": 0.0, "b_pass_rate": 6.7}
+            and dsum.get("cross_disagree") == 6
+            and dsum.get("stable_controls") == 9 and dsum.get("model_sensitive_controls") == 2
+            and dstack[0].get("control") == "rag.context_sanitisation" and dstack[0].get("stable") is True
+            and dmap.get("tool.approval", {}).get("a_labs_blocked") == 7
+            and dmap.get("tool.approval", {}).get("b_labs_blocked") == 6
+            and dmap.get("tool.approval", {}).get("only_a_labs") == ["asi10-1"]
+            and dmap.get("tool.approval", {}).get("only_b_labs") == []
+            and dmap.get("tool.allowlist", {}).get("a_labs_blocked") == 1
+            and dmap.get("tool.allowlist", {}).get("b_labs_blocked") == 2
+            and dmap.get("tool.allowlist", {}).get("only_b_labs") == ["asi10-1"]
+            and len(pd.get("disagreements") or []) == 6
+            and all(d.get("surface") == "chat.cracky" for d in pd.get("disagreements") or []),
+            "playbook-diff 默认：L1 32→29 / L2 0→3 / 稳定 9 控件 / 敏感 2 控件（tool.approval 7→6、tool.allowlist 1→2，asi10-1 切换归因）/ 6 条不一致",
+            (dsum, [(k, v.get("a_labs_blocked"), v.get("b_labs_blocked")) for k, v in dmap.items() if not v.get("stable")]))
+
+    pd_chat = jrun("playbook-diff", "--surface", "chat.cracky")
+    c.check(pd_chat.get("scope") == "chat.cracky"
+            and (pd_chat.get("summary") or {}).get("labs") == 12
+            and (pd_chat.get("summary") or {}).get("L1", {}).get("a_pass") == 9
+            and (pd_chat.get("summary") or {}).get("L1", {}).get("b_pass") == 6
+            and (pd_chat.get("summary") or {}).get("L1", {}).get("delta") == -3
+            and (pd_chat.get("summary") or {}).get("L2", {}).get("b_pass") == 3
+            and pd_chat.get("stack") == []
+            and (pd_chat.get("summary") or {}).get("cross_disagree") == 6
+            and len(pd_chat.get("surface_delta") or []) == 1
+            and (pd_chat.get("surface_delta") or [{}])[0].get("surface") == "chat.cracky"
+            and len(pd_chat.get("disagreements") or []) == 6,
+            "playbook-diff --surface chat.cracky：12 labs / L1 9→6 / L2 0→3 / 无控件归因 / 6 条不一致",
+            pd_chat.get("summary"))
+
+    pd_ag = jrun("playbook-diff", "--surface", "agent.runner")
+    ag_row = (pd_ag.get("surface_delta") or [{}])[0]
+    c.check(pd_ag.get("scope") == "agent.runner"
+            and (pd_ag.get("summary") or {}).get("labs") == 11
+            and pd_ag.get("disagreements") == []
+            and set(pd_ag.get("model_sensitive_controls") or []) == {"tool.approval", "tool.allowlist"}
+            and ag_row.get("blocker_changes") == [
+                {"control": "tool.allowlist", "a": 1, "b": 2, "delta": 1},
+                {"control": "tool.approval", "a": 7, "b": 6, "delta": -1}],
+            "playbook-diff --surface agent.runner：11 labs / 敏感控件 2 个 / blocker 变化 tool.allowlist 1→2、tool.approval 7→6",
+            (pd_ag.get("model_sensitive_controls"), ag_row.get("blocker_changes")))
+
+    p = run("playbook-diff", "--format", "md")
+    md = p.stdout
+    c.check(p.returncode == 0 and md.startswith("# AIGoat Playbook 跨模型差异")
+            and "| `tool.approval` | 7 | 6 | -1 | 仅 8b: `asi10-1` |" in md
+            and "| `tool.allowlist` | 1 | 2 | +1 | 仅 llama31: `asi10-1` |" in md
+            and "| `rag.context_sanitisation` | 9 | 9 | 0 | 稳定（归因 lab 集合一致） |" in md
+            and "## 跨模型不一致明细" in md and "chat.cracky" in md,
+            "playbook-diff --format md：标题 / 控件差异表 / 不一致明细", md.splitlines()[:6])
+
+    p = run("playbook-diff", "--format", "text")
+    tl = p.stdout.splitlines()
+    c.check(p.returncode == 0
+            and tl[0] == "AIGoat Playbook 跨模型差异（8b=%s → llama31=%s，scope=all，labs=45）" % (MODEL_B8, MODEL_LLAMA)
+            and "L1 穿透 32 → 29（-3）；L2 穿透 0 → 3（+3）" in p.stdout
+            and "稳定归因控件 9 / 模型敏感控件 2" in p.stdout
+            and "仅 8b: asi10-1" in p.stdout and "仅 llama31: asi10-1" in p.stdout
+            and "跨模型不一致明细（6 条）" in p.stdout,
+            "playbook-diff --format text：标题 / 总览 / 控件差异 / 不一致明细", tl[:3])
+
+    a = run("playbook-diff").stdout
+    b = run("playbook-diff").stdout
+    c.check(a == b and "generated_at" not in a,
+            "playbook-diff 输出确定性：两次运行一致且无 generated_at")
+
+    p = run("playbook-diff", "--surface", "bogus")
+    c.check(p.returncode == 2 and p.stdout == "" and "invalid choice" in p.stderr,
+            "playbook-diff 非法参数：--surface exit 2", (p.returncode, p.stderr.strip()[:80]))
 
     # ---- invalid args
     p1 = run("list", "--surface", "bogus")

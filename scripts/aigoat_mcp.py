@@ -23,7 +23,7 @@
   completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
-工具（7 个，均为只读）：
+工具（8 个，均为只读）：
   aigoat_summary   总览统计（45 lab / 5 surface / 两模型 L1·L2 / 6 条跨模型不一致 / L0 覆盖）
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
@@ -31,6 +31,7 @@
   aigoat_controls  控件裁决统计（allow/deny/transform/require_approval，按 model / surface / level 过滤；json|text）
   aigoat_surface   单 surface 汇总（lab 列表、两模型 L1/L2 计数、跨模型不一致、by_surface 控件、rag.kb 上下文；json|text）
   aigoat_playbook  防守选型建议（按实测矩阵生成部署清单；可选 surface / model，json|md|text）
+  aigoat_playbook_diff  防守选型跨模型差异（8b 基线 vs llama31；可选 surface，json|md|text）
   每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
   openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
   （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
@@ -81,7 +82,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.28.0"
+SERVER_VERSION = "1.29.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -274,6 +275,40 @@ PLAYBOOK_OUTPUT_SCHEMA = {
                  "not_a_barrier", "residual_risks", "verify"],
 }
 
+PLAYBOOK_DIFF_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "models": {"type": "object"},
+        "scope": {"type": "string"},
+        "summary": {"type": "object"},
+        "stack": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "control": {"type": "string"},
+                    "a_labs_blocked": {"type": "integer"},
+                    "b_labs_blocked": {"type": "integer"},
+                    "delta": {"type": "integer"},
+                    "stable": {"type": "boolean"},
+                    "only_a_labs": {"type": "array", "items": {"type": "string"}},
+                    "only_b_labs": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["control", "a_labs_blocked", "b_labs_blocked", "delta", "stable",
+                             "only_a_labs", "only_b_labs"],
+            },
+        },
+        "stable_controls": {"type": "array", "items": {"type": "string"}},
+        "model_sensitive_controls": {"type": "array", "items": {"type": "string"}},
+        "surface_delta": {"type": "array", "items": {"type": "object"}},
+        "disagreements": {"type": "array", "items": {"type": "object"}},
+        "note": {"type": "string"},
+        "verify": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["models", "scope", "summary", "stack", "stable_controls", "model_sensitive_controls",
+                 "surface_delta", "disagreements", "note", "verify"],
+}
+
 TOOLS = [
     {
         "name": "aigoat_summary",
@@ -428,6 +463,26 @@ TOOLS = [
         },
         "outputSchema": PLAYBOOK_OUTPUT_SCHEMA,
     },
+    {
+        "name": "aigoat_playbook_diff",
+        "description": "对比 8b 与 llama31 的防守选型建议：逐控件归因 lab 集合差异（stable / model-sensitive / only_a / only_b）、按 surface 的 L1/L2 暴露面与阻断控件变化、跨模型不一致明细；可选 surface，format=json|md|text。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "surface": {"type": "string", "enum": list(lq.SURFACES),
+                            "description": "只聚焦某个 surface（可选；默认全部）"},
+                "format": {"type": "string", "enum": ["json", "md", "text"], "default": "json",
+                           "description": "输出格式（默认 json）"},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "AIGoat Playbook 跨模型差异",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": PLAYBOOK_DIFF_OUTPUT_SCHEMA,
+    },
 ]
 
 ALLOWED_ARGS = {
@@ -438,6 +493,7 @@ ALLOWED_ARGS = {
     "aigoat_controls": {"model", "surface", "level", "format"},
     "aigoat_surface": {"surface", "format"},
     "aigoat_playbook": {"surface", "model", "format"},
+    "aigoat_playbook_diff": {"surface", "format"},
 }
 
 RESOURCES = [
@@ -825,6 +881,30 @@ def call_playbook(args, data):
     return tool_ok(json.dumps(pb, ensure_ascii=False, indent=2) + "\n", pb)
 
 
+def call_playbook_diff(args, data):
+    err = _check_args("aigoat_playbook_diff", args)
+    if err:
+        return tool_error(err)
+    try:
+        surface = _enum_arg(args, "surface", lq.SURFACES)
+        fmt = _enum_arg(args, "format", ["json", "md", "text"], "json")
+    except ValueError as e:
+        return tool_error(str(e))
+    matrix, cross, evidence = data[:3]
+    extras = data[3] if len(data) > 3 else {}
+    controls = extras.get("controls")
+    if not controls:
+        return tool_error("当前仓库缺少控件裁决统计文件：matrix/%s" % CONTROLS_FILE)
+    pd = lq.build_playbook_diff(matrix, cross, controls, surface)
+    if pd is None:
+        return tool_error("无法生成跨模型差异：surface=%s" % surface)
+    if fmt == "text":
+        return tool_ok(lq.playbook_diff_text(pd), pd)
+    if fmt == "md":
+        return tool_ok(lq.playbook_diff_markdown(pd), pd)
+    return tool_ok(json.dumps(pd, ensure_ascii=False, indent=2) + "\n", pd)
+
+
 CALLERS = {
     "aigoat_summary": call_summary,
     "aigoat_list": call_list,
@@ -833,6 +913,7 @@ CALLERS = {
     "aigoat_controls": call_controls,
     "aigoat_surface": call_surface,
     "aigoat_playbook": call_playbook,
+    "aigoat_playbook_diff": call_playbook_diff,
 }
 
 PROMPTS = [
@@ -1237,7 +1318,7 @@ def handle_message(msg, data):
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
                             "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface 下钻；"
-                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险）；"
+                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险），需要对比两模型归因差异时调用 aigoat_playbook_diff；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|controls|evidence-index、"
                             "aigoat://report/defense-ladder|crossmodel|mcp09-1-correction、aigoat://overview/defense-ladder、"
                             "aigoat://chart/defense-ladder、aigoat://lab/{lab_id} 与 aigoat://surface/{surface}，"

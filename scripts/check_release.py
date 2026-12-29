@@ -184,8 +184,8 @@ def main():
               (lp.returncode, mp.stdout.strip(), lp.stderr[-120:]))
 
         hp = run([sys.executable, os.path.join(eroot, "scripts", "check_html.py"), "--root", eroot], eroot)
-        check(hp.returncode == 0 and "22/22 html checks passed" in hp.stdout,
-              "解压后可离线自检：check_html.py 22/22 PASS", (hp.returncode, hp.stdout[-120:]))
+        check(hp.returncode == 0 and "24/24 html checks passed" in hp.stdout,
+              "解压后可离线自检：check_html.py 24/24 PASS", (hp.returncode, hp.stdout[-120:]))
 
         out3 = os.path.join(tmp, "over", "custom.zip")
         p3 = run([sys.executable, build_py, "--root", root, "--version", "v9.9.9", "--out", out3])

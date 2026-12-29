@@ -6,10 +6,10 @@
 |---|---|
 | Type | AI Agent security evaluation · defense ladder matrix · reproducible engineering |
 | Scale | 5 surfaces / 45 labs × 2 local models × 3 defense tiers (270 cells) |
-| Final release | **v1.28.0** (2026-12-29, Defense Playbook 2.0: per-control lab attribution + 12 interactive views) |
+| Final release | **v1.29.0** (2026-12-29, Playbook cross-model diff: 8b baseline vs llama31 rerun + 18 interactive views) |
 | Live report | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | One-page PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0 |
+| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.29.0 |
 
 ## 1. The question
 
@@ -74,15 +74,24 @@ The blocked verdicts, control outcome tally and cross-model differences are fold
 - **What it does not do**: `input.validate` / `intent.classify` / `output.moderate` never appear in a blocked lab verdict and are listed as non-barriers; the output is explicitly labelled "blocked verdict text aggregation, not a single-control ablation", with residual risks (cross-model gaps, L0 coverage) kept visible.
 - **One data source, four entry points, 12 views**: CLI `lab_query.py playbook`, MCP tool `aigoat_playbook`, HTML `#playbook` section and Markdown output stay in sync; HTML embeds 12 playbooks (8b / llama31 × all / 5 surfaces) and each attribution lab chip opens evidence for the matching model and L1/L2 level. Blocked labs without a control token (e.g. all chat labs) remain "no control-level attribution" and are never counted as covered.
 
+### 3.5 Playbook cross-model diff: which recommendations are model-sensitive (v1.29)
+
+Computing the same defense playbook on the 8b baseline and the llama31 rerun, then differencing them control by control, shows which deployment conclusions hold and which move with the model:
+
+- **Full-scope diff**: L1 exploit 32 → 29 (-3, 71.1% → 64.4%), L2 exploit 0 → 3 (+3, 0.0% → 6.7%), 6 cross-model disagreements; 9 of 11 controls have an identical attributed lab set (stable), 2 are model-sensitive: `tool.approval` 7 → 6 (only 8b attributes `asi10-1`), `tool.allowlist` 1 → 2 (only llama31 attributes `asi10-1`); `rag.context_sanitisation` 9 → 9 is stable.
+- **By surface**: `agent.runner`'s only control change is `tool.allowlist` 1→2 (+1) and `tool.approval` 7→6 (-1), with no cross-model disagreement; `chat.cracky` is the only high-risk mover: L1 9 → 6, L2 0 → 3, the stable stack becomes empty (`stack=[]`), and it carries all 6 disagreements; the other surfaces are unchanged.
+- **Boundary**: `stable` only means the attributed lab sets match across the two models, not that a real system is equivalent across models. The diff output exposes `models`, `scope`, `summary`, `stack` (per-control `a_labs_blocked` / `b_labs_blocked` / `only_a_labs` / `only_b_labs` / `stable`), `surface_delta`, `disagreements` and `note`; every number in §3.5 is recomputable via `lab_query.py playbook-diff --format json`.
+- **Interactive and portable**: `#playbook` gains a "cross-model diff" view (6 scope views, 18 in total) with the summary, per-control diff table, surface delta table and all 6 disagreement rows; lab chips in the diff open evidence for the model they belong to (only-8b / only-llama31 each resolve correctly); the current view can be copied as Markdown, and view state syncs to the URL (`pbm=diff&pbs=…`) so refresh/share keeps it.
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
-- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, plus the model/surface-switchable `#playbook` defense checklist.
-- **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook`, same data source as the report.
-- **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 7 read-only tools (adds `aigoat_playbook`), Resources / Prompts / Completions, with Origin and Bearer hardening.
+- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, plus the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync).
+- **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff`, same data source as the report.
+- **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 8 read-only tools (adds `aigoat_playbook_diff`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 49/49, `check_mcp` 160/160, `check_html` 22/22, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 56/56, `check_mcp` 167/167, `check_html` 24/24, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
 
 ## 5. Quality and honest limits
 
@@ -93,7 +102,7 @@ This is not a one-off experiment log but a complete, browsable, recomputable and
 
 ## 6. What this project demonstrates
 
-- **Security evaluation**: turning "does the defense work?" into a controlled, reviewable and traceable experiment with per-control decisions, then into a deployment checklist that states its non-ablation boundary.
+- **Security evaluation**: turning "does the defense work?" into a controlled, reviewable and traceable experiment with per-control decisions, then into a deployment checklist that states its non-ablation boundary, and checking across models which conclusions are stable and which are model-sensitive.
 - **End-to-end engineering**: raw traces → matrix → report → CLI → MCP → defense playbook → deterministic release → CI, designed, built and verified independently.
 - **Quality discipline**: recording misjudgements, deviations and limits instead of hiding them.
 
@@ -106,6 +115,6 @@ python3 scripts/reproduce.py
 ```
 
 - Live report: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/
-- Release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0
+- Release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.29.0
 - Main report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md
 - Cross-model report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md

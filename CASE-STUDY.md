@@ -6,11 +6,11 @@
 |---|---|
 | 类型 | AI Agent 安全评测 · 防守梯度矩阵 · 可复现工程 |
 | 规模 | 5 个 surface / 45 个 lab × 2 个本地模型 × 3 档防线（270 格） |
-| 最终版 | **v1.28.0**（2026-12-29，Defense Playbook 2.0：逐控件 labs 归因 + 12 份交互视图） |
+| 最终版 | **v1.29.0**（2026-12-29，Playbook 跨模型差异：8b 基线 vs llama31 复验 + 18 份交互视图） |
 | 在线报告 | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | 一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf |
 | 英文一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0 |
+| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.29.0 |
 
 ## 1. 问题
 
@@ -75,15 +75,24 @@
 - **同时说清不做什么**：`input.validate` / `intent.classify` / `output.moderate` 未出现在任何 blocked lab 的判定文案中，不作为主边界；明确标注这是“blocked verdict 文案聚合，不是单控件消融实验”，并保留跨模型差异与 L0 缺口等残余风险。
 - **一处数据源、四个入口、12 份视图**：CLI `lab_query.py playbook`、MCP 工具 `aigoat_playbook`、HTML 报告 `#playbook` 区块与 Markdown 输出同源；HTML 内嵌 8b / llama31 × 全量 / 5 个 surface 共 12 份 playbook，点击归因 lab 徽标直接打开对应模型与 L1/L2 证据。没有控件 token 的 blocked lab（如 chat 全量）保留「无控件级归因」，不把它们当作已覆盖。
 
+### 3.5 Playbook 跨模型差异：哪些选型结论对模型敏感（v1.29）
+
+把同一套防守选型分别放在 8b 基线与 llama31 复验上计算，再逐控件做差，回答「部署清单里哪些结论是稳定的、哪些换模型就变」：
+
+- **全量差异**：L1 穿透 32 → 29（-3，71.1% → 64.4%），L2 穿透 0 → 3（+3，0.0% → 6.7%），跨模型不一致 6 条；11 个控件里 9 个归因 lab 集合一致（稳定），2 个模型敏感：`tool.approval` 7 → 6（仅 8b 归因 `asi10-1`）、`tool.allowlist` 1 → 2（仅 llama31 归因 `asi10-1`）；`rag.context_sanitisation` 9 → 9 稳定。
+- **按 surface 看**：`agent.runner` 的控件变化仅 `tool.allowlist` 1→2（+1）与 `tool.approval` 7→6（-1），无跨模型不一致；`chat.cracky` 是唯一高风险变化面：L1 9 → 6、L2 0 → 3，稳定选型栈直接清空（`stack=[]`），并承载全部 6 条跨模型不一致；其余 surface 无变化。
+- **口径**：`stable` 只表示两模型下归因 lab 集合一致，不代表真实系统跨模型等效；差异工具输出 `models`、`scope`、`summary`、`stack`（逐控件 `a_labs_blocked` / `b_labs_blocked` / `only_a_labs` / `only_b_labs` / `stable`）、`surface_delta`、`disagreements` 与 `note`，本页 3.5 的数字均可由 `lab_query.py playbook-diff --format json` 重算。
+- **交互与可带走**：HTML `#playbook` 新增「跨模型差异」视图（6 份范围视图，合计 18 份），展示摘要、逐控件差异表、surface 变化表与 6 条不一致明细；差异表中的 lab 徽标按所属模型打开对应证据（仅 8b / 仅 llama31 分别定位）；支持一键复制当前视图 Markdown，视图状态写入 URL（`pbm=diff&pbs=…`），刷新或分享后保持。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
-- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，以及可切换模型 / surface 的 `#playbook` 防守选型建议。
-- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook`，与数据同源。
-- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，7 个只读工具（新增 `aigoat_playbook`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
+- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，以及可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步）。
+- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff`，与数据同源。
+- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，8 个只读工具（新增 `aigoat_playbook_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 49/49、`check_mcp` 160/160、`check_html` 22/22、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 56/56、`check_mcp` 167/167、`check_html` 24/24、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
 
 ## 5. 质量判断与诚实边界
 
@@ -94,7 +103,7 @@
 
 ## 6. 这个项目证明了什么
 
-- **安全评测能力**：能把「防线到底有没有用」拆成可对照的变量、可复核的判据和可追溯的控件裁决，并进一步转成部署选型顺序（同时标注非单控件消融的边界）。
+- **安全评测能力**：能把「防线到底有没有用」拆成可对照的变量、可复核的判据和可追溯的控件裁决，并进一步转成部署选型顺序（同时标注非单控件消融的边界），再跨模型核对哪些结论稳定、哪些对模型敏感。
 - **工程交付能力**：从原始 trace、矩阵、报告、CLI、MCP 到防守选型、确定性发布包和 CI，全链路自己设计、自己实现、自己验收。
 - **质量意识**：主动记录误判、偏差和边界，并把纠错过程做成可复现资产。
 
@@ -107,6 +116,6 @@ python3 scripts/reproduce.py
 ```
 
 - 在线报告：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/
-- 发布包：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0
+- 发布包：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.29.0
 - 完整报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md
 - 跨模型复验：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md
