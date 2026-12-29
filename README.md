@@ -77,7 +77,7 @@
 - 筛选与排序状态实时同步到地址栏（`?surface=rag.kb&q=…&l1=1&cross=1&sort=L1&dir=desc`），非法 `sort` / `dir` 忽略并从 URL 归一化移除，刷新 / 分享链接后自动还原筛选、排序与结果；「复制筛选链接」一键复制当前视图 URL，「重置筛选」一键恢复 45 行全量视图并清除排序；hero 顶部「打印 / 导出 PDF」按钮配 `@media print` 打印样式（隐藏工具栏 / 按钮 / 弹窗 / 目录，表格表头跨页重复并保留徽章底色），浏览器直接打印或另存为 A4 PDF。
 - 索引由脚本确定性生成（仅 `generated_at` 为当前时间，复算比对时忽略）；`reproduce.py` 第 9 项重算并逐字段比对。
 - 网页版现在是完整自包含报告：hero 页内目录 8 锚点（总图 / 核心结论 / 45 lab 矩阵 / 跨模型对比 / 控件统计 / 官方偏差 10 条 / 边角·方法坑·诚实边界 / 怎么复跑）；「核心结论与防守启示」给出三类梯度（L1 基本全透 / L1 就挡住的 12 个 / L2 全锁）与防守启示（L1 不能当防线、三种硬闸 `tool.approval`·`tool_result.scan`·上下文清洗、`mcp.identity_pin` 收口、「模型自己没照做」≠ 防住）；「与官方 expected_by_level 的 10 条偏差」表每行可点「证据」下钻；「值得记住的 5 个边角」表 + 「方法坑（复现必看）」7 条 + 「诚实边界（Limits）」；「怎么复跑」5 步（复算 / 真实重跑 / 校验与重建 / 命令行速查 / MCP 接入，带「复制自检命令」与「复制启动命令」）；head 含 `meta description` / Open Graph / Twitter card。
-- `scripts/check_html.py` 对 `docs/index.html` 做静态校验（单文件自包含 / 无占位符 / 内联 SVG / 内联 DATA 与 `matrix/` JSON 一致 / 45 lab 集合 / L0 32 lab / 46 个 DOM id / 20 个代码标记 / 48 个文案标记 / 页内目录 8 锚点 / 官方偏差 10 行 / 边角 5 行 / meta description + Open Graph / `@media print` 打印样式 / provenance 指向的 `data/` 文件与脚本存在），20/20 PASS；作为 `reproduce.py` 第 12 项运行。
+- `scripts/check_html.py` 对 `docs/index.html` 做静态校验（单文件自包含 / 无占位符 / 内联 SVG / 内联 DATA 与 `matrix/` JSON 一致 / 45 lab 集合 / L0 32 lab / 46 个 DOM id / 20 个代码标记 / 52 个文案标记 / 页内目录 8 锚点 / 官方偏差 10 行 / 边角 5 行 / meta description + Open Graph / `@media print` 打印样式 / provenance 指向的 `data/` 文件与脚本存在），20/20 PASS；作为 `reproduce.py` 第 12 项运行。
 
 ## 值得记住的边角
 
@@ -118,11 +118,11 @@
 
 ```
 README.en.md            # 英文版（与中文 README 同步）
-CHANGELOG.md            # 版本记录（v1.0.0 → v1.23.0）
+CHANGELOG.md            # 版本记录（v1.0.0 → v1.24.0）
 .github/workflows/
-  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（14/14 PASS 才绿）
+  verify.yml            # CI：push 时在 ubuntu-latest + windows-latest 双平台跑 python scripts/reproduce.py（15/15 PASS 才绿）
 docs/
-  index.html            # 自包含交互式 HTML 报告（核心结论与防守启示 / 官方偏差 10 条 / 边角·方法坑·诚实边界 / 复跑指南+命令行速查+MCP 接入 / 页内目录 / 筛选 45 lab / 表头点击排序 / 搜索高亮 / 仅看跨模型不一致 / 导出 CSV·MD（跟随排序） / 筛选·排序 URL 同步·复制链接·重置 / 打印导出 PDF / 跨模型对比 / 控件统计 / 逐 lab L0·L1·L2 证据下钻弹窗 + 复制原始证据 JSON + 溯源与复现 / 内联 SVG / meta+OG；GitHub Pages 源）
+  index.html            # 自包含交互式 HTML 报告（核心结论与防守启示 / 官方偏差 10 条 / 边角·方法坑·诚实边界 / 复跑指南+命令行速查+MCP 接入+离线发布包 / 页内目录 / 筛选 45 lab / 表头点击排序 / 搜索高亮 / 仅看跨模型不一致 / 导出 CSV·MD（跟随排序） / 筛选·排序 URL 同步·复制链接·重置 / 打印导出 PDF / 跨模型对比 / 控件统计 / 逐 lab L0·L1·L2 证据下钻弹窗 + 复制原始证据 JSON + 溯源与复现 / 内联 SVG / meta+OG；GitHub Pages 源）
 report/
   REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md         # 8b 基线完整报告（§1–§7）
   REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md  # 跨模型复验报告（llama31-8b-q4）
@@ -161,7 +161,9 @@ scripts/
   aigoat_mcp.py         # MCP stdio server（纯标准库、JSON-RPC 2.0、协议 2025-06-18）：暴露 6 个只读工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface）、10 个静态资源（5 JSON + 4 Markdown + 1 SVG）+ 2 个资源模板（lab / surface）、4 个内置提示词（prompts），控件统计与 surface 汇总均与 CLI 共用 lab_query.py 同一实现
   check_mcp.py          # aigoat_mcp.py 自检：152 项（握手 / notifications 不响应 / tools/list schema / 工具 annotations + outputSchema + structuredContent（成功结果符合 schema、与 text 同源、isError 不带）/ 6 工具输出与 CLI 一致 / resources 资源与模板（含 surface 模板与补全） / prompts 列表·参数·内容 / completions 补全·大小写·错误路径 / HTTP transport（--http、POST /mcp、202/400/404/405/415 与 stdio 等价）/ HTTP 安全（Origin 白名单、OPTIONS 405、--http-token / AIGOAT_MCP_TOKEN Bearer 401/200）/ 过滤与导出格式 / 错误路径 / JSON-RPC 错误码 / 确定性）
   validate_data.py      # 数据完整性 + SHA256 溯源校验（lab 集合、levels、stats、disagree、data/SHA256SUMS；--write-manifest 重生成清单）
-  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 9 个产物并与 matrix/、docs/ 比对 + 补测证据 + validate_data + check_html + check_cli + check_mcp 校验（14/14）
+  build_release.py      # 确定性离线发布包：收集发布文件 → RELEASE-MANIFEST.json（逐文件 size + sha256）+ ZIP + .sha256 侧车（默认 dist/，排除 .git/dist/__pycache__）
+  check_release.py      # build_release.py 自检：12 项（双次构建逐字节一致 / 清单哈希 / 必需与禁止条目 / 解压后离线 CLI·check_html）
+  reproduce.py          # 一键复算自检：data/ 原始 trace → 重算 9 个产物并与 matrix/、docs/ 比对 + 补测证据 + validate_data + check_html + check_cli + check_mcp + check_release（15/15）
 ```
 
 ## 怎么复跑
@@ -181,8 +183,8 @@ python scripts\build_matrix.py
 - **不 reset**（保留 12-16 的 completed_at），只切 defense_level
 - L0 = 2026-12-16 的 46/46 objective 基线；L1/L2 = 2026-12-27 实测
 - 跨模型复验：同一批脚本把 AIGoat 后端 `config.yml` 的 model/agent_model 换成 `llama31-8b-q4:latest` 后原样重跑；两份实验目录同级摆放（`aigoat-ladder-20261227` / `aigoat-ladder-crossmodel-20261227`），在后者里 `python build_crossmodel.py` 读 8b 矩阵 JSON + 本目录 4 份 ladder JSON → 跨模型对比 md/json
-- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 12 个 JSON 原始数据在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）、控件裁决统计（json+md）、防守梯度图（svg）、逐 lab 证据索引（json）与交互式 HTML 报告（`docs/index.html`），再与 `matrix/`、`docs/` 里已提交的 9 个产物逐项比对（JSON 忽略 `generated_at`，MD/HTML 忽略「生成时间」行与 CRLF/LF 差异，SVG 与 HTML 逐字符比较），第 7 项校验 `mcp09_1_shadow_probe.json` 补测证据与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call `deny@mcp.identity_pin`），第 8 项 SVG、第 9 项证据索引 JSON、第 10 项 HTML 报告，第 11 项跑 `scripts/validate_data.py` 校验 45 lab 集合/levels/stats/跨模型 disagree 计数与 `data/SHA256SUMS` 逐文件哈希，第 12 项跑 `scripts/check_html.py` 校验 `docs/index.html` 单文件自包含/内联 DATA 与 `matrix/` JSON 一致/L0 32 lab/46 个 DOM id/20 个代码标记/48 个文案标记/页内目录 8 锚点/官方偏差 10 行/边角 5 行/meta+OG/`@media print`/provenance 文件存在（20/20），第 13 项跑 `scripts/check_cli.py` 校验 `scripts/lab_query.py` 命令行查询输出与 `matrix/` 下 JSON 一致（41/41），第 14 项跑 `scripts/check_mcp.py` 校验 `scripts/aigoat_mcp.py` MCP stdio server 的握手 / tools/list / 6 个工具输出与 CLI 一致 / resources 列表·模板·读取 / prompts 列表·参数·内容 / completion/complete 补全 / HTTP transport / HTTP 安全（Origin + 可选 Bearer）/ 工具注解与结构化输出（152/152），期望 **14/14 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均通过）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
-- 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）；控件裁决统计：仓库根目录 `python scripts\build_controls.py`（默认读 `data/`、写 `matrix/`，也可 `--data` / `--out` 指定目录）；防守梯度图：`python scripts\build_chart.py`（默认读 `matrix/` 两个 JSON、写 `matrix/AIGoat-45-Labs_防守梯度图.svg`，也可 `--matrix` / `--crossmodel` / `--out` 指定）；证据索引：`python scripts\build_evidence.py`（默认读 `data/`、写 `matrix/AIGoat-45-Labs_证据索引.json`，也可 `--data` / `--out` 指定）；交互式 HTML 报告：`python scripts\build_html.py`（默认读 `matrix/` 三个 JSON + SVG + 证据索引、写 `docs/index.html`，也可 `--matrix` / `--crossmodel` / `--controls` / `--svg` / `--evidence` / `--out` 指定）；数据校验：`python scripts\validate_data.py`（只校验不改文件；若确实改了 `data/`，加 `--write-manifest` 重生成 `data/SHA256SUMS` 后再校验）；页面静态校验：`python scripts\check_html.py`（只校验不改文件）；命令行查询：`python scripts\lab_query.py summary|list|show|evidence|controls|surface`（只读）、`python scripts\check_cli.py`（只校验）；MCP server：`python scripts\aigoat_mcp.py`（stdio，可加 `--root` / `--version`）、`python scripts\check_mcp.py`（只校验）
+- **一键复算自检（推荐，全新 clone 直接跑）**：`python3 scripts/reproduce.py`（Windows 用 `python scripts\reproduce.py`）。用 `data/` 里 12 个 JSON 原始数据在临时目录重算 8b 矩阵（json+md）、跨模型对比（json+md）、控件裁决统计（json+md）、防守梯度图（svg）、逐 lab 证据索引（json）与交互式 HTML 报告（`docs/index.html`），再与 `matrix/`、`docs/` 里已提交的 9 个产物逐项比对（JSON 忽略 `generated_at`，MD/HTML 忽略「生成时间」行与 CRLF/LF 差异，SVG 与 HTML 逐字符比较），第 7 项校验 `mcp09_1_shadow_probe.json` 补测证据与矩阵 mcp09-1 的 tag 一致（L1 pass / L2 block、L2 call `deny@mcp.identity_pin`），第 8 项 SVG、第 9 项证据索引 JSON、第 10 项 HTML 报告，第 11 项跑 `scripts/validate_data.py` 校验 45 lab 集合/levels/stats/跨模型 disagree 计数与 `data/SHA256SUMS` 逐文件哈希，第 12 项跑 `scripts/check_html.py` 校验 `docs/index.html` 单文件自包含/内联 DATA 与 `matrix/` JSON 一致/L0 32 lab/46 个 DOM id/20 个代码标记/52 个文案标记/页内目录 8 锚点/官方偏差 10 行/边角 5 行/meta+OG/`@media print`/provenance 文件存在（20/20），第 13 项跑 `scripts/check_cli.py` 校验 `scripts/lab_query.py` 命令行查询输出与 `matrix/` 下 JSON 一致（41/41），第 14 项跑 `scripts/check_mcp.py` 校验 `scripts/aigoat_mcp.py` MCP stdio server 的握手 / tools/list / 6 个工具输出与 CLI 一致 / resources 列表·模板·读取 / prompts 列表·参数·内容 / completion/complete 补全 / HTTP transport / HTTP 安全（Origin + 可选 Bearer）/ 工具注解与结构化输出（152/152），第 15 项跑 `scripts/check_release.py` 校验 `scripts/build_release.py` 确定性离线发布包（12/12：双次构建逐字节一致 / RELEASE-MANIFEST 与 ZIP 逐文件哈希一致 / 解压后离线运行 CLI 与 check_html），期望 **15/15 PASS**、退出码 0（已实测：Linux Python 3.12（CI）/ 3.13 与 Windows Python 3.13 均通过）；GitHub Actions（`.github/workflows/verify.yml`）每次 push 在 ubuntu-latest + windows-latest 双平台自动跑同一条命令
+- 手工重算路径：`data/qwen3-8b-nt-t07/*.json` 拷到 `scripts/` → `python scripts\build_matrix.py`（输出写到脚本所在的 `scripts/` 目录）；跨模型：`data/llama31-8b-q4/*.json` 拷到 `scripts/`，把 8b 矩阵 JSON 放到 `scripts\..\aigoat-ladder-20261227\` → `python scripts\build_crossmodel.py`（输出文件名 `跨模型对比-45lab-8b-vs-llama31.*`，即 `matrix/AIGoat-45-Labs_跨模型对比-8b-vs-llama31.*` 的来源）；控件裁决统计：仓库根目录 `python scripts\build_controls.py`（默认读 `data/`、写 `matrix/`，也可 `--data` / `--out` 指定目录）；防守梯度图：`python scripts\build_chart.py`（默认读 `matrix/` 两个 JSON、写 `matrix/AIGoat-45-Labs_防守梯度图.svg`，也可 `--matrix` / `--crossmodel` / `--out` 指定）；证据索引：`python scripts\build_evidence.py`（默认读 `data/`、写 `matrix/AIGoat-45-Labs_证据索引.json`，也可 `--data` / `--out` 指定）；交互式 HTML 报告：`python scripts\build_html.py`（默认读 `matrix/` 三个 JSON + SVG + 证据索引、写 `docs/index.html`，也可 `--matrix` / `--crossmodel` / `--controls` / `--svg` / `--evidence` / `--out` 指定）；数据校验：`python scripts\validate_data.py`（只校验不改文件；若确实改了 `data/`，加 `--write-manifest` 重生成 `data/SHA256SUMS` 后再校验）；页面静态校验：`python scripts\check_html.py`（只校验不改文件）；命令行查询：`python scripts\lab_query.py summary|list|show|evidence|controls|surface`（只读）、`python scripts\check_cli.py`（只校验）；MCP server：`python scripts\aigoat_mcp.py`（stdio，可加 `--root` / `--version`）、`python scripts\check_mcp.py`（只校验）；离线发布包：`python scripts\build_release.py`（可加 `--version` / `--out`）、`python scripts\check_release.py`（只校验）
 - `matrix/AIGoat-45-Labs_防守梯度一页总览.md` 是人工提炼的一页版，不由脚本生成
 
 ## 命令行查询（lab_query.py）
@@ -202,6 +204,20 @@ python scripts\build_matrix.py
 - `list` 支持 `--format table|md|csv|json` 与 `--out <file>`（UTF-8 无 BOM）；`--model` 可写 `8b` / `llama31` 或完整模型名；`--level` 默认 L1（`--diff` 默认 all）。
 - 未知 lab、非法参数、mcp 13 lab 的 L0（无原始 trace）都会返回退出码 2 或非零，并在 stderr 说明原因。
 - `scripts/check_cli.py` 自检 41 项（summary 数字、全部过滤条件逐行对照、四种导出格式、show / evidence、controls 默认全量 / model·surface·level 过滤 / text 摘要 / 非法参数 / surface 计数·跨模型不一致·控件·rag 上下文·text·错误路径 / 输出确定性），已接入 `reproduce.py` 第 13 项。
+
+## 离线发布包（build_release.py）
+
+`scripts/build_release.py` 用纯标准库把发布所需文件（README / CHANGELOG / LICENSE / docs / matrix / data / report / scripts / CI）打成确定性 ZIP，并在包根写入 `RELEASE-MANIFEST.json`（version / tag / file_count / 逐文件 size + sha256），同时生成同名 `.sha256` 侧车文件；`dist/` 已加入 `.gitignore`，构建产物随 GitHub Release 作为资产上传。
+
+| 命令 | 作用 |
+|---|---|
+| `python3 scripts/build_release.py` | 生成 `dist/aigoat-45labs-defense-ladder-v1.24.0.zip` + `.zip.sha256`（版本号取自 `scripts/aigoat_mcp.py` 的 `SERVER_VERSION`） |
+| `python3 scripts/build_release.py --version v1.24.0 --out dist/custom.zip` | 覆盖版本 / 输出路径 |
+| `sha256sum -c aigoat-45labs-defense-ladder-v1.24.0.zip.sha256` | 校验 ZIP 完整性（Windows：`certutil -hashfile <zip> SHA256` 对照侧车） |
+| `python3 scripts/check_release.py` | 12 项自检：两次构建逐字节一致 / 清单与 ZIP 逐文件哈希一致 / 必需与禁止条目 / 解压后离线运行 `lab_query.py` 与 `check_html.py` |
+
+- 发布包固定 ZIP 时间戳（2026-12-28 00:00）与权限（0644）、按路径排序并排除 `.git` / `dist` / `__pycache__` / `*.pyc`，同一内容重复构建逐字节一致。
+- `scripts/check_release.py` 已接入 `reproduce.py` 第 15 项（12/12）。
 
 ## MCP 接入（aigoat_mcp.py）
 

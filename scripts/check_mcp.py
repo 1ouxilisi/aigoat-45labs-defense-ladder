@@ -326,7 +326,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.23.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.24.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -1124,7 +1124,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.23.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.24.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

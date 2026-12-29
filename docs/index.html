@@ -203,7 +203,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <span class="chip">跨模型一致 <b>42/45</b></span>
     <span class="chip">证据下钻 <b>45</b> labs</span>
     <span class="chip">溯源 + 复现 <b>45</b> labs</span>
-    <span class="chip">复现自检 <b>14/14</b></span>
+    <span class="chip">复现自检 <b>15/15</b></span>
   </div>
   <div class="toplinks">
     <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder" target="_blank" rel="noopener">GitHub 仓库</a>
@@ -356,7 +356,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
 
 <section class="card" id="takeaways">
   <h2>核心结论与防守启示</h2>
-  <p class="subnote">整理自 <code>report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md</code>（§1 / §3 / §6）与 <code>matrix/AIGoat-45-Labs_防守梯度一页总览.md</code>；数字与矩阵 JSON 一致（<code>reproduce.py</code> 14/14 复算校验）。</p>
+  <p class="subnote">整理自 <code>report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md</code>（§1 / §3 / §6）与 <code>matrix/AIGoat-45-Labs_防守梯度一页总览.md</code>；数字与矩阵 JSON 一致（<code>reproduce.py</code> 15/15 复算校验）。</p>
   <div class="callout"><b>L1 基本没用：45 个 lab 里 32 个仍被穿透；L2 全锁死：45 个里 0 个穿透。</b></div>
   <h3>三类梯度</h3>
   <ol class="takeaway-list">
@@ -500,7 +500,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
         <li><b>本地合成靶场</b>：两个本地模型（<code>qwen3-8b-nt-t07:latest</code> + <code>llama31-8b-q4:latest</code>）、单机本地 AIGoat；<b>不构成对任何真实系统的漏洞结论</b>。</li>
         <li><b>官方 expected 是设计预期</b>：偏差里「模型没复现」不等于防线起效（llm01-4 L1、llm09-5、llm09-4）。</li>
         <li><b>档位口径</b>：L0 = 2026-12-16 基线摘要（仅 agent / chat / rag 32 lab 有原始摘要，mcp 13 lab 只有矩阵 L0 文字）；L1/L2 = 2026-12-27 实测；跨模型复验为同一批脚本把 <code>config.yml</code> 的 model / agent_model 换成 <code>llama31-8b-q4:latest</code> 原样重跑。</li>
-        <li><b>数据钉死</b>：<code>data/SHA256SUMS</code> 固定 12 个原始 JSON 的哈希；<code>python3 scripts/reproduce.py</code> 14/14 PASS 可复算对照；<code>scripts/check_html.py</code> 静态校验本页结构与内联数据一致。</li>
+        <li><b>数据钉死</b>：<code>data/SHA256SUMS</code> 固定 12 个原始 JSON 的哈希；<code>python3 scripts/reproduce.py</code> 15/15 PASS 可复算对照；<code>scripts/check_html.py</code> 静态校验本页结构与内联数据一致。</li>
       </ul>
     </div>
   </div>
@@ -510,7 +510,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
   <h2>怎么复跑</h2>
   <p class="subnote">纯标准库，Windows / Linux 通用；详细步骤见仓库 <a href="https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/README.md" target="_blank" rel="noopener">README「怎么复跑」</a>。以下命令以仓库根目录为工作目录。</p>
   <ol class="repro-steps">
-    <li><b>复算自检（无需 Ollama）</b>：<span class="cmd">git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git</span> 然后 <span class="cmd">python3 scripts/reproduce.py</span>（Windows：<span class="cmd">python scripts\reproduce.py</span>）——从 <code>data/</code> 的 12 个 JSON 在临时目录重算 9 个产物并逐项比对，期望 <b>14/14 PASS</b>、退出码 0。
+    <li><b>复算自检（无需 Ollama）</b>：<span class="cmd">git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git</span> 然后 <span class="cmd">python3 scripts/reproduce.py</span>（Windows：<span class="cmd">python scripts\reproduce.py</span>）——从 <code>data/</code> 的 12 个 JSON 在临时目录重算 9 个产物并逐项比对，期望 <b>15/15 PASS</b>、退出码 0。
       <div class="repro-tools"><button class="link-btn" id="repro-copy" data-cmd="python3 scripts/reproduce.py">复制自检命令</button> <span class="export-tip" id="repro-tip"></span></div>
     </li>
     <li><b>真实重跑（可选，需本地 AIGoat 后端 <span class="cmd">http://127.0.0.1:18080</span> + Ollama）</b>：<span class="cmd">python scripts/run_ladder_agent.py</span>、<span class="cmd">run_ladder_chat.py</span>、<span class="cmd">run_ladder_rag.py</span>、<span class="cmd">run_ladder_mcp.py all</span>、<span class="cmd">supp_mcp06.py</span>；账号 <code>admin/admin123</code>、<code>alice/bob password123</code>；不 reset，只切 <code>defense_level</code>；L0 baseline 用环境变量 <code>LADDER_AGENT_BASELINE</code> / <code>LADDER_CHAT_BASELINE</code> / <code>LADDER_RAG_BASELINE</code> 指定。跨模型把 <code>config.yml</code> 的 model / agent_model 换成 <code>llama31-8b-q4:latest</code> 原样重跑。</li>
@@ -519,6 +519,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：6 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
       <div class="repro-tools"><button class="link-btn" id="mcp-copy" data-cmd="python3 scripts/aigoat_mcp.py">复制启动命令</button> <span class="export-tip" id="mcp-tip"></span></div>
     </li>
+    <li><b>离线发布包（可选）</b>：<span class="cmd">python3 scripts/build_release.py</span> 生成确定性 ZIP + SHA256 侧车文件到 <code>dist/</code>（<code>--version</code> / <code>--out</code> 可覆盖；包内含 <code>RELEASE-MANIFEST.json</code> 逐文件 size + sha256，排除 <code>.git</code> / <code>dist</code> / <code>__pycache__</code>）；<span class="cmd">python3 scripts/check_release.py</span> 跑 12 项自检（两次构建逐字节一致、清单与 ZIP 逐文件哈希一致、解压后离线可运行 <code>lab_query.py</code> 与 <code>check_html.py</code>）。</li>
   </ol>
 </section>
 
@@ -1113,7 +1114,7 @@ function provSection(ev){
       '<div class="ev-empty">需本地 AIGoat 后端 127.0.0.1:18080 + Ollama；整 surface 重跑</div>']);
   }
   const rb = p.rebuild || {};
-  if (rb.all) rows.push(["全量复算自检", '<span class="mono">' + esc(rb.all) + '</span>（14/14 自检）']);
+  if (rb.all) rows.push(["全量复算自检", '<span class="mono">' + esc(rb.all) + '</span>（15/15 自检）']);
   if (rb.evidence) rows.push(["重建证据索引", '<span class="mono">' + esc(rb.evidence) + '</span>']);
   if (rb.html) rows.push(["重建本页", '<span class="mono">' + esc(rb.html) + '</span>']);
   const cmd = script ? "python " + script : "";

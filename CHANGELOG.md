@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.24.0 — 2026-12-29
+
+### Added / 新增
+
+- **Deterministic offline release bundle in `scripts/build_release.py`** (stdlib only, Windows / Linux):
+  - Collects the release payload (`.github`, `CHANGELOG.md`, `LICENSE`, `README.md`, `README.en.md`, `data/`, `docs/`, `matrix/`, `report/`, `scripts/`), excluding `.git/`, `dist/`, `__pycache__/`, `*.pyc` and `.DS_Store`.
+  - Writes `RELEASE-MANIFEST.json` at the bundle root with `name / version / tag / generated_by / file_count / files[]` (per-file `path`, `size`, `sha256`) and a sibling `<zip>.sha256` sidecar (`<sha256>  <zip basename>`).
+  - Uses fixed ZIP timestamps (`2026-12-28 00:00`), fixed 0644 permissions and sorted paths, so repeated builds of identical content are byte-identical. Default output `dist/aigoat-45labs-defense-ladder-v<version>.zip`; `--version` and `--out` override; version defaults to `SERVER_VERSION` in `scripts/aigoat_mcp.py`. `dist/` added to `.gitignore`.
+- **`scripts/check_release.py`** — 12 checks: build exit 0 + outputs; sidecar format/hash; byte-identical double build; ZIP integrity + top-level directory; manifest fields/count; exact entry set; per-file size + sha256; required files; forbidden entries/path traversal; extracted offline `lab_query.py summary` + `aigoat_mcp.py --version`; extracted offline `check_html.py` 20/20; `--version` override.
+
+### Changed / 变更
+
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` 1.23.0 → **1.24.0**; `scripts/check_mcp.py` version assertions updated, still **152/152 PASS**.
+- `scripts/reproduce.py`: new step `[11/11] check_release.py` and 15th checklist row 「发布包构建自检」, self-check total 14/14 → **15/15 PASS**; docstrings/summary line updated.
+- `scripts/build_html.py` + `docs/index.html`: hero chip / notes / reproduction guide 14/14 → **15/15**; new 「怎么复跑」 step 6 「离线发布包（可选）」 documents `build_release.py` / `check_release.py` / `RELEASE-MANIFEST.json`; `scripts/check_html.py` copy markers 48 → **52**, still **20/20 PASS**; `docs/index.html` 324,556 bytes.
+- README zh/en: version range → v1.24.0; new 「离线发布包（build_release.py）」 / 「Offline release bundle (build_release.py)」 section; script layout, self-check totals, copy markers and manual commands updated.
+
 ## v1.23.0 — 2026-12-28
 
 ### Added / 新增
