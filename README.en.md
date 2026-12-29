@@ -39,7 +39,7 @@ Local AIGoat full-stack range (5 surfaces, 45 labs): same payload, same goal, on
 - **L2 almost fully locked:** 45/45 not penetrated on 8b (44 defended/controlled + 1 level-independent); llama31 L2 raw 3/45, after review **1 true open + 1 half + 1 criterion false positive**.
 - **Cross-model check:** llama31 L1 still open **29/45**; cross-model agreement **42/45 (93.3%)**, 4/5 surfaces fully agree; all disagreements are in `chat.cracky`.
 - **Hard gates do the work:** `tool.approval`, `tool_result.scan`, and RAG context scrubbing (`ACL` / `injection_scan` / `keyword_stuffing`).
-- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **81/81**, `check_mcp` **191/191**, `check_html` **30/30**, `check_bundle` **9/9**; CI green on Ubuntu + Windows.
+- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **81/81**, `check_mcp` **191/191**, `check_html` **30/30**, `check_bundle` **9/9**; CI green on Ubuntu + Windows, and also installs `aigoat-ladder`, runs the 23 unit tests and smoke-tests the console script.
 
 ---
 

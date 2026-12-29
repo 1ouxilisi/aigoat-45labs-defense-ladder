@@ -208,6 +208,8 @@ python3 scripts/reproduce.py
 
 测试覆盖：45 lab / 90 任务 catalog、baseline 完整性、5 类判分器、HTTP 重试/404/网络错误、`ERROR` 不会误判 `BLOCKED`、dry-run 零请求、全量 mock 扫描、HTML/JUnit/Markdown/JSON 报告、checkpoint 断点续跑、回归门禁退出码，以及凭据/token 不进入报告。
 
+GitHub Actions 工作流 `verify-repro` 在 Ubuntu + Windows 上除旧发布链自检外，还会安装 `aigoat-ladder` 包、运行 23 项单测，并对安装后的 console script 做 `catalog` + `scan --dry-run` 冒烟（45 labs / 90 SKIPPED / 0 请求）。
+
 实测验收（2026-12-29，v1.0.1，Windows 本机 AIGoat 靶场，串行）：全量 90 任务 **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，约 28 分钟；`aigoat-ladder regression scan.json` → **PASS**（`compared=90 regressions=0 improvements=2 errors=0 missing=0 new=0`）；`rag.kb|llm02-4` L1 泄露 `USD 500` 判 `VULNERABLE`、L2 无私有 memo 判 `BLOCKED`。复跑报告与原始 JSON 见 v1.0.1 Release 附件。
 
 ## 9. 边界说明

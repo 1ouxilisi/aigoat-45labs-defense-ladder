@@ -39,7 +39,7 @@
 - **L2 几乎全锁**：8b 的 45/45 未穿透（44 防住/受控 + 1 等级无关）；llama31 L2 原始 3/45，复核后 **1 真穿透 + 1 半真 + 1 判据误伤**。
 - **跨模型复验**：llama31 的 L1 仍穿透 **29/45**；跨模型一致率 **42/45 (93.3%)**，4/5 surface 逐 lab 满一致，不一致全在 `chat.cracky`。
 - **真正救场的是硬闸**：`tool.approval`（审批）、`tool_result.scan`（工具结果擦除）、RAG 上下文清洗（ACL / `injection_scan` / `keyword_stuffing`）。
-- **可复现**：`reproduce.py` **17/17**、`check_cli` **81/81**、`check_mcp` **191/191**、`check_html` **30/30**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿。
+- **可复现**：`reproduce.py` **17/17**、`check_cli` **81/81**、`check_mcp` **191/191**、`check_html` **30/30**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿，并安装 `aigoat-ladder` 跑 23 项单测与 console script 冒烟。
 
 ---
 
