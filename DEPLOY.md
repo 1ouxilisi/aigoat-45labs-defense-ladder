@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.2/aigoat_ladder-1.1.2-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.2/aigoat_ladder-1.1.2-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.1.2-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.1.2-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.3/aigoat_ladder-1.1.3-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.3/aigoat_ladder-1.1.3-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.1.3-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.1.3-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.1.2-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.1.3-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -130,7 +130,7 @@ aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
 建议：
 
 - 保留 `$OUT/` 下全部 `scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / checkpoint.json / gate.json`，报告按敏感等级控制留存。
-- CI 超时设至少 45 分钟（Windows 本机实测约 33 分钟）；中断后用同一 `--out` 加 `--resume` 续跑（checkpoint 绑定 target，换目标会拒绝）。
+- CI 超时设至少 45 分钟（Windows 本机实测约 33 分钟）；中断后用同一 `--out` 加 `--resume` 续跑（checkpoint 绑定 target，换目标会拒绝）。续跑后的 `duration_ms` / `request_count` 为各次正常完成调用的累计值，逐次统计见 `scan.json` 的 `execution_history`；被强杀的调用不计入。
 - `--workers > 1` 只并行安全类型（`agent.runner` / `chat.cracky`）；`rag.kb` / `mcp.*` 始终串行，以保证状态隔离。
 - 失败处理：`ERROR` 不计为 `BLOCKED`，`regression` 在 `errors > --max-errors` 时返回 2；先排查目标/网络/登录，不要改 `--max-errors` 掩盖。
 

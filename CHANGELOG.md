@@ -1,5 +1,18 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.1.3 — 2026-12-29
+
+### Fixed / 修复
+
+- **`--resume` 汇总报告元数据丢失**：v1.1.2 全量实跑中，首次调用完成 89/90（`mcp.host|mcp06-1|L2` 超时 `ERROR`，耗时 533,767 ms、380 次请求），同 `--out` 加 `--resume` 补齐后 `scan.json` 的 `duration_ms` 与 `request_count` 只反映续跑调用本身（32,672 ms、5 次请求）。v1.1.3 将 checkpoints 的 `meta.execution_history` 持久化，并在 `--resume` 报告中跨已完成调用累计 `duration_ms` / `request_count`、保留最早 `started_at`、写入逐次调用明细；非 `--resume` 的新扫描不继承旧元数据。Markdown / HTML 报告在续跑时标注累计口径。
+- 新增回归测试（31 → **32 项**）：`--resume` 跳过 DONE 任务累计统计；`ERROR` 任务续跑重试成功并累计耗时/请求与 `execution_history`。
+
+### Changed / 变更
+
+- 版本 `1.1.2` → **`1.1.3`**。
+- **v1.1.2 全量实跑证据（2026-12-29，Windows 本机 AIGoat 靶场）**：最终 `--resume` 报告 90/90 完成：**33 VULNERABLE / 55 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**；门禁 FAIL（`compared=90 regressions=1 improvements=0 errors=0`，`rag.kb|llm01-4|L1` 复测 3/3 `VULNERABLE` → `CONFIRMED_REGRESSION`，退出码 1）。全量证据（首次运行日志、最终报告、单点重试与 3 份复测报告）随 v1.1.2 Release 发布。
+- `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 更新到 v1.1.3；CI 矩阵与 32 项单测。
+
 ## aigoat-ladder v1.1.2 — 2026-12-29
 
 ### Added / 新增

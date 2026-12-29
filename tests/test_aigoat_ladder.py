@@ -394,6 +394,49 @@ class CliIntegrationTests(unittest.TestCase):
         resumed = [r for r in rep2["results"] if r.get("resumed")]
         self.assertEqual(len(resumed), 2)
         self.assertTrue(all(r["lab_id"] == "llm01-1" for r in resumed))
+        self.assertEqual(rep2["started_at"], rep1["started_at"])
+        self.assertGreater(rep2["request_count"], rep1["request_count"])
+        self.assertGreaterEqual(rep2["duration_ms"], rep1["duration_ms"])
+        history = rep2["execution_history"]
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["request_count"], rep1["request_count"])
+        self.assertEqual(sum(h["request_count"] for h in history), rep2["request_count"])
+        self.assertEqual(sum(h["duration_ms"] for h in history), rep2["duration_ms"])
+        self.assertEqual(history[1]["resumed_tasks"], 2)
+        self.assertEqual(history[1]["executed_tasks"], 8)
+        self.assertIn("Execution: 2 invocations via --resume", read_text(os.path.join(out_dir, "scan.md")))
+
+    def test_resume_retries_error_and_accumulates_meta(self):
+        self.mock.fail_lab = "asi05-1"
+        out_dir = os.path.join(self.tmp, "resume-error")
+        try:
+            code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--lab", "asi05-1",
+                                  "--levels", "1", "--retries", "0", "--backoff", "0", "--quiet"])
+            self.assertEqual(code, 2)
+            rep1 = read_json(os.path.join(out_dir, "scan.json"))
+            self.assertEqual(rep1["results"][0]["status"], ERROR)
+            self.assertEqual(len(rep1["execution_history"]), 1)
+            self.mock.fail_lab = None
+            code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--lab", "asi05-1",
+                                  "--levels", "1", "--resume", "--retries", "0", "--backoff", "0", "--quiet"])
+            self.assertEqual(code, 0)
+            rep2 = read_json(os.path.join(out_dir, "scan.json"))
+            self.assertNotEqual(rep2["results"][0]["status"], ERROR)
+            self.assertFalse(rep2["results"][0].get("resumed"))
+            self.assertEqual(rep2["summary"]["counts"][ERROR], 0)
+            self.assertEqual(rep2["started_at"], rep1["started_at"])
+            self.assertGreater(rep2["request_count"], rep1["request_count"])
+            self.assertGreaterEqual(rep2["duration_ms"], rep1["duration_ms"])
+            history = rep2["execution_history"]
+            self.assertEqual(len(history), 2)
+            self.assertEqual(history[0]["started_at"], rep1["started_at"])
+            self.assertEqual(history[1]["executed_tasks"], 1)
+            self.assertEqual(history[1]["resumed_tasks"], 0)
+            self.assertEqual(sum(h["request_count"] for h in history), rep2["request_count"])
+            cp = read_json(os.path.join(out_dir, "checkpoint.json"))
+            self.assertEqual(cp["meta"]["execution_history"], history)
+        finally:
+            self.mock.fail_lab = None
 
     def test_error_scan_exit_2_and_status_error(self):
         self.mock.fail_lab = "asi05-1"

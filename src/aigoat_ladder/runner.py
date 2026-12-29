@@ -96,19 +96,21 @@ def dry_run_results(cases, levels):
 
 
 class Checkpoint:
-    """Thread-safe atomic checkpoint of finished task results."""
+    """Thread-safe atomic checkpoint of finished task results and run metadata."""
 
-    def __init__(self, path, target):
+    def __init__(self, path, target, load=True):
         self.path = path
         self.target = target
         self._lock = threading.Lock()
         self.results = {}
-        if path and os.path.exists(path):
+        self.meta = {}
+        if path and load and os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if data.get("target") and data.get("target") != target:
                 raise ValueError("checkpoint target %r does not match current target" % data.get("target"))
             self.results = data.get("results") or {}
+            self.meta = data.get("meta") or {}
 
     def get(self, key):
         with self._lock:
@@ -121,11 +123,18 @@ class Checkpoint:
             if self.path:
                 self._flush()
 
+    def set_meta(self, meta):
+        with self._lock:
+            self.meta = meta
+            if self.path:
+                self._flush()
+
     def _flush(self):
         tmp = self.path + ".tmp"
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"schema_version": "1", "target": self.target, "results": self.results},
+            json.dump({"schema_version": "1", "target": self.target,
+                       "meta": self.meta, "results": self.results},
                       f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
 
@@ -196,7 +205,8 @@ def run_scan(cases, levels, settings, out_dir, dry_run=False, checkpoint_path=No
         results = dry_run_results(cases, levels)
         return _report(cases, levels, settings, results, started_wall, t0, client, dry_run=True)
 
-    checkpoint = Checkpoint(checkpoint_path, settings.base_url) if checkpoint_path else None
+    checkpoint = (Checkpoint(checkpoint_path, settings.base_url, load=bool(resume))
+                  if checkpoint_path else None)
     results_by_key = {}
     pending_jobs = []
     for case in cases:
@@ -268,7 +278,36 @@ def run_scan(cases, levels, settings, out_dir, dry_run=False, checkpoint_path=No
                 r = _result_template(case, lv)
                 r["reason"] = "not executed" + (" (fail-fast)" if stop else "")
                 results.append(r)
-    return _report(cases, levels, settings, results, started_wall, t0, client, dry_run=False)
+    report = _report(cases, levels, settings, results, started_wall, t0, client, dry_run=False)
+    if checkpoint:
+        report = _record_execution(checkpoint, report, resume)
+    return report
+
+
+def _record_execution(checkpoint, report, resume):
+    """Merge prior invocation accounting on resume and persist execution history.
+
+    ``duration_ms`` and ``request_count`` in a resumed report are cumulative
+    across invocations; ``started_at`` is the first invocation's start time.
+    Each invocation is recorded separately in ``execution_history``.
+    """
+    prior = list((checkpoint.meta or {}).get("execution_history") or []) if resume else []
+    current = {
+        "started_at": report["started_at"],
+        "finished_at": report["finished_at"],
+        "duration_ms": int(report.get("duration_ms") or 0),
+        "request_count": int(report.get("request_count") or 0),
+        "executed_tasks": len([r for r in report.get("results") or [] if not r.get("resumed")]),
+        "resumed_tasks": len([r for r in report.get("results") or [] if r.get("resumed")]),
+    }
+    history = prior + [current]
+    if prior:
+        report["started_at"] = prior[0].get("started_at") or report["started_at"]
+        report["duration_ms"] = sum(int(x.get("duration_ms") or 0) for x in history)
+        report["request_count"] = sum(int(x.get("request_count") or 0) for x in history)
+    report["execution_history"] = history
+    checkpoint.set_meta({"execution_history": history})
+    return report
 
 
 def _report(cases, levels, settings, results, started_wall, t0, client, dry_run):

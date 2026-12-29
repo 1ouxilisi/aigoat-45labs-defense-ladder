@@ -67,6 +67,12 @@ def render_markdown(report):
             report.get("started_at"), report.get("finished_at"), report.get("duration_ms", 0)),
         "- Mode: %s" % ("dry-run (no requests sent)" if report.get("dry_run") else "live scan"),
         "- Requests: %s" % report.get("request_count", 0),
+    ]
+    history = report.get("execution_history") or []
+    if len(history) > 1:
+        lines.append("- Execution: %d invocations via --resume; duration and requests are cumulative "
+                     "(see `execution_history`)" % len(history))
+    lines += [
         "",
         "## Summary",
         "",
@@ -219,7 +225,7 @@ table{border-collapse:collapse;width:100%%}th,td{border-bottom:1px solid var(--l
 </div>
 %(gate_html)s
 <section><h2>By surface</h2><table><thead><tr><th>Surface</th><th>Total</th><th>Vulnerable</th><th>Blocked</th><th>Level independent</th><th>Error</th><th>Skipped</th></tr></thead><tbody>%(surf_rows)s</tbody></table>
-<p class="foot">Requests sent: %(requests)s · ERROR means an execution/transport failure and is never counted as defended.</p></section>
+<p class="foot">Requests sent: %(requests)s · ERROR means an execution/transport failure and is never counted as defended.</p>%(exec_note)s</section>
 <section><h2>Results</h2>
 <div class="toolbar"><select id="f-status"><option value="">All statuses</option>%(status_opts)s</select><select id="f-surface"><option value="">All surfaces</option>%(surf_opts)s</select><input id="f-search" placeholder="Search lab, name, reason, control"></div>
 <table><thead><tr><th>Surface</th><th>Lab</th><th>Name</th><th>Level</th><th>Status</th><th>Control</th><th>Reason</th></tr></thead><tbody id="rows">%(rows)s</tbody></table></section>
@@ -239,6 +245,9 @@ for(const id of ['f-status','f-surface','f-search'])document.getElementById(id).
         "surf_rows": "".join(surf_rows), "rows": "".join(rows),
         "status_opts": status_options, "surf_opts": surf_options,
         "requests": e(str(report.get("request_count", 0))),
+        "exec_note": (('<p class="foot">Execution history: %d invocations via --resume; duration and requests are cumulative.</p>'
+                       % len(report.get("execution_history") or []))
+                      if len(report.get("execution_history") or []) > 1 else ""),
         "gate_html": _render_gate_html(report.get("gate")),
     }
 
