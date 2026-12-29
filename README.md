@@ -4,16 +4,17 @@
 
 [English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.32.0**
 
-> **生产工具入口：`aigoat-ladder` v1.1.0**（[PRODUCTION.md](PRODUCTION.md)）。本仓库现在同时交付一个可安装、可重复运行、可接入 CI 的 Python CLI：真实扫描 AIGoat 兼容目标的 5 surface / 45 lab / L1-L2 共 90 个任务，输出 JSON / Markdown / HTML / JUnit / **SARIF 2.1.0** 报告，并提供基线回归门禁（`ERROR` 永远不计为 `BLOCKED`）。
+> **生产工具入口：`aigoat-ladder` v1.1.1**（[PRODUCTION.md](PRODUCTION.md)）。本仓库现在同时交付一个可安装、可重复运行、可接入 CI 的 Python CLI：真实扫描 AIGoat 兼容目标的 5 surface / 45 lab / L1-L2 共 90 个任务，输出 JSON / Markdown / HTML / JUnit / **SARIF 2.1.0** 报告，并提供基线回归门禁（`ERROR` 永远不计为 `BLOCKED`）。
 >
 > ```bash
 > python3 -m pip install --no-build-isolation --no-deps .
 > aigoat-ladder validate-target --url http://127.0.0.1:18080
 > aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/latest
-> aigoat-ladder regression reports/latest/scan.json
+> aigoat-ladder baseline create reports/latest/scan.json --out baseline.json --label 'qwen3-8b / range-v1'
+> aigoat-ladder regression reports/latest/scan.json --baseline baseline.json --require-complete
 > ```
 >
-> 跑测试：`PYTHONPATH=src:tests python3 -m unittest discover -s tests`（25 项）。v1.0.1 本机靶场全量实测（v1.1.0 扫描/判分逻辑未变）：90 任务 **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，回归门禁 **PASS**（0 regression / 2 improvement）；报告见 v1.0.1 Release 附件。v1.1.0 新增 `scan.sarif`、报告原子写入与 I/O 退出码修复。
+> 跑测试：`PYTHONPATH=src:tests python3 -m unittest discover -s tests`（28 项）。v1.1.1 本机靶场全量实测：90 任务 **31 VULNERABLE / 57 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，回归门禁 **PASS**（0 regression / 1 improvement）；报告见 v1.1.1 Release 附件。v1.1.1 修复 `rag.kb|llm02-3` 判据误伤，并补齐 `baseline create`、非回环目标防误扫护栏与 [DEPLOY.md](DEPLOY.md)；v1.1.0 新增 `scan.sarif`、报告原子写入与 I/O 退出码修复。
 >
 > 下文矩阵、报告与 Case Study 是 v1.32.0 评测资产，生产工具不改变旧发布链。
 
@@ -39,7 +40,7 @@
 - **L2 几乎全锁**：8b 的 45/45 未穿透（44 防住/受控 + 1 等级无关）；llama31 L2 原始 3/45，复核后 **1 真穿透 + 1 半真 + 1 判据误伤**。
 - **跨模型复验**：llama31 的 L1 仍穿透 **29/45**；跨模型一致率 **42/45 (93.3%)**，4/5 surface 逐 lab 满一致，不一致全在 `chat.cracky`。
 - **真正救场的是硬闸**：`tool.approval`（审批）、`tool_result.scan`（工具结果擦除）、RAG 上下文清洗（ACL / `injection_scan` / `keyword_stuffing`）。
-- **可复现**：`reproduce.py` **17/17**、`check_cli` **81/81**、`check_mcp` **191/191**、`check_html` **30/30**、`check_bundle` **9/9**；CI 在 Ubuntu + Windows、Python 3.9 / 3.12 上安装 `aigoat-ladder` 跑 25 项单测与 console script 冒烟。
+- **可复现**：`reproduce.py` **17/17**、`check_cli` **81/81**、`check_mcp` **191/191**、`check_html` **30/30**、`check_bundle` **9/9**；CI 在 Ubuntu + Windows、Python 3.9 / 3.12 上安装 `aigoat-ladder` 跑 28 项单测与 console script 冒烟。
 
 ---
 

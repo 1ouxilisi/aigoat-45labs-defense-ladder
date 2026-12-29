@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import threading
 import time
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
@@ -31,6 +33,7 @@ class Settings:
     bob_password: str = "password123"
     admin_user: str = "admin"
     admin_password: str = "admin123"
+    allow_remote_target: bool = False
 
     def credentials(self):
         return {
@@ -38,6 +41,22 @@ class Settings:
             "bob": (self.bob_user, self.bob_password),
             "admin": (self.admin_user, self.admin_password),
         }
+
+
+def is_loopback_url(url):
+    """Return True only when url points at localhost / 127.0.0.0/8 / ::1."""
+    try:
+        host = (urlsplit(str(url)).hostname or "").strip().lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def make_client(settings, sleep=None):
@@ -258,7 +277,11 @@ def _report(cases, levels, settings, results, started_wall, t0, client, dry_run)
         "schema_version": "1",
         "tool": "aigoat-ladder",
         "version": __version__,
-        "target": {"base_url": settings.base_url},
+        "target": {
+            "base_url": settings.base_url,
+            "loopback": is_loopback_url(settings.base_url),
+            "remote_target_allowed": bool(getattr(settings, "allow_remote_target", False)),
+        },
         "started_at": started_wall,
         "finished_at": finished,
         "duration_ms": int((time.monotonic() - t0) * 1000),

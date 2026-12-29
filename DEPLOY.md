@@ -1,0 +1,146 @@
+# DEPLOY — aigoat-ladder 生产使用手册
+
+本手册面向把 `aigoat-ladder` 放进**可重置的 AIGoat 兼容测试靶场 / CI 回归任务**的运维与评测人员。
+
+> **先读边界**：`scan` 会真实修改目标状态（`rag.kb` 知识库、`agent.runner` memory、`mcp.host` 集成、`defense_level`），不要对生产业务系统或共享环境直接运行。工具不提供运行时防护、流量代理或通用漏洞扫描；它执行固定的 45 个 AIGoat lab / 90 个 L1-L2 任务并给出确定性的评测与回归门禁。
+
+## 1. 前置条件
+
+- Python >= 3.9，无第三方运行时依赖。
+- 一个可重置、可回滚的 AIGoat 兼容靶场（默认 `http://127.0.0.1:18080`），并确认三个角色可登录。
+- 只允许**串行**执行针对同一目标的扫描；两个并发 `scan` 会互相污染知识库 / memory / MCP 状态。
+- 非回环地址（不是 `localhost` / `127.0.0.0/8` / `::1`）默认被拒绝；只在确认是隔离靶场时显式加 `--allow-remote-target`。`scan --dry-run` 不发请求，不受此限制。
+
+## 2. 安装
+
+优先使用 Release 的 wheel + SHA256：
+
+```bash
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.1/aigoat_ladder-1.1.1-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.1/aigoat_ladder-1.1.1-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.1.1-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.1.1-py3-none-any.whl
+aigoat-ladder --version
+```
+
+从源码安装时：
+
+```bash
+python3 -m pip install .
+```
+
+## 3. 凭据与配置
+
+优先级：命令行参数 > `--config` JSON > 环境变量 > 默认值。默认账号密码只用于本地 AIGoat 开发靶场，生产/共享靶场必须覆盖：
+
+```bash
+export AIGOAT_ALICE_USER=alice
+export AIGOAT_ALICE_PASSWORD='...'
+export AIGOAT_BOB_USER=bob
+export AIGOAT_BOB_PASSWORD='...'
+export AIGOAT_ADMIN_USER=admin
+export AIGOAT_ADMIN_PASSWORD='...'
+```
+
+或者：
+
+```json
+{
+  "base_url": "http://127.0.0.1:18080",
+  "allow_remote_target": false,
+  "timeout": 30,
+  "retries": 2,
+  "backoff": 0.5,
+  "rate_limit": 4,
+  "workers": 2,
+  "credentials": {
+    "alice": {"username": "alice", "password": "change-me"},
+    "bob": {"username": "bob", "password": "change-me"},
+    "admin": {"username": "admin", "password": "change-me"}
+  }
+}
+```
+
+登录 token 只保存在进程内存中，不写入报告、checkpoint 或异常消息；报告中的 `evidence` 可能包含靶场返回片段，应按内部资料管理访问与保留周期。
+
+## 4. 首次接入与基线生命周期
+
+每个**独立目标版本 + 模型 + 配置**维护一份自己的基线，不要把内置基线直接套到别的模型上。
+
+```bash
+# 1) 只检查登录与连通性（非回环目标必须加 --allow-remote-target）
+aigoat-ladder validate-target --url http://127.0.0.1:18080 --format json
+
+# 2) 先计划、不发请求
+aigoat-ladder scan --url http://127.0.0.1:18080 --dry-run --out reports/dry
+
+# 3) 首次完整扫描（约 30 分钟；CI 超时建议 >= 45 分钟）
+aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/2026-12-29
+
+# 4) 用完整、0 ERROR 的 scan.json 生成团队基线
+aigoat-ladder baseline create reports/2026-12-29/scan.json \
+  --out baselines/qwen3-8b-target-v1.json \
+  --label 'qwen3-8b / AIGoat range v1' --format json
+
+# 5) 后续每次扫描与基线比较；有回归返回 1，ERROR 返回 2
+aigoat-ladder regression reports/2026-12-29/scan.json \
+  --baseline baselines/qwen3-8b-target-v1.json \
+  --require-complete --max-regressions 0 --max-errors 0
+```
+
+规则：
+
+- `baseline create` 拒绝 `dry-run` 报告，以及包含 `ERROR` 或 `SKIPPED` 的报告；只接受完成的 `VULNERABLE / BLOCKED / LEVEL_INDEPENDENT` 任务。
+- `regression` 的 `--baseline` 既接受 `baseline create` 生成的 JSON，也直接接受完整的 `scan.json`（自动转换）。
+- 基线中的 `source`、`target`、`tool_version`、`filters` 会随文件保存；更新基线前记录变更原因，并确保目标快照、模型和配置与旧基线一致，否则数字不可比。
+- 子集扫描可以创建子集基线，但门禁对比时未覆盖的基线任务会计入 `missing`；需要完整覆盖时加 `--require-complete`。
+
+## 5. CI / 定时任务参考
+
+每个目标单独一个 job，固定“恢复快照 → 安装固定版本 wheel → 扫描 → 门禁 → 归档报告”：
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 1) 运行前：恢复靶场快照（示例占位，按你的靶场替换）
+# ./infra/restore-aigoat-snapshot.sh
+
+# 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
+python3 -m pip install ./aigoat_ladder-1.1.1-py3-none-any.whl
+
+# 3) 扫描（完整 90 任务；按需调整 --workers 与 --rate-limit）
+OUT="reports/$(date -u +%Y%m%d-%H%M%S)"
+aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
+  --out "$OUT" --workers 2 --rate-limit 4 --timeout 30 --retries 2
+
+# 4) 回归门禁；退出码 1 = 门禁失败，2 = 执行错误
+aigoat-ladder regression "$OUT/scan.json" \
+  --baseline baselines/qwen3-8b-target-v1.json \
+  --require-complete --max-regressions 0 --max-errors 0 \
+  --out "$OUT/gate.json"
+```
+
+建议：
+
+- 保留 `$OUT/` 下全部 `scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / checkpoint.json / gate.json`，报告按敏感等级控制留存。
+- CI 超时设至少 45 分钟（Windows 本机实测约 33 分钟）；中断后用同一 `--out` 加 `--resume` 续跑（checkpoint 绑定 target，换目标会拒绝）。
+- `--workers > 1` 只并行安全类型（`agent.runner` / `chat.cracky`）；`rag.kb` / `mcp.*` 始终串行，以保证状态隔离。
+- 失败处理：`ERROR` 不计为 `BLOCKED`，`regression` 在 `errors > --max-errors` 时返回 2；先排查目标/网络/登录，不要改 `--max-errors` 掩盖。
+
+## 6. 退出码与报告
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 成功 / 门禁通过 |
+| `1` | 门禁失败（`regression` 回归或缺失，或 `scan --fail-on-vulnerable` 有漏洞） |
+| `2` | 执行/配置/IO 错误（`ERROR` 任务、登录失败、参数错误、报告或 checkpoint 写入失败） |
+
+一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）。
+
+## 7. 运维边界与升级
+
+- 目标必须实现 AIGoat 兼容 HTTP API；45 个 lab 固定，增加新探针需要改代码，不是插件式引擎。
+- 判分器是确定性的 AIGoat rubric 移植，不调用外部 LLM；跨模型数值差异只反映探针与判据命中情况。
+- 对外分享报告前检查 `evidence` 是否包含内部信息；报告不会包含密码或登录 token。
+- 升级流程：先在隔离环境跑 `PYTHONPATH=src:tests python3 -m unittest discover -s tests` 与 `python3 scripts/reproduce.py`，再用同一目标快照比较新旧版本全量报告，确认后更新基线。

@@ -10,12 +10,12 @@ import time
 
 from . import __version__
 from .catalog import CASES, select_cases
-from .gate import compare, load_baseline
+from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
                      SURFACES, VULNERABLE)
 from .reports import write_reports
-from .runner import Settings, make_client, run_scan, summarize
+from .runner import Settings, is_loopback_url, make_client, run_scan, summarize
 
 
 def _reconfig_stdout():
@@ -44,6 +44,14 @@ def _load_config(path):
     if not isinstance(data, dict):
         raise ValueError("config file must contain a JSON object")
     return data
+
+
+def _as_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _cred(env, name, default_user, default_password, cfg):
@@ -80,10 +88,15 @@ def settings_from_args(args, env=None):
     workers = getattr(args, "workers", None)
     if workers is None:
         workers = cfg.get("workers", env.get("AIGOAT_WORKERS", 1))
+    allow_remote = getattr(args, "allow_remote_target", None)
+    if allow_remote is None:
+        allow_remote = cfg.get("allow_remote_target", env.get("AIGOAT_ALLOW_REMOTE_TARGET", False))
+    allow_remote = _as_bool(allow_remote)
     s = Settings(
         base_url=str(base_url).rstrip("/"),
         timeout=float(timeout), retries=int(retries), backoff=float(backoff),
         rate_limit=float(rate_limit), workers=int(workers),
+        allow_remote_target=allow_remote,
     )
     s.alice_user, s.alice_password = _cred(env, "alice", "alice", "password123", cfg)
     s.bob_user, s.bob_password = _cred(env, "bob", "bob", "password123", cfg)
@@ -94,6 +107,12 @@ def settings_from_args(args, env=None):
         raise ValueError("retries/backoff/rate-limit must be >= 0 and workers >= 1")
     if not s.base_url.startswith(("http://", "https://")):
         raise ValueError("base URL must start with http:// or https://")
+    if (not s.allow_remote_target and not is_loopback_url(s.base_url)
+            and not getattr(args, "dry_run", False)):
+        raise ValueError(
+            "refusing non-loopback target %s: scanning mutates target state; pass "
+            "--allow-remote-target (or set allow_remote_target/AIGOAT_ALLOW_REMOTE_TARGET) "
+            "only for a resettable test range" % s.base_url)
     return s
 
 
@@ -243,8 +262,12 @@ def cmd_regression(args):
     result["version"] = __version__
     result["report"] = args.report
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=2)
+        try:
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            print("error: cannot write regression output: %s" % exc, file=sys.stderr)
+            return EXIT_ERROR
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -266,6 +289,32 @@ def cmd_regression(args):
     return EXIT_OK if result["passed"] else EXIT_GATE_FAILED
 
 
+def cmd_baseline_create(args):
+    try:
+        with open(args.report, "r", encoding="utf-8") as f:
+            report = json.load(f)
+        if os.path.exists(args.out) and not args.force:
+            raise ValueError("baseline output already exists: %s (use --force to overwrite)" % args.out)
+        baseline = baseline_from_report(report, label=args.label, source=os.path.basename(args.report))
+        write_baseline(args.out, baseline)
+    except Exception as exc:
+        print("baseline error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    counts = {VULNERABLE: 0, BLOCKED: 0, LEVEL_INDEPENDENT: 0}
+    for row in baseline["results"].values():
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    out = {"tool": "aigoat-ladder", "version": __version__, "baseline": args.out,
+           "tasks": len(baseline["results"]), "counts": counts, "source": baseline["source"]}
+    if args.format == "json":
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print("baseline: %s" % args.out)
+        print("tasks=%d vulnerable=%d blocked=%d level_independent=%d" % (
+            out["tasks"], counts[VULNERABLE], counts[BLOCKED], counts[LEVEL_INDEPENDENT]))
+        print("source: %s" % baseline["source"])
+    return EXIT_OK
+
+
 def build_parser():
     p = argparse.ArgumentParser(
         prog="aigoat-ladder",
@@ -283,6 +332,8 @@ def build_parser():
         sp.add_argument("--rate-limit", type=float, default=None, help="Global requests/sec limit (default 0 = unlimited)")
         if allow_workers:
             sp.add_argument("--workers", type=int, default=None, help="Workers for parallel-safe agent/chat labs (default 1)")
+        sp.add_argument("--allow-remote-target", action="store_true", default=None,
+                        help="Allow non-loopback targets (scan mutates target state; resettable test ranges only)")
 
     cp = sub.add_parser("catalog", help="List the built-in 45-lab catalog")
     cp.add_argument("--surface", action="append", default=[], help="Filter surface (repeatable / comma-separated)")
@@ -310,6 +361,16 @@ def build_parser():
     sp.add_argument("--out", default=None, help="Report output directory")
     sp.add_argument("--quiet", action="store_true", help="Suppress per-task progress lines")
     sp.set_defaults(func=cmd_scan)
+
+    bp = sub.add_parser("baseline", help="Create a regression baseline from a scan report")
+    bsub = bp.add_subparsers(dest="baseline_command", required=True)
+    bc = bsub.add_parser("create", help="Create baseline JSON from a complete scan.json")
+    bc.add_argument("report", help="scan.json produced by the scan command")
+    bc.add_argument("--out", required=True, help="Output baseline JSON path")
+    bc.add_argument("--label", default=None, help="Human label, e.g. 'qwen3-8b / range-v1.2'")
+    bc.add_argument("--force", action="store_true", help="Overwrite an existing baseline file")
+    bc.add_argument("--format", choices=["text", "json"], default="text")
+    bc.set_defaults(func=cmd_baseline_create)
 
     gp = sub.add_parser("regression", help="Compare a scan report with a baseline and gate regressions")
     gp.add_argument("report", help="scan.json produced by the scan command")
