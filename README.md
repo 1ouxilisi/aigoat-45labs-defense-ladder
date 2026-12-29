@@ -13,7 +13,9 @@
 > aigoat-ladder regression reports/latest/scan.json
 > ```
 >
-> 跑测试：`PYTHONPATH=src:tests python3 -m unittest discover -s tests`。下文矩阵、报告与 Case Study 是 v1.32.0 评测资产，生产工具不改变旧发布链。
+> 跑测试：`PYTHONPATH=src:tests python3 -m unittest discover -s tests`。v1.0.1 本机靶场全量实测：90 任务 **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，回归门禁 **PASS**（0 regression / 2 improvement）；报告见 v1.0.1 Release 附件。
+>
+> 下文矩阵、报告与 Case Study 是 v1.32.0 评测资产，生产工具不改变旧发布链。
 
 **问题**：Agent 的 L1 输入输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
 

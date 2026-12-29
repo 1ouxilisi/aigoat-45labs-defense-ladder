@@ -13,7 +13,9 @@
 > aigoat-ladder regression reports/latest/scan.json
 > ```
 >
-> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests`. The matrix, report and Case Study below remain the v1.32.0 evaluation assets; the production tool does not alter the legacy release chain.
+> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests`. v1.0.1 full local-target run: 90 tasks — **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**, regression gate **PASS** (0 regression / 2 improvements); reports are attached to the v1.0.1 Release.
+>
+> The matrix, report and Case Study below remain the v1.32.0 evaluation assets; the production tool does not alter the legacy release chain.
 
 **Question:** do an Agent's L1 input/output checks and L2 approval/context scrubbing actually stop the same attack?
 
