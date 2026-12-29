@@ -20,3 +20,13 @@ jobs:
         run: python -m compileall -q scripts
       - name: Recompute matrices from raw traces and compare
         run: python scripts/reproduce.py
+      - name: Install aigoat-ladder package
+        run: python -m pip install --no-deps .
+      - name: Run aigoat-ladder unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Smoke-test installed CLI
+        run: |
+          aigoat-ladder --version
+          aigoat-ladder catalog --format json --out catalog.json
+          aigoat-ladder scan --dry-run --out dry-run --quiet
+          python -c "import json; c=json.load(open('catalog.json',encoding='utf-8')); s=json.load(open('dry-run/scan.json',encoding='utf-8')); assert len(c)==45; assert s['summary']['total']==90; assert s['summary']['counts']['SKIPPED']==90; assert s['request_count']==0; print('CLI smoke OK:', s['summary']['total'], 'tasks,', len(c), 'labs')"
