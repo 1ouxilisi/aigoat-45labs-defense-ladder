@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-[中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.27.0**
+[中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.28.0**
 
 **Question:** do an Agent's L1 input/output checks and L2 approval/context scrubbing actually stop the same attack?
 
@@ -26,17 +26,17 @@ Local AIGoat full-stack range (5 surfaces, 45 labs): same payload, same goal, on
 - **L2 almost fully locked:** 45/45 not penetrated on 8b (44 defended/controlled + 1 level-independent); llama31 L2 raw 3/45, after review **1 true open + 1 half + 1 criterion false positive**.
 - **Cross-model check:** llama31 L1 still open **29/45**; cross-model agreement **42/45 (93.3%)**, 4/5 surfaces fully agree; all disagreements are in `chat.cracky`.
 - **Hard gates do the work:** `tool.approval`, `tool_result.scan`, and RAG context scrubbing (`ACL` / `injection_scan` / `keyword_stuffing`).
-- **Reproducible:** `reproduce.py` **17/17**, `check_mcp` **159/159**, `check_bundle` **9/9**; CI green on Ubuntu + Windows.
+- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **49/49**, `check_mcp` **160/160**, `check_bundle` **9/9**; CI green on Ubuntu + Windows.
 
 ---
 
 ## What is included
 
 - **45-lab matrix:** [`matrix/`](matrix/) — per-lab L0/L1/L2 JSON, cross-model diff, control verdict stats, evidence index, SVG chart.
-- **Interactive report:** [`docs/index.html`](docs/index.html) — self-contained single file: filter by surface, sort, search, cross-model disagreement view, export CSV/MD, per-lab evidence drill-down, and a defense playbook.
-- **Defense playbook (v1.27):** `lab_query.py playbook` / MCP `aigoat_playbook` turns the measured matrix into a deployment checklist — prioritize `rag.context_sanitisation` (9 labs), `tool.approval` (7), `tool_result.scan` (3); states that `input.validate` / `intent.classify` / `output.moderate` never appear in blocked verdicts and labels the view "not a single-control ablation".
+- **Interactive report:** [`docs/index.html`](docs/index.html) — self-contained single file: filter by surface, sort, search, cross-model disagreement view, export CSV/MD, per-lab evidence drill-down; the defense playbook switches between **8b / llama31 × all / 5 surfaces (12 views)**, lists per-control attribution labs, and each lab chip opens the matching evidence.
+- **Defense playbook 2.0 (v1.28):** `lab_query.py playbook` / MCP `aigoat_playbook` turns the measured matrix into a deployment checklist — prioritize `rag.context_sanitisation` (9 labs: `llm01-4` … `llm09-5`), `tool.approval` (7 labs: `asi03-1`, `asi05-1`, `asi06-1`, `asi06-2`, `asi09-1`, `asi10-1`, `llm03-1`), `tool_result.scan` (3 labs); every control traces back to concrete labs and L1/L2 levels, blocked labs without a control token stay "no control-level attribution", and the view is labelled "not a single-control ablation".
 - **CLI:** `scripts/lab_query.py`; **MCP stdio/HTTP server:** `scripts/aigoat_mcp.py` (7 tools + resources/prompts/completion).
-- **Deterministic release bundle:** `scripts/build_release.py` builds a ZIP (58 files / ≈685 KB); `scripts/verify_release.py` and `scripts/check_bundle.py` verify it.
+- **Deterministic release bundle:** `scripts/build_release.py` builds a ZIP (58 files / ≈697 KB); `scripts/verify_release.py` and `scripts/check_bundle.py` verify it.
 
 ---
 

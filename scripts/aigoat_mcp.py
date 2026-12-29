@@ -81,7 +81,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.27.0"
+SERVER_VERSION = "1.28.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -249,8 +249,20 @@ PLAYBOOK_OUTPUT_SCHEMA = {
                     "labs_blocked": {"type": "integer"},
                     "by_level": {"type": "object"},
                     "surfaces": {"type": "array", "items": {"type": "string"}},
+                    "labs": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "lab_id": {"type": "string"},
+                                "surface": {"type": "string"},
+                                "levels": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["lab_id", "surface", "levels"],
+                        },
+                    },
                 },
-                "required": ["rank", "control", "tier", "labs_blocked", "by_level", "surfaces"],
+                "required": ["rank", "control", "tier", "labs_blocked", "by_level", "surfaces", "labs"],
             },
         },
         "not_a_barrier": {"type": "array", "items": {"type": "string"}},
@@ -396,7 +408,7 @@ TOOLS = [
     },
     {
         "name": "aigoat_playbook",
-        "description": "生成防守选型建议（部署清单）：按 45 lab 实测结果汇总 L1/L2 暴露面、按 surface 的阻断控件、优先落地顺序、未观察到阻断的控件与残余风险；可选 surface、model（默认 8b），format=json|md|text。",
+        "description": "生成防守选型建议（部署清单）：按 45 lab 实测结果汇总 L1/L2 暴露面、按 surface 的阻断控件、优先落地顺序与逐控件归因 labs、未观察到阻断的控件与残余风险；可选 surface、model（默认 8b），format=json|md|text。",
         "inputSchema": {
             "type": "object",
             "properties": {

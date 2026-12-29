@@ -444,6 +444,22 @@ def main():
             "playbook 默认 8b：45 labs / L1 32 / L2 0 / 5 surface / 前二 rag.context_sanitisation 9、tool.approval 7 / 无害控件三条",
             (pb.get("summary"), [x.get("control") for x in stack[:3]]))
 
+    labs_by_ctrl = {x.get("control"): x.get("labs") or [] for x in stack}
+    errs_labs = []
+    for x in stack:
+        labs = x.get("labs") or []
+        c1 = sum(1 for l in labs if "L1" in (l.get("levels") or []))
+        c2 = sum(1 for l in labs if "L2" in (l.get("levels") or []))
+        if len(labs) != x.get("labs_blocked") or c1 != (x.get("by_level") or {}).get("L1") \
+                or c2 != (x.get("by_level") or {}).get("L2"):
+            errs_labs.append((x.get("control"), len(labs), x.get("labs_blocked"), c1, c2))
+    c.check(len(labs_by_ctrl.get("rag.context_sanitisation") or []) == 9
+            and labs_by_ctrl["rag.context_sanitisation"][0] == {"lab_id": "llm01-4", "surface": "rag.kb", "levels": ["L2"]}
+            and len(labs_by_ctrl.get("tool.approval") or []) == 7
+            and not errs_labs,
+            "playbook 逐控件 labs 归因：rag.context_sanitisation 9 / tool.approval 7 / labs 数 = labs_blocked 且 levels 计数 = by_level",
+            errs_labs[:3])
+
     pb_ll = jrun("playbook", "--model", "llama31", "--surface", "agent.runner")
     ag_bd = (pb_ll.get("surface_breakdown") or [{}])[0]
     c.check(pb_ll.get("model") == MODEL_LLAMA and pb_ll.get("scope") == "agent.runner"
@@ -466,6 +482,13 @@ def main():
             and "未观察到阻断：`input.validate`" in md and "## 优先落地顺序" in md
             and "不是单控件消融实验" in md,
             "playbook --format md：标题 / surface 表 / 落地顺序前两行", md.splitlines()[:3])
+
+    p = run("playbook", "--format", "md")
+    md = p.stdout
+    c.check(p.returncode == 0 and "## 逐控件归因 labs" in md
+            and "| `rag.context_sanitisation` | `llm01-4`, `llm01-5`" in md
+            and "| `tool.approval` | `asi03-1`" in md,
+            "playbook --format md：新增逐控件归因 labs 表（rag / tool.approval）", md.splitlines()[-12:])
 
     p = run("playbook", "--format", "text")
     tl = p.stdout.splitlines()

@@ -17,7 +17,7 @@
   8. 发布必需文件齐全（README / CHANGELOG / LICENSE / docs / matrix / data / report / scripts / CI）；
   9. 无禁止条目（.git / __pycache__ / *.pyc / dist / .DS_Store / 路径穿越）；
   10. 解压后离线可运行：lab_query.py summary 输出 45 lab 统计、aigoat_mcp.py --version 匹配；
-  11. 解压后离线可自检：check_html.py 仍 21/21 PASS；
+  11. 解压后离线可自检：check_html.py 仍 22/22 PASS；
   12. --version 覆盖生效（顶层目录与 manifest tag / version 随之变化）。
 
 作为 reproduce.py 第 15 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
@@ -184,8 +184,8 @@ def main():
               (lp.returncode, mp.stdout.strip(), lp.stderr[-120:]))
 
         hp = run([sys.executable, os.path.join(eroot, "scripts", "check_html.py"), "--root", eroot], eroot)
-        check(hp.returncode == 0 and "21/21 html checks passed" in hp.stdout,
-              "解压后可离线自检：check_html.py 21/21 PASS", (hp.returncode, hp.stdout[-120:]))
+        check(hp.returncode == 0 and "22/22 html checks passed" in hp.stdout,
+              "解压后可离线自检：check_html.py 22/22 PASS", (hp.returncode, hp.stdout[-120:]))
 
         out3 = os.path.join(tmp, "over", "custom.zip")
         p3 = run([sys.executable, build_py, "--root", root, "--version", "v9.9.9", "--out", out3])

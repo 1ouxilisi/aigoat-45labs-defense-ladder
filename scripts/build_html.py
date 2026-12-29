@@ -72,7 +72,13 @@ def build_payload(matrix, cross, controls, evidence=None):
     if evidence is not None:
         ev = dict(evidence)
         ev.pop("generated_at", None)
+    playbooks = {}
+    for mk in ("8b", "llama31"):
+        playbooks[mk] = {}
+        for sc in ["all"] + list(lq.SURFACES):
+            playbooks[mk][sc] = lq.build_playbook(matrix, cross, controls, None if sc == "all" else sc, mk)
     return {
+        "playbooks": playbooks,
         "matrix": {
             "note": m.get("note"),
             "stats": m.get("stats"),
@@ -110,8 +116,21 @@ def embed_json(obj):
     return s.replace("</", "<\\/")
 
 
-def playbook_html(pb):
-    """把 lab_query.build_playbook 的结果渲染成 HTML 片段（确定性）。"""
+def _pb_lab_button(lab, model_canon):
+    def e(x):
+        return html_lib.escape(str(x), quote=True)
+    levels = lab.get("levels") or ["L2"]
+    lv = "L2" if "L2" in levels else levels[0]
+    return (
+        '<button type="button" class="link-btn pb-lab" data-pb-lab="%s|%s" '
+        'data-pb-model="%s" data-pb-level="%s" title="打开 %s（%s）证据">%s</button>' % (
+            e(lab["surface"]), e(lab["lab_id"]), e(model_canon), e(lv),
+            e(lab["lab_id"]), e("+".join(levels)), e(lab["lab_id"]))
+    )
+
+
+def playbook_body_html(pb):
+    """渲染单个 (model, surface) playbook 的正文（确定性）。"""
     def e(x):
         return html_lib.escape(str(x), quote=True)
 
@@ -145,15 +164,18 @@ def playbook_html(pb):
                 row["L2"]["pass"], rc, risk_cn.get(row["risk"], e(row["risk"])), blockers))
     rows.append("</tbody></table></div>")
     parts.append("".join(rows))
-    parts.append("<h3>优先落地顺序</h3>")
+    parts.append("<h3>优先落地顺序（含逐控件归因 labs）</h3>")
     parts.append("<ol class=\"takeaway-list\">")
     for item in pb["recommended_stack"]:
+        chips = "".join(_pb_lab_button(x, pb["model"]) for x in (item.get("labs") or []))
+        chips_html = ('<div class="pb-labs" aria-label="%s 归因 labs">%s</div>' % (e(item["control"]), chips)
+                      if chips else '<div class="subnote">无具体 labs 归因</div>')
         parts.append(
             "<li><b><code>%s</code></b> <span class=\"badge same\">%s</span> "
-            "<b>%d</b> labs（L1 %d / L2 %d；%s）：%s</li>" % (
+            "<b>%d</b> labs（L1 %d / L2 %d；%s）：%s%s</li>" % (
                 e(item["control"]), e(item["tier"]), item["labs_blocked"],
                 item["by_level"]["L1"], item["by_level"]["L2"],
-                "、".join(e(x) for x in item["surfaces"]), e(item["advice"])))
+                "、".join(e(x) for x in item["surfaces"]), e(item["advice"]), chips_html))
     parts.append("</ol>")
     if pb["not_a_barrier"]:
         parts.append("<p class=\"subnote\"><b>未观察到阻断：</b><code>%s</code>。%s</p>" % (
@@ -164,6 +186,33 @@ def playbook_html(pb):
                  "CLI 同源：<code>python3 scripts/lab_query.py playbook --format md</code>；MCP：<code>aigoat_playbook</code>。</p>")
     return "\n".join(parts)
 
+
+
+def playbook_html(pb):
+    """把 lab_query.build_playbook 的结果渲染成带模型 / surface 切换器的 HTML 区块。"""
+    def e(x):
+        return html_lib.escape(str(x), quote=True)
+
+    model_buttons = [
+        ("8b", "qwen3-8b-nt-t07（8b 基线）"),
+        ("llama31", "llama31-8b-q4"),
+    ]
+    mb = "".join(
+        '<button type="button" data-pb-model="%s"%s>%s</button>' % (
+            k, ' class="on"' if k == "8b" else "", e(label))
+        for k, label in model_buttons)
+    sb = '<button type="button" data-pb-surface="all" class="on">全部</button>' + "".join(
+        '<button type="button" data-pb-surface="%s">%s</button>' % (e(sc), e(sc))
+        for sc in lq.SURFACES)
+    count = "%d labs · %s · %s" % (
+        pb["summary"]["labs"], pb["model"], "全部 surface" if pb["scope"] == "all" else pb["scope"])
+    return (
+        '<div class="toolbar pb-toolbar">'
+        '<div class="seg" id="pb-model-seg" role="group" aria-label="模型切换">%s</div>'
+        '<div class="seg" id="pb-surface-seg" role="group" aria-label="Surface 切换">%s</div>'
+        '<span class="count" id="pb-count">%s</span></div>'
+        '<div id="pb-body">%s</div>'
+    ) % (mb, sb, e(count), playbook_body_html(pb))
 
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -236,6 +285,9 @@ tbody tr:hover td{background:#fbfcfd}
 .badge.same{background:var(--gray-bg);color:var(--gray)}
 .link-btn{border:1px solid var(--line);background:#fff;border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer;color:var(--accent);white-space:nowrap}
 .link-btn:hover{background:#f3f4f6}
+.pb-toolbar{margin:10px 0 12px}
+.pb-labs{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.pb-lab{padding:1px 6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
 tr.detail td{background:#f6f8fa;font-size:12.5px;color:var(--muted)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .grid2 p{margin:4px 0 0}
@@ -420,7 +472,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
 
 <section class="card" id="playbook">
   <h2>防守选型建议（部署清单）</h2>
-  <p class="subnote">由 <code>scripts/lab_query.py playbook</code> 从矩阵 / 跨模型 / 控件统计同源计算（默认 8b 基线；可切换 <code>--model llama31</code> 或 <code>--surface</code>）。把「实测哪些控件在 blocked lab 里出现」整理成按 surface 的落地顺序，作为部署检查单使用；不替代逐条证据下钻。</p>
+  <p class="subnote">由 <code>scripts/lab_query.py playbook</code> 从矩阵 / 跨模型 / 控件统计同源计算（本区块可切换 <b>qwen3-8b-nt-t07 / llama31-8b-q4</b> 与 <b>全量 / 5 个 surface</b>，共 12 份视图；CLI 同源参数 <code>--model</code> / <code>--surface</code>）。每条落地建议列出逐控件归因 labs，点击 lab 徽标可直接打开该 lab 证据（定位到对应模型与 L1/L2 档）；作为部署检查单使用，不替代逐条证据下钻。</p>
   __PLAYBOOK__
 </section>
 
@@ -571,8 +623,8 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
       <div class="repro-tools"><button class="link-btn" id="mcp-copy" data-cmd="python3 scripts/aigoat_mcp.py">复制启动命令</button> <span class="export-tip" id="mcp-tip"></span></div>
     </li>
     <li><b>离线发布包（可选）</b>：<span class="cmd">python3 scripts/build_release.py</span> 生成确定性 ZIP + SHA256 侧车文件到 <code>dist/</code>（<code>--version</code> / <code>--out</code> 可覆盖；包内含 <code>RELEASE-MANIFEST.json</code> 逐文件 size + sha256，排除 <code>.git</code> / <code>dist</code> / <code>__pycache__</code>）；<span class="cmd">python3 scripts/check_release.py</span> 跑 12 项自检（两次构建逐字节一致、清单与 ZIP 逐文件哈希一致、解压后离线可运行 <code>lab_query.py</code> 与 <code>check_html.py</code>）。</li>
-    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.27.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
-    <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 21/21 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
+    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.28.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
+    <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 22/22 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
   </ol>
 </section>
 
@@ -1380,11 +1432,89 @@ window.addEventListener("hashchange", () => {
   if (!evidenceFromHash() && !document.getElementById("ev-modal").hidden) closeEvidence();
 });
 
+const PB_RISK_CN = {critical:"极高", high:"高", medium:"中", guarded:"已守住"};
+const PB_RISK_CLS = {critical:"pass", high:"pass", medium:"same", guarded:"block"};
+let pbState = {model:"8b", surface:"all"};
+function pbLabButton(x, model){
+  const levels = x.levels || [];
+  const lv = levels.indexOf("L2") >= 0 ? "L2" : (levels[0] || "L1");
+  return '<button type="button" class="link-btn pb-lab" data-pb-lab="' + esc(x.surface + "|" + x.lab_id) +
+    '" data-pb-model="' + esc(model) + '" data-pb-level="' + lv + '" title="打开 ' + esc(x.lab_id) +
+    '（' + esc(levels.join("+")) + '）证据">' + esc(x.lab_id) + '</button>';
+}
+function renderPlaybook(){
+  const scopes = ((DATA.playbooks || {})[pbState.model]) || {};
+  const pb = scopes[pbState.surface] || scopes.all;
+  if (!pb) return;
+  const s = pb.summary;
+  const top = pb.recommended_stack.slice(0, 3).map(x => "<code>" + esc(x.control) + "</code>").join("、") || "—";
+  const parts = [];
+  parts.push('<div class="callout"><b>部署结论：</b>' + (pb.scope === "all" ? "全部 surface" : esc(pb.scope)) +
+    ' 下 L1 仍穿透 <b>' + s.L1.pass + '/' + s.labs + '（' + s.L1.pass_rate.toFixed(1) + '%）</b>，' +
+    'L2 穿透 <b>' + s.L2.pass + '/' + s.labs + '</b>（未穿透 ' + s.l2_not_exploited + '/' + s.labs +
+    '，含等级无关）；优先落地顺序：' + top + '。</div>');
+  parts.push("<h3>按 surface 的暴露面与阻断控件</h3>");
+  const rows = ['<div class="tablewrap"><table><thead><tr><th>Surface</th><th>labs</th><th>L1 穿透</th><th>L2 穿透</th><th>风险</th><th>blocked 文案中的控件（按 lab 去重）</th></tr></thead><tbody>'];
+  pb.surface_breakdown.forEach(row => {
+    const blockers = row.blockers.slice(0, 4).map(b => "<code>" + esc(b.control) + "</code> ×" + b.labs_blocked).join("、") || "无控件级归因";
+    const rc = PB_RISK_CLS[row.risk] || "same";
+    rows.push('<tr><td><code>' + esc(row.surface) + '</code></td><td>' + row.labs +
+      '</td><td><b>' + row.L1.pass + '</b> (' + row.L1.pass_rate.toFixed(1) + '%)</td><td><b>' + row.L2.pass +
+      '</b></td><td><span class="badge ' + rc + '">' + (PB_RISK_CN[row.risk] || esc(row.risk)) +
+      '</span></td><td>' + blockers + '</td></tr>');
+  });
+  rows.push("</tbody></table></div>");
+  parts.push(rows.join(""));
+  parts.push("<h3>优先落地顺序（含逐控件归因 labs）</h3>");
+  parts.push('<ol class="takeaway-list">');
+  pb.recommended_stack.forEach(item => {
+    const chips = (item.labs || []).map(x => pbLabButton(x, pb.model)).join("");
+    const chipsHtml = chips ? '<div class="pb-labs" aria-label="' + esc(item.control) + ' 归因 labs">' + chips + '</div>'
+      : '<div class="subnote">无具体 labs 归因</div>';
+    parts.push('<li><b><code>' + esc(item.control) + '</code></b> <span class="badge same">' + esc(item.tier) +
+      '</span> <b>' + item.labs_blocked + '</b> labs（L1 ' + item.by_level.L1 + ' / L2 ' + item.by_level.L2 + '；' +
+      item.surfaces.map(esc).join("、") + '）：' + esc(item.advice) + chipsHtml + '</li>');
+  });
+  parts.push("</ol>");
+  if (pb.not_a_barrier && pb.not_a_barrier.length) {
+    parts.push('<p class="subnote"><b>未观察到阻断：</b><code>' +
+      pb.not_a_barrier.map(esc).join("</code> / <code>") + '</code>。' + esc(pb.not_a_barrier_note) + '</p>');
+  }
+  parts.push('<p class="subnote"><b>口径：</b>按 blocked lab 的判定文案中出现的控件 token 聚合；' +
+    'RAG 使用 rag_context 上下文标记统计；<b>不是单控件消融实验</b>。' +
+    'CLI 同源：<code>python3 scripts/lab_query.py playbook --format md</code>；MCP：<code>aigoat_playbook</code>。</p>');
+  document.getElementById("pb-body").innerHTML = parts.join("\n");
+  document.getElementById("pb-count").textContent = s.labs + " labs · " + pb.model + " · " +
+    (pb.scope === "all" ? "全部 surface" : pb.scope);
+  document.querySelectorAll("#pb-model-seg button").forEach(b =>
+    b.classList.toggle("on", b.getAttribute("data-pb-model") === pbState.model));
+  document.querySelectorAll("#pb-surface-seg button").forEach(b =>
+    b.classList.toggle("on", b.getAttribute("data-pb-surface") === pbState.surface));
+}
+document.getElementById("pb-model-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-pb-model]");
+  if (!b) return;
+  pbState.model = b.getAttribute("data-pb-model");
+  renderPlaybook();
+});
+document.getElementById("pb-surface-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-pb-surface]");
+  if (!b) return;
+  pbState.surface = b.getAttribute("data-pb-surface");
+  renderPlaybook();
+});
+document.getElementById("pb-body").addEventListener("click", e => {
+  const b = e.target.closest("button[data-pb-lab]");
+  if (!b) return;
+  openEvidence(b.getAttribute("data-pb-lab"), b.getAttribute("data-pb-model"), b.getAttribute("data-pb-level"));
+});
+
 initStateFromUrl();
 applyStateToControls();
 renderMatrix();
 renderCross();
 renderControls();
+renderPlaybook();
 evidenceFromHash();
 </script>
 </body>

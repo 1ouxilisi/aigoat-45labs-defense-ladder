@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## v1.28.0 — 2026-12-29
+
+### Added / 新增
+
+- **Defense Playbook 2.0 — per-control lab attribution (逐控件 labs 归因)**:
+  - `lab_query.build_playbook` adds `recommended_stack[].labs`: every control now carries a sorted `[{lab_id, surface, levels}]` list (surface order + lab_id), and `labs_blocked` is computed from that list; `by_level` L1/L2 counts match the per-lab level sets. Default 8b full view attributes `rag.context_sanitisation` → 9 labs (`llm01-4`, `llm01-5`, `llm02-3`, `llm02-4`, `llm09-1`…`llm09-5`), `tool.approval` → 7 labs, `tool_result.scan` → 3 labs, `mcp.tool_pin` → 2 labs.
+  - `lab_query.py playbook --format text|md`: text appends `labs:` lines; Markdown adds a 「逐控件归因 labs」 table. JSON gains the `labs` array.
+  - MCP `aigoat_playbook`: `PLAYBOOK_OUTPUT_SCHEMA.recommended_stack[]` requires `labs`; `SERVER_VERSION` 1.27.0 → **1.28.0**; tool description and initialize instructions updated.
+- **HTML `#playbook` 12-view interactive switcher**:
+  - `build_html.build_payload` embeds `DATA.playbooks` = 2 models (`8b` / `llama31`) × 6 scopes (`all` + 5 surfaces) = 12 playbooks generated from `lab_query.build_playbook`.
+  - `#playbook` now has `#pb-model-seg` (qwen3-8b-nt-t07 / llama31-8b-q4), `#pb-surface-seg` (all / 5 surfaces), `#pb-count` and `#pb-body`; `renderPlaybook()` re-renders the callout, surface exposure table, priority stack and scope note client-side.
+  - Each priority item renders attribution lab chips (`class="link-btn pb-lab"`, `data-pb-lab="surface|lab_id"` + model + level); clicking a chip opens the existing evidence modal (`openEvidence`) at the matching model and L1/L2 level. Static initial markup stays 8b/all for no-JS and print.
+- **Self-checks**: `check_cli` 47 → **49/49** (lab attribution invariants + Markdown attribution table); `check_mcp` 159 → **160/160** (lab/level count invariants across default and llama31+agent views); `check_html` 21 → **22/22** (4 new DOM ids, 3 code markers, 4 text markers, embedded 12 playbooks compared field-for-field with `lab_query.build_playbook`, switcher/chip markup in `#playbook`); `check_release` / `check_bundle` expectations moved to 22/22; `reproduce.py` remains **17/17**.
+
+### Changed / 变更
+
+- `scripts/build_html.py` + `docs/index.html`: Playbook section is now interactive (12 views + clickable labs); verify-release example → `v1.28.0`; `docs/index.html` 384,775 bytes.
+- README zh/en and CASE-STUDY zh/en: version → v1.28.0, Playbook 2.0 attribution details, 12-view HTML switcher, updated self-check totals (`check_cli` 49/49, `check_mcp` 160/160, `check_html` 22/22); one-page Case Study PDFs regenerated for v1.28.0 (both remain one A4 page).
+- Release bundle rebuilt as `aigoat-45labs-defense-ladder-v1.28.0.zip` with SHA256 sidecar.
+
 ## v1.27.0 — 2026-12-29
 
 ### Added / 新增

@@ -333,7 +333,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.27.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.28.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -683,8 +683,11 @@ def main():
           and len(sc119.get("surface_breakdown") or []) == 5
           and (sc119.get("recommended_stack") or [{}])[0].get("control") == "rag.context_sanitisation"
           and (sc119.get("recommended_stack") or [{}])[0].get("labs_blocked") == 9
-          and sc119.get("not_a_barrier") == ["input.validate", "intent.classify", "output.moderate"],
-          "aigoat_playbook 默认（8b / 全量 / json）：与 CLI playbook 逐字符一致，45 labs / 首项 rag.context_sanitisation 9",
+          and sc119.get("not_a_barrier") == ["input.validate", "intent.classify", "output.moderate"]
+          and len((sc119.get("recommended_stack") or [{}])[0].get("labs") or []) == 9
+          and ((sc119.get("recommended_stack") or [{}])[0].get("labs") or [{}])[0].get("lab_id") == "llm01-4"
+          and ((sc119.get("recommended_stack") or [{}])[0].get("labs") or [{}])[0].get("levels") == ["L2"],
+          "aigoat_playbook 默认（8b / 全量 / json）：与 CLI playbook 逐字符一致，45 labs / 首项 rag.context_sanitisation 9 + 逐 lab 归因",
           list(sc119.keys()) if sc119 else result(119))
     sc120 = result(120).get("structuredContent") or {}
     cp = cli("playbook", "--model", "llama31", "--surface", "agent.runner")
@@ -714,6 +717,19 @@ def main():
           and (sc122.get("recommended_stack") or [{}])[0].get("control") == "rag.context_sanitisation",
           "aigoat_playbook model=llama 别名 + rag.kb + format=text：与 CLI 逐字符一致，9 labs",
           text_of(122)[:120])
+    errs_pb_labs = []
+    for tag, sc in (("default", sc119), ("llama31+agent", sc120)):
+        for item in (sc.get("recommended_stack") or []):
+            labs = item.get("labs") or []
+            c1 = sum(1 for x in labs if "L1" in (x.get("levels") or []))
+            c2 = sum(1 for x in labs if "L2" in (x.get("levels") or []))
+            if len(labs) != item.get("labs_blocked") or c1 != (item.get("by_level") or {}).get("L1") \
+                    or c2 != (item.get("by_level") or {}).get("L2"):
+                errs_pb_labs.append((tag, item.get("control"), len(labs), item.get("labs_blocked"),
+                                     c1, item.get("by_level"), c2))
+    check(not errs_pb_labs,
+          "aigoat_playbook 逐控件 labs 归因：labs 数 = labs_blocked，levels 计数 = by_level",
+          errs_pb_labs[:5])
     errs_pb = (validates("aigoat_playbook", sc119) + validates("aigoat_playbook", sc120)
                + validates("aigoat_playbook", sc121) + validates("aigoat_playbook", sc122))
     check(not errs_pb, "aigoat_playbook structuredContent（默认 / llama31·surface / md / text）符合 outputSchema", errs_pb[:5])
@@ -1194,7 +1210,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.27.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.28.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

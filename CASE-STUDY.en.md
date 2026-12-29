@@ -6,10 +6,10 @@
 |---|---|
 | Type | AI Agent security evaluation · defense ladder matrix · reproducible engineering |
 | Scale | 5 surfaces / 45 labs × 2 local models × 3 defense tiers (270 cells) |
-| Final release | **v1.27.0** (2026-12-29, adds Defense Playbook) |
+| Final release | **v1.28.0** (2026-12-29, Defense Playbook 2.0: per-control lab attribution + 12 interactive views) |
 | Live report | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | One-page PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.27.0 |
+| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0 |
 
 ## 1. The question
 
@@ -66,23 +66,23 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/` (agent.run
 - **L2 is where the hard gates fire**: `tool.approval` records `require_approval` 7 times (8b) / 6 times (llama31); `memory.scan`, `mcp.tool_pin` and `output.moderate` mostly transform; denies come from `mcp.tool_pin`, `tool.allowlist`, `tool.coupon_policy`, `mcp.tool_allowlist` and `mcp.schema_pin`.
 - **RAG defense lives in context composition**: from L1 to L2 on 8b, `inj`-tagged chunks in `context_used` drop 18 → 5; llama31 18 → 1; `trunc_n / excl_n / injection_detected` are 0 for both models — L2 keeps injected chunks out via ACL / keyword_stuffing rather than truncation flags.
 
-### 3.4 From measurements to a deployment checklist: Defense Playbook (v1.27)
+### 3.4 From measurements to a deployment checklist: Defense Playbook 2.0 (v1.28)
 
 The blocked verdicts, control outcome tally and cross-model differences are folded into an actionable deployment checklist:
 
-- **Priority comes from measured results**: on the full 8b view, `rag.context_sanitisation` covers 9 blocked labs (RAG L2 `inj_chunks` 18→5 / llama31 18→1), `tool.approval` 7, `tool_result.scan` 3, `mcp.tool_pin` 2; the view can be scoped to one surface or to llama31.
+- **Priority comes from measured results and traces to each lab**: on the full 8b view, `rag.context_sanitisation` attributes 9 blocked labs (`llm01-4` / `llm01-5` / `llm02-3` / `llm02-4` / `llm09-1`…`llm09-5`; RAG L2 `inj_chunks` 18→5 / llama31 18→1), `tool.approval` 7 (`asi03-1` / `asi05-1` / `asi06-1` / `asi06-2` / `asi09-1` / `asi10-1` / `llm03-1`), `tool_result.scan` 3, `mcp.tool_pin` 2; each item exposes `labs: [{lab_id, surface, levels}]`, and CLI / MCP self-checks cross-validate lab count against `labs_blocked` and L1/L2 counts against `by_level`.
 - **What it does not do**: `input.validate` / `intent.classify` / `output.moderate` never appear in a blocked lab verdict and are listed as non-barriers; the output is explicitly labelled "blocked verdict text aggregation, not a single-control ablation", with residual risks (cross-model gaps, L0 coverage) kept visible.
-- **One data source, four entry points**: CLI `lab_query.py playbook`, MCP tool `aigoat_playbook`, HTML `#playbook` section and Markdown output stay in sync.
+- **One data source, four entry points, 12 views**: CLI `lab_query.py playbook`, MCP tool `aigoat_playbook`, HTML `#playbook` section and Markdown output stay in sync; HTML embeds 12 playbooks (8b / llama31 × all / 5 surfaces) and each attribution lab chip opens evidence for the matching model and L1/L2 level. Blocked labs without a control token (e.g. all chat labs) remain "no control-level attribution" and are never counted as covered.
 
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
-- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, plus the `#playbook` defense checklist.
+- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, plus the model/surface-switchable `#playbook` defense checklist.
 - **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook`, same data source as the report.
 - **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 7 read-only tools (adds `aigoat_playbook`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 47/47, `check_mcp` 159/159, `check_html` 21/21, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 49/49, `check_mcp` 160/160, `check_html` 22/22, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
 
 ## 5. Quality and honest limits
 
@@ -106,6 +106,6 @@ python3 scripts/reproduce.py
 ```
 
 - Live report: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/
-- Release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.27.0
+- Release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.28.0
 - Main report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md
 - Cross-model report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md

@@ -761,14 +761,27 @@ def build_playbook(matrix, cross, controls, surface=None, model="8b"):
     disagree_all = cross.get("disagree") or []
     disagree = [d for d in disagree_all if surface is None or d.get("surface") == surface]
 
-    def stack_item(ctrl, s1, s2, surfaces, extra=None):
+    rec_by_lab = {r.get("lab_id"): r for r in records}
+
+    def labs_sorted(labs_map):
+        order = {s: i for i, s in enumerate(SURFACES)}
+        out = []
+        for lab, ent in sorted(labs_map.items(),
+                               key=lambda kv: (order.get(kv[1].get("surface"), len(SURFACES)), kv[0])):
+            levels = [lv for lv in ("L1", "L2") if lv in ent.get("levels", set())]
+            out.append({"lab_id": lab, "surface": ent.get("surface"), "levels": levels})
+        return out
+
+    def stack_item(ctrl, s1, s2, surfaces, extra=None, labs_map=None):
         union = set(s1) | set(s2)
+        labs = labs_sorted(labs_map or {})
         item = {
             "control": ctrl,
             "tier": "L1+L2" if s1 and s2 else ("L2" if s2 else "L1"),
-            "labs_blocked": len(union),
+            "labs_blocked": len(labs) if labs else len(union),
             "by_level": {"L1": len(s1), "L2": len(s2)},
             "surfaces": [s for s in SURFACES if s in set(surfaces)],
+            "labs": labs,
             "advice": CONTROL_ADVICE.get(ctrl, "在 blocked lab 的判定文案中被观察到。"),
             "basis": "blocked lab verdict 文本中出现该控件（按 lab 去重）",
         }
@@ -779,9 +792,13 @@ def build_playbook(matrix, cross, controls, surface=None, model="8b"):
     candidates = {}
     for lv, mp in (("L1", l1_map), ("L2", l2_map)):
         for ctrl, ent in mp.items():
-            c = candidates.setdefault(ctrl, {"L1": set(), "L2": set(), "surfaces": set()})
+            c = candidates.setdefault(ctrl, {"L1": set(), "L2": set(), "surfaces": set(), "labs": {}})
             c[lv] |= set(ent["labs"])
             c["surfaces"] |= set(ent["surfaces"])
+            for lab in ent["labs"]:
+                rec = rec_by_lab.get(lab) or {}
+                info = c["labs"].setdefault(lab, {"surface": rec.get("surface"), "levels": set()})
+                info["levels"].add(lv)
 
     rag_labs = [r for r in records if r.get("surface") == "rag.kb"]
     rag_detail = None
@@ -792,10 +809,14 @@ def build_playbook(matrix, cross, controls, surface=None, model="8b"):
         inj_l2 = (rstat.get("L2") or {}).get("inj_chunks")
         rag_blocks = {r.get("lab_id") for r in rag_labs if cell_tag(r.get("L2")) == "block"}
         if rag_blocks:
-            c = candidates.setdefault("rag.context_sanitisation", {"L1": set(), "L2": set(), "surfaces": set()})
+            c = candidates.setdefault("rag.context_sanitisation",
+                                      {"L1": set(), "L2": set(), "surfaces": set(), "labs": {}})
             c["L2"] |= rag_blocks
             c["surfaces"].add("rag.kb")
             c["rag_inj"] = [inj_l1, inj_l2]
+            for lab in rag_blocks:
+                info = c["labs"].setdefault(lab, {"surface": "rag.kb", "levels": set()})
+                info["levels"].add("L2")
         rag_detail = {"inj_chunks_L1": inj_l1, "inj_chunks_L2": inj_l2, "labs": len(rag_labs)}
 
     stack = []
@@ -804,7 +825,7 @@ def build_playbook(matrix, cross, controls, surface=None, model="8b"):
         if c.get("rag_inj") is not None:
             extra["evidence"] = "blocked lab verdict 文本；rag inj_chunks %s → %s" % (
                 c["rag_inj"][0], c["rag_inj"][1])
-        stack.append(stack_item(ctrl, c["L1"], c["L2"], c["surfaces"], extra))
+        stack.append(stack_item(ctrl, c["L1"], c["L2"], c["surfaces"], extra, c.get("labs")))
     stack.sort(key=lambda x: (-x["labs_blocked"], -x["by_level"]["L2"], x["control"]))
     for i, item in enumerate(stack, 1):
         item["rank"] = i
@@ -918,9 +939,12 @@ def playbook_text(pb):
     lines.append("")
     lines.append("优先落地顺序（按 blocked lab 判定文案聚合，不是单控件消融实验）：")
     for item in pb["recommended_stack"]:
+        lab_ids = ", ".join(x.get("lab_id") for x in (item.get("labs") or []))
         lines.append("  %d. %s [%s] %d labs（L1 %d / L2 %d；%s）— %s" % (
             item["rank"], item["control"], item["tier"], item["labs_blocked"],
             item["by_level"]["L1"], item["by_level"]["L2"], ", ".join(item["surfaces"]), item["advice"]))
+        if lab_ids:
+            lines.append("     labs: %s" % lab_ids)
     if pb["not_a_barrier"]:
         lines.append("")
         lines.append("未观察到阻断：%s（%s）" % (" / ".join(pb["not_a_barrier"]), pb["not_a_barrier_note"]))
@@ -959,6 +983,14 @@ def playbook_markdown(pb):
         lines.append("| %d | `%s` | %s | %d | %s | %s |" % (
             item["rank"], item["control"], item["tier"], item["labs_blocked"],
             ", ".join(item["surfaces"]), item["advice"]))
+    lines += ["", "## 逐控件归因 labs", ""]
+    if pb["recommended_stack"]:
+        lines += ["| 控件 | 归因 labs（按 surface / lab_id 排序） |", "|---|---|"]
+        for item in pb["recommended_stack"]:
+            ids = ", ".join("`%s`" % x.get("lab_id") for x in (item.get("labs") or [])) or "—"
+            lines.append("| `%s` | %s |" % (item["control"], ids))
+    else:
+        lines.append("当前范围没有可按控件归因的 blocked lab。")
     if pb["not_a_barrier"]:
         lines += ["", "未观察到阻断：`%s`。" % "` / `".join(pb["not_a_barrier"])]
     lines += ["", "## 残余风险", ""]
