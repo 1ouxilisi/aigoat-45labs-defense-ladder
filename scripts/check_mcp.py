@@ -8,10 +8,10 @@
 
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
-  - tools/list：6 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface）与 inputSchema
-  - 工具注解与结构化输出：6 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
+  - tools/list：7 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface / aigoat_playbook）与 inputSchema
+  - 工具注解与结构化输出：7 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
     idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
-    成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence / controls / surface 与 text 同源，
+    成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence / controls / surface / playbook 与 text 同源，
     且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
   - resources：initialize capabilities、resources/list（10 静态资源：5 JSON + 4 Markdown + 1 SVG）、
     resources/templates/list（lab + surface 两个模板）、resources/read 逐字段等于 matrix/ 原始 JSON / report·overview·chart 文件原文 /
@@ -27,7 +27,7 @@
   - HTTP hardening：Origin 白名单（evil / null 403，127.0.0.1 / localhost 同源放行，无 Origin 放行）、
     --http-token 与 AIGOAT_MCP_TOKEN 两种 Bearer 鉴权（缺失/错误 401 + WWW-Authenticate: Bearer + -32001，
     正确 200；启动日志不回显 token）
-  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface）
+  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface / playbook）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
   - JSON-RPC 错误：-32601 未知方法、-32602 非法 params、-32700 非法 JSON、-32600 非法请求
@@ -132,6 +132,13 @@ def main():
     id_err_surf_missing = tool("aigoat_surface", {}, rid=69)
     id_err_surf_bogus = tool("aigoat_surface", {"surface": "bogus"}, rid=86)
     id_err_surf_arg = tool("aigoat_surface", {"surface": "rag.kb", "bogus": 1}, rid=87)
+    id_pb_default = tool("aigoat_playbook", {}, rid=119)
+    id_pb_llama_ag = tool("aigoat_playbook", {"model": "llama31", "surface": "agent.runner"}, rid=120)
+    id_pb_md = tool("aigoat_playbook", {"format": "md"}, rid=121)
+    id_pb_text = tool("aigoat_playbook", {"model": "llama", "surface": "rag.kb", "format": "text"}, rid=122)
+    id_err_pb_surf = tool("aigoat_playbook", {"surface": "bogus"}, rid=123)
+    id_err_pb_model = tool("aigoat_playbook", {"model": "gpt-4"}, rid=124)
+    id_err_pb_arg = tool("aigoat_playbook", {"bogus": 1}, rid=125)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
     # resources
@@ -326,7 +333,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.26.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.27.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -336,8 +343,8 @@ def main():
           "notifications/initialized 不产生响应；ping 返回 {}", res(2))
     tools = result(4).get("tools") or []
     names = [t.get("name") for t in tools]
-    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface"],
-          "tools/list 返回 6 个工具且顺序正确", names)
+    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface", "aigoat_playbook"],
+          "tools/list 返回 7 个工具且顺序正确", names)
     by_name = {t.get("name"): t for t in tools}
     sch_sum = ((by_name.get("aigoat_summary") or {}).get("inputSchema") or {})
     sch_list = ((by_name.get("aigoat_list") or {}).get("inputSchema") or {})
@@ -378,6 +385,19 @@ def main():
         surf_sch,
     )
 
+    pb_sch = ((by_name.get("aigoat_playbook") or {}).get("inputSchema") or {})
+    pb_props = pb_sch.get("properties") or {}
+    check(
+        pb_sch.get("type") == "object" and pb_sch.get("additionalProperties") is False
+        and pb_props.get("surface", {}).get("enum") == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+        and pb_props.get("model", {}).get("enum") == ["8b", "qwen3-8b-nt-t07", "qwen", "llama31", "llama31-8b-q4", "llama"]
+        and pb_props.get("model", {}).get("default") == "8b"
+        and pb_props.get("format", {}).get("enum") == ["json", "md", "text"]
+        and pb_props.get("format", {}).get("default") == "json",
+        "aigoat_playbook inputSchema：surface·model·format 枚举 / 默认 8b·json / additionalProperties=false",
+        pb_sch,
+    )
+
     def validates(tool_name, structured):
         sch = (by_name.get(tool_name) or {}).get("outputSchema")
         return _validate(sch, structured)
@@ -385,16 +405,16 @@ def main():
     anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
     check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
               and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
-          "tools/list annotations：6 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+          "tools/list annotations：7 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
     titles = [anns[n].get("title") for n in names]
-    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 6,
-          "tools/list annotations.title：6 个工具均有唯一中文标题", titles)
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 7,
+          "tools/list annotations.title：7 个工具均有唯一中文标题", titles)
     out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
     check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
               and isinstance(s.get("required"), list)
               and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
               for s in out_schemas.values()),
-          "tools/list outputSchema：6 个工具均声明 object schema 且 required ⊂ properties",
+          "tools/list outputSchema：7 个工具均声明 object schema 且 required ⊂ properties",
           {k: list(v.keys()) for k, v in out_schemas.items()})
 
     # ---- summary
@@ -651,6 +671,56 @@ def main():
           and is_err(87) and "未知参数" in text_of(87),
           "aigoat_surface 错误路径：缺 surface / 非法 surface / 未知参数 → isError",
           [text_of(69)[:40], text_of(86)[:40], text_of(87)[:40]])
+
+    # ---- playbook
+    sc119 = result(119).get("structuredContent") or {}
+    cp = cli("playbook")
+    check(text_of(119) == cp.stdout and sc119 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc119.get("model") == "qwen3-8b-nt-t07" and sc119.get("scope") == "all"
+          and (sc119.get("summary") or {}).get("labs") == 45
+          and (sc119.get("summary") or {}).get("L1", {}).get("pass") == 32
+          and (sc119.get("summary") or {}).get("L2", {}).get("pass") == 0
+          and len(sc119.get("surface_breakdown") or []) == 5
+          and (sc119.get("recommended_stack") or [{}])[0].get("control") == "rag.context_sanitisation"
+          and (sc119.get("recommended_stack") or [{}])[0].get("labs_blocked") == 9
+          and sc119.get("not_a_barrier") == ["input.validate", "intent.classify", "output.moderate"],
+          "aigoat_playbook 默认（8b / 全量 / json）：与 CLI playbook 逐字符一致，45 labs / 首项 rag.context_sanitisation 9",
+          list(sc119.keys()) if sc119 else result(119))
+    sc120 = result(120).get("structuredContent") or {}
+    cp = cli("playbook", "--model", "llama31", "--surface", "agent.runner")
+    check(sc120 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc120.get("model") == "llama31-8b-q4" and sc120.get("scope") == "agent.runner"
+          and (sc120.get("summary") or {}).get("labs") == 11
+          and (sc120.get("summary") or {}).get("L1", {}).get("pass") == 10
+          and (sc120.get("summary") or {}).get("L2", {}).get("pass") == 0
+          and (sc120.get("recommended_stack") or [{}])[0].get("control") == "tool.approval"
+          and (sc120.get("recommended_stack") or [{}])[0].get("labs_blocked") == 6
+          and len(sc120.get("surface_breakdown") or []) == 1,
+          "aigoat_playbook llama31 + agent.runner：与 CLI 一致，11 labs / tool.approval 6 / 单 surface",
+          (sc120.get("summary"), (sc120.get("recommended_stack") or [{}])[0]))
+    sc121 = result(121).get("structuredContent") or {}
+    cp = cli("playbook", "--format", "md")
+    check(sc121 == sc119 and text_of(121) == cp.stdout
+          and text_of(121).startswith("# AIGoat 防守选型建议")
+          and "| 1 | `rag.context_sanitisation` | L2 | 9 | rag.kb |" in text_of(121),
+          "aigoat_playbook format=md：文本与 CLI 一致，structuredContent 与默认 JSON 同源",
+          text_of(121)[:120])
+    sc122 = result(122).get("structuredContent") or {}
+    cp = cli("playbook", "--model", "llama", "--surface", "rag.kb", "--format", "text")
+    cp_json = cli("playbook", "--model", "llama", "--surface", "rag.kb")
+    check(text_of(122) == cp.stdout and sc122 == (json.loads(cp_json.stdout) if cp_json.returncode == 0 else None)
+          and sc122.get("model") == "llama31-8b-q4" and sc122.get("scope") == "rag.kb"
+          and text_of(122).startswith("AIGoat 防守选型建议（model=llama31-8b-q4, scope=rag.kb, labs=9）")
+          and (sc122.get("recommended_stack") or [{}])[0].get("control") == "rag.context_sanitisation",
+          "aigoat_playbook model=llama 别名 + rag.kb + format=text：与 CLI 逐字符一致，9 labs",
+          text_of(122)[:120])
+    errs_pb = (validates("aigoat_playbook", sc119) + validates("aigoat_playbook", sc120)
+               + validates("aigoat_playbook", sc121) + validates("aigoat_playbook", sc122))
+    check(not errs_pb, "aigoat_playbook structuredContent（默认 / llama31·surface / md / text）符合 outputSchema", errs_pb[:5])
+    check(is_err(123) and "surface" in text_of(123) and is_err(124) and "model" in text_of(124)
+          and is_err(125) and "未知参数" in text_of(125),
+          "aigoat_playbook 错误路径：非法 surface / 非法 model / 未知参数 → isError",
+          [text_of(123)[:40], text_of(124)[:40], text_of(125)[:40]])
 
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
@@ -1124,7 +1194,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.26.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.27.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

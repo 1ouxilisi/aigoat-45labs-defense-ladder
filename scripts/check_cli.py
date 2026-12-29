@@ -6,7 +6,7 @@
     python3 scripts/check_cli.py
     python scripts\\check_cli.py
 
-检查 lab_query.py 的 summary / list / show / evidence / controls / surface 六个子命令与
+检查 lab_query.py 的 summary / list / show / evidence / controls / surface / playbook 七个子命令与
 matrix/ 下已提交 JSON 的一致性：
   - summary 数字 = 矩阵 / 跨模型 / 证据索引独立重算结果；
   - list 过滤（surface / level / status / model / q / diff）逐行等于独立重算；
@@ -17,6 +17,8 @@ matrix/ 下已提交 JSON 的一致性：
     matrix/AIGoat-45-Labs_控件裁决统计.json 一致；
   - surface 各 surface 的计数 / 跨模型不一致 / by_surface 控件 / rag.kb 上下文 /
     text 摘要 / 非法参数 / 确定性与矩阵·跨模型·控件统计一致；
+  - playbook 选型建议：默认 8b 全量汇总/分布/落地顺序、surface 与 llama31 过滤、
+    md/text 输出、非法参数与确定性（无 generated_at）；
   - 非法参数 / 未知 lab 返回非零；输出确定性、不含 generated_at。
 
 退出码 0 = 全部通过；1 = 有失败项。
@@ -425,6 +427,64 @@ def main():
     p = run("surface", "bogus")
     c.check(p.returncode == 2 and p.stdout == "" and "invalid choice" in p.stderr,
             "surface 非法参数：unknown surface exit 2", (p.returncode, p.stderr.strip()[:80]))
+
+    # ---- playbook
+    pb = jrun("playbook")
+    stack = pb.get("recommended_stack") or []
+    c.check(pb.get("model") == MODEL_B8 and pb.get("scope") == "all"
+            and pb.get("summary", {}).get("labs") == 45
+            and pb.get("summary", {}).get("L1", {}).get("pass") == 32
+            and pb.get("summary", {}).get("L2", {}).get("pass") == 0
+            and len(pb.get("surface_breakdown") or []) == 5
+            and [x.get("control") for x in stack[:2]] == ["rag.context_sanitisation", "tool.approval"]
+            and [x.get("labs_blocked") for x in stack[:2]] == [9, 7]
+            and stack[0].get("surfaces") == ["rag.kb"]
+            and pb.get("not_a_barrier") == ["input.validate", "intent.classify", "output.moderate"]
+            and "未出现在任何 blocked lab" in pb.get("not_a_barrier_note", ""),
+            "playbook 默认 8b：45 labs / L1 32 / L2 0 / 5 surface / 前二 rag.context_sanitisation 9、tool.approval 7 / 无害控件三条",
+            (pb.get("summary"), [x.get("control") for x in stack[:3]]))
+
+    pb_ll = jrun("playbook", "--model", "llama31", "--surface", "agent.runner")
+    ag_bd = (pb_ll.get("surface_breakdown") or [{}])[0]
+    c.check(pb_ll.get("model") == MODEL_LLAMA and pb_ll.get("scope") == "agent.runner"
+            and pb_ll.get("summary", {}).get("labs") == 11
+            and pb_ll.get("summary", {}).get("L1", {}).get("pass") == 10
+            and pb_ll.get("summary", {}).get("L2", {}).get("pass") == 0
+            and ag_bd.get("surface") == "agent.runner" and ag_bd.get("risk") == "critical"
+            and (pb_ll.get("recommended_stack") or [{}])[0].get("control") == "tool.approval"
+            and (pb_ll.get("recommended_stack") or [{}])[0].get("labs_blocked") == 6
+            and (pb_ll.get("recommended_stack") or [{}])[0].get("surfaces") == ["agent.runner"],
+            "playbook --model llama31 --surface agent.runner：11 labs / L1 10 / L2 0 / tool.approval 6",
+            (pb_ll.get("summary"), (pb_ll.get("recommended_stack") or [{}])[0]))
+
+    p = run("playbook", "--format", "md")
+    md = p.stdout
+    c.check(p.returncode == 0 and md.startswith("# AIGoat 防守选型建议")
+            and "| agent.runner | 11 | 10 | 90.9% | 0 | critical |" in md
+            and "| 1 | `rag.context_sanitisation` | L2 | 9 | rag.kb |" in md
+            and "| 2 | `tool.approval` | L2 | 7 | agent.runner |" in md
+            and "未观察到阻断：`input.validate`" in md and "## 优先落地顺序" in md
+            and "不是单控件消融实验" in md,
+            "playbook --format md：标题 / surface 表 / 落地顺序前两行", md.splitlines()[:3])
+
+    p = run("playbook", "--format", "text")
+    tl = p.stdout.splitlines()
+    c.check(p.returncode == 0
+            and tl[0] == "AIGoat 防守选型建议（model=%s, scope=all, labs=45）" % MODEL_B8
+            and "L1 穿透 32 / 防住 12 / 等级无关 1（穿透率 71.1%）" in p.stdout
+            and "rag.context_sanitisation" in p.stdout and "tool.approval" in p.stdout
+            and "不是单控件消融实验" in p.stdout,
+            "playbook --format text：标题 / 总览 / 控件建议 / 口径", tl[:2])
+
+    a = run("playbook").stdout
+    b = run("playbook").stdout
+    c.check(a == b and "generated_at" not in a,
+            "playbook 输出确定性：两次运行一致且无 generated_at")
+
+    p = run("playbook", "--surface", "bogus")
+    p2 = run("playbook", "--model", "gpt-4")
+    c.check(p.returncode == 2 and p2.returncode == 2 and p.stdout == "" and p2.stdout == "",
+            "playbook 非法参数：--surface / --model exit 2", (p.returncode, p2.returncode))
 
     # ---- invalid args
     p1 = run("list", "--surface", "bogus")

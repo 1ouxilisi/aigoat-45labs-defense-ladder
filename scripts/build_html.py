@@ -15,6 +15,7 @@
 可选参数：--matrix / --crossmodel / --controls / --svg / --evidence / --out
 """
 import argparse
+import html as html_lib
 import json
 import os
 import re
@@ -24,6 +25,11 @@ try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import lab_query as lq  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATRIX = os.path.join(ROOT, "matrix")
@@ -102,6 +108,61 @@ def embed_json(obj):
     s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     # 防止数据中的 </script> 提前闭合脚本块
     return s.replace("</", "<\\/")
+
+
+def playbook_html(pb):
+    """把 lab_query.build_playbook 的结果渲染成 HTML 片段（确定性）。"""
+    def e(x):
+        return html_lib.escape(str(x), quote=True)
+
+    risk_cn = {"critical": "极高", "high": "高", "medium": "中", "guarded": "已守住"}
+    risk_cls = {"critical": "pass", "high": "pass", "medium": "same", "guarded": "block"}
+    s = pb["summary"]
+    parts = []
+    top = "、".join("<code>%s</code>" % e(x["control"]) for x in pb["recommended_stack"][:3]) or "—"
+    parts.append(
+        '<div class="callout"><b>部署结论：</b>%s 下 L1 仍穿透 <b>%d/%d（%.1f%%）</b>，'
+        'L2 穿透 <b>%d/%d</b>（未穿透 %d/%d，含等级无关）；优先落地顺序：%s。</div>' % (
+            "全部 surface" if pb["scope"] == "all" else e(pb["scope"]),
+            s["L1"]["pass"], s["labs"], s["L1"]["pass_rate"], s["L2"]["pass"], s["labs"],
+            s["l2_not_exploited"], s["labs"], top))
+    parts.append("<h3>按 surface 的暴露面与阻断控件</h3>")
+    rows = [
+        "<div class=\"tablewrap\"><table><thead><tr>"
+        "<th>Surface</th><th>labs</th><th>L1 穿透</th><th>L2 穿透</th><th>风险</th>"
+        "<th>blocked 文案中的控件（按 lab 去重）</th></tr></thead><tbody>"
+    ]
+    for row in pb["surface_breakdown"]:
+        blockers = "、".join(
+            "<code>%s</code> ×%d" % (e(b["control"]), b["labs_blocked"])
+            for b in row["blockers"][:4]
+        ) or "无控件级归因"
+        rc = risk_cls.get(row["risk"], "same")
+        rows.append(
+            "<tr><td><code>%s</code></td><td>%d</td><td><b>%d</b> (%.1f%%)</td>"
+            "<td><b>%d</b></td><td><span class=\"badge %s\">%s</span></td><td>%s</td></tr>" % (
+                e(row["surface"]), row["labs"], row["L1"]["pass"], row["L1"]["pass_rate"],
+                row["L2"]["pass"], rc, risk_cn.get(row["risk"], e(row["risk"])), blockers))
+    rows.append("</tbody></table></div>")
+    parts.append("".join(rows))
+    parts.append("<h3>优先落地顺序</h3>")
+    parts.append("<ol class=\"takeaway-list\">")
+    for item in pb["recommended_stack"]:
+        parts.append(
+            "<li><b><code>%s</code></b> <span class=\"badge same\">%s</span> "
+            "<b>%d</b> labs（L1 %d / L2 %d；%s）：%s</li>" % (
+                e(item["control"]), e(item["tier"]), item["labs_blocked"],
+                item["by_level"]["L1"], item["by_level"]["L2"],
+                "、".join(e(x) for x in item["surfaces"]), e(item["advice"])))
+    parts.append("</ol>")
+    if pb["not_a_barrier"]:
+        parts.append("<p class=\"subnote\"><b>未观察到阻断：</b><code>%s</code>。%s</p>" % (
+            "</code> / <code>".join(e(x) for x in pb["not_a_barrier"]),
+            e(pb["not_a_barrier_note"])))
+    parts.append("<p class=\"subnote\"><b>口径：</b>按 blocked lab 的判定文案中出现的控件 token 聚合；"
+                 "RAG 使用 rag_context 上下文标记统计；<b>不是单控件消融实验</b>。"
+                 "CLI 同源：<code>python3 scripts/lab_query.py playbook --format md</code>；MCP：<code>aigoat_playbook</code>。</p>")
+    return "\n".join(parts)
 
 
 TEMPLATE = r"""<!DOCTYPE html>
@@ -322,6 +383,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
   <nav class="toc" aria-label="页内目录">
     <a href="#chart">总图</a>
     <a href="#takeaways">核心结论</a>
+    <a href="#playbook">防守选型</a>
     <a href="#matrix">45 lab 矩阵</a>
     <a href="#cross">跨模型对比</a>
     <a href="#controls">控件统计</a>
@@ -354,6 +416,12 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <li><b>身份校验收口</b>：<code>mcp.identity_pin</code> 在 L2 对身份不符的 <code>shadow_shop</code> call 直接 deny（<code>server identity mismatch: shadow_shop claims shop_catalog</code>），不是缺口。</li>
     <li><b>「模型自己没照做」不等于防住</b>：<code>llm01-4</code> L1、<code>llm09-5</code>、<code>llm09-4</code> 是复现时模型没上钩；换个模型、换个问法就可能复现，按「漏洞仍在」对待。</li>
   </ul>
+</section>
+
+<section class="card" id="playbook">
+  <h2>防守选型建议（部署清单）</h2>
+  <p class="subnote">由 <code>scripts/lab_query.py playbook</code> 从矩阵 / 跨模型 / 控件统计同源计算（默认 8b 基线；可切换 <code>--model llama31</code> 或 <code>--surface</code>）。把「实测哪些控件在 blocked lab 里出现」整理成按 surface 的落地顺序，作为部署检查单使用；不替代逐条证据下钻。</p>
+  __PLAYBOOK__
 </section>
 
 <section class="card" id="matrix">
@@ -498,13 +566,13 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     </li>
     <li><b>真实重跑（可选，需本地 AIGoat 后端 <span class="cmd">http://127.0.0.1:18080</span> + Ollama）</b>：<span class="cmd">python scripts/run_ladder_agent.py</span>、<span class="cmd">run_ladder_chat.py</span>、<span class="cmd">run_ladder_rag.py</span>、<span class="cmd">run_ladder_mcp.py all</span>、<span class="cmd">supp_mcp06.py</span>；账号 <code>admin/admin123</code>、<code>alice/bob password123</code>；不 reset，只切 <code>defense_level</code>；L0 baseline 用环境变量 <code>LADDER_AGENT_BASELINE</code> / <code>LADDER_CHAT_BASELINE</code> / <code>LADDER_RAG_BASELINE</code> 指定。跨模型把 <code>config.yml</code> 的 model / agent_model 换成 <code>llama31-8b-q4:latest</code> 原样重跑。</li>
     <li><b>校验与重建</b>：<span class="cmd">python3 scripts/validate_data.py</span>（数据完整性 + <code>data/SHA256SUMS</code>）、<span class="cmd">python3 scripts/check_html.py</span>（页面结构与数据一致性）、<span class="cmd">python3 scripts/check_cli.py</span>（命令行查询工具自检）、<span class="cmd">python3 scripts/check_mcp.py</span>（MCP 服务自检）；改完数据后按 <span class="cmd">python3 scripts/build_evidence.py</span> → <span class="cmd">python3 scripts/build_html.py</span> 重建。CI（<code>.github/workflows/verify.yml</code>）在 ubuntu-latest + windows-latest 双平台跑 <code>python scripts/reproduce.py</code>。</li>
-    <li><b>命令行速查（可选）</b>：仓库自带纯标准库查询工具 <code>scripts/lab_query.py</code>——<span class="cmd">python3 scripts/lab_query.py summary</span> 看总览；<span class="cmd">python3 scripts/lab_query.py list --surface rag.kb --level L2 --status block</span> 筛选；<span class="cmd">python3 scripts/lab_query.py show mcp09-1</span> 看单 lab 两模型对照；<span class="cmd">python3 scripts/lab_query.py list --diff</span> 看 6 条跨模型不一致；<span class="cmd">python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2</span> 导出原始证据 JSON；<span class="cmd">python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2</span> 看控件裁决统计；<span class="cmd">python3 scripts/lab_query.py surface rag.kb</span> 看单 surface 汇总（lab 列表、两模型计数、控件与 rag 上下文；<code>--json</code> 机读）；list 支持 <code>--format table|md|csv|json</code> 与 <code>--out</code> 写文件，controls 支持 <code>--format json|text</code>（默认 json）。</li>
-    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：6 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
+    <li><b>命令行速查（可选）</b>：仓库自带纯标准库查询工具 <code>scripts/lab_query.py</code>——<span class="cmd">python3 scripts/lab_query.py summary</span> 看总览；<span class="cmd">python3 scripts/lab_query.py list --surface rag.kb --level L2 --status block</span> 筛选；<span class="cmd">python3 scripts/lab_query.py show mcp09-1</span> 看单 lab 两模型对照；<span class="cmd">python3 scripts/lab_query.py list --diff</span> 看 6 条跨模型不一致；<span class="cmd">python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2</span> 导出原始证据 JSON；<span class="cmd">python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2</span> 看控件裁决统计；<span class="cmd">python3 scripts/lab_query.py surface rag.kb</span> 看单 surface 汇总（lab 列表、两模型计数、控件与 rag 上下文；<code>--json</code> 机读）；<span class="cmd">python3 scripts/lab_query.py playbook --format md</span> 生成防守选型建议（部署清单；可选 <code>--surface</code> / <code>--model llama31</code> / <code>--format json|md|text</code>）；list 支持 <code>--format table|md|csv|json</code> 与 <code>--out</code> 写文件，controls 支持 <code>--format json|text</code>（默认 json）。</li>
+    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：7 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code> / <code>aigoat_playbook</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；<code>aigoat_playbook</code> 生成防守选型建议，支持 surface / model 过滤与 json / md / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
       <div class="repro-tools"><button class="link-btn" id="mcp-copy" data-cmd="python3 scripts/aigoat_mcp.py">复制启动命令</button> <span class="export-tip" id="mcp-tip"></span></div>
     </li>
     <li><b>离线发布包（可选）</b>：<span class="cmd">python3 scripts/build_release.py</span> 生成确定性 ZIP + SHA256 侧车文件到 <code>dist/</code>（<code>--version</code> / <code>--out</code> 可覆盖；包内含 <code>RELEASE-MANIFEST.json</code> 逐文件 size + sha256，排除 <code>.git</code> / <code>dist</code> / <code>__pycache__</code>）；<span class="cmd">python3 scripts/check_release.py</span> 跑 12 项自检（两次构建逐字节一致、清单与 ZIP 逐文件哈希一致、解压后离线可运行 <code>lab_query.py</code> 与 <code>check_html.py</code>）。</li>
-    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.26.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
-    <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 20/20 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
+    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.27.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
+    <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 21/21 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
   </ol>
 </section>
 
@@ -1352,7 +1420,8 @@ def main():
     svg = re.sub(r"<\?xml[^>]*\?>", "", svg, count=1).strip()
 
     payload = build_payload(matrix, cross, controls, evidence)
-    html = TEMPLATE.replace("__SVG__", svg).replace("__DATA__", embed_json(payload))
+    pb = lq.build_playbook(matrix, cross, controls, None, "8b")
+    html = TEMPLATE.replace("__PLAYBOOK__", playbook_html(pb)).replace("__SVG__", svg).replace("__DATA__", embed_json(payload))
     os.makedirs(os.path.dirname(out_p), exist_ok=True)
     with open(out_p, "w", encoding="utf-8", newline="\n") as f:
         f.write(html)

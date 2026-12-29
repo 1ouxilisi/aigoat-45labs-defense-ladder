@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## v1.27.0 — 2026-12-29
+
+### Added / 新增
+
+- **Defense Playbook / 防守选型建议** (`scripts/lab_query.py playbook` + MCP `aigoat_playbook` + HTML `#playbook`):
+  - Aggregates the 45-lab matrix, cross-model comparison and control stats into a deployment checklist: L1/L2 pass/block/same counts and penetration rates, per-surface risk levels, control tokens seen in blocked lab verdicts, RAG `inj_chunks` context stats for `rag.kb`, ordered `recommended_stack`, `not_a_barrier` list, residual risks and verify commands.
+  - Default 8b full view: L1 32/45 pass, L2 0/45; priority order starts `rag.context_sanitisation` (9 labs), `tool.approval` (7), `tool_result.scan` (3), `mcp.tool_pin` (2). `input.validate`, `intent.classify`, `output.moderate` appear in no blocked-verdict text and are listed as non-barriers. Output is explicitly labelled **blocked verdict text aggregation, not a single-control ablation**.
+  - CLI: `playbook` subcommand with `--model` (8b / llama31 / aliases), optional `--surface`, and `--format json|md|text`; deterministic output with no `generated_at`.
+  - MCP: adds the 7th read-only tool `aigoat_playbook` with `inputSchema`, `outputSchema`, `annotations` and `structuredContent`; same source as CLI (`json|md|text`).
+- **HTML report `#playbook` section**: TOC entry plus a rendered 8b baseline playbook (surface table, priority list, non-barriers, scope note); the page stays single-file and self-contained.
+- **Self-checks**: `check_cli` 41 → **47/47** (6 playbook checks), `check_mcp` 152 → **159/159** (7 playbook checks), `check_html` 20 → **21/21** (toc/placeholder/playbook content checks); `check_release` / `check_bundle` expectations updated to 21/21. `reproduce.py` now copies `lab_query.py` into the temp work dir so `build_html.py` can import the playbook builder; total remains **17/17**.
+
+### Changed / 变更
+
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` 1.26.0 → **1.27.0**; docstring and `initialize` instructions updated to 7 tools including `aigoat_playbook`.
+- `scripts/build_html.py` + `docs/index.html`: playbook section added; verify command example → `v1.27.0`; `check_html` 21/21 in copy; `docs/index.html` 331,100 bytes.
+- README zh/en and CASE-STUDY zh/en: version → v1.27.0, defense playbook summary and new §3.4, 7 MCP tools, updated self-check totals (`check_cli` 47/47, `check_mcp` 159/159, `check_html` 21/21), release bundle 58 files / ≈685 KB.
+- One-page Case Study PDFs (zh/en) regenerated for v1.27.0 with updated self-check counts and bundle note; both remain one A4 page.
+- New release bundle: 58 files / ≈685 KB (adds both one-page PDFs to the v1.26 bundle).
+
 ## v1.26.0 — 2026-12-29
 
 ### Added / 新增

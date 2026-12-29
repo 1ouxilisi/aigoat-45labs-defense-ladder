@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.26.0**
+[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.27.0**
 
 **问题**：Agent 的 L1 输入输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
 
@@ -26,16 +26,17 @@
 - **L2 几乎全锁**：8b 的 45/45 未穿透（44 防住/受控 + 1 等级无关）；llama31 L2 原始 3/45，复核后 **1 真穿透 + 1 半真 + 1 判据误伤**。
 - **跨模型复验**：llama31 的 L1 仍穿透 **29/45**；跨模型一致率 **42/45 (93.3%)**，4/5 surface 逐 lab 满一致，不一致全在 `chat.cracky`。
 - **真正救场的是硬闸**：`tool.approval`（审批）、`tool_result.scan`（工具结果擦除）、RAG 上下文清洗（ACL / `injection_scan` / `keyword_stuffing`）。
-- **可复现**：`reproduce.py` **17/17**、`check_mcp` **152/152**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿。
+- **可复现**：`reproduce.py` **17/17**、`check_mcp` **159/159**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿。
 
 ---
 
 ## 交付内容
 
 - **45 lab 矩阵**：[`matrix/`](matrix/) 逐 lab L0/L1/L2 JSON、跨模型对比、控件裁决统计、证据索引、SVG 图。
-- **交互报告**：[`docs/index.html`](docs/index.html) 单文件自包含：按 surface 筛选、排序、搜索、跨模型不一致视图、导出 CSV/MD、逐 lab 证据下钻。
-- **命令行**：`scripts/lab_query.py` 查询矩阵；**MCP stdio/HTTP server**：`scripts/aigoat_mcp.py`（6 工具 + resources/prompts/completion）。
-- **离线发布包**：`scripts/build_release.py` 生成确定性 ZIP（56 files / 398,912 bytes），`scripts/verify_release.py` 与 `scripts/check_bundle.py` 校验。
+- **交互报告**：[`docs/index.html`](docs/index.html) 单文件自包含：按 surface 筛选、排序、搜索、跨模型不一致视图、导出 CSV/MD、逐 lab 证据下钻、防守选型建议。
+- **防守选型建议（v1.27）**：`lab_query.py playbook` / MCP `aigoat_playbook` 把实测矩阵转成部署清单——优先 `rag.context_sanitisation`（9 labs）、`tool.approval`（7）、`tool_result.scan`（3）；明确 `input.validate` / `intent.classify` / `output.moderate` 未出现在 blocked 判定文案中，并标注“非单控件消融实验”。
+- **命令行**：`scripts/lab_query.py` 查询矩阵；**MCP stdio/HTTP server**：`scripts/aigoat_mcp.py`（7 工具 + resources/prompts/completion）。
+- **离线发布包**：`scripts/build_release.py` 生成确定性 ZIP（58 files / ≈685 KB），`scripts/verify_release.py` 与 `scripts/check_bundle.py` 校验。
 
 ---
 

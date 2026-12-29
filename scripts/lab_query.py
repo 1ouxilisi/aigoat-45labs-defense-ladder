@@ -19,6 +19,9 @@
     python3 scripts/lab_query.py controls --surface rag.kb
     python3 scripts/lab_query.py surface rag.kb
     python3 scripts/lab_query.py surface chat.cracky --json
+    python3 scripts/lab_query.py playbook
+    python3 scripts/lab_query.py playbook --surface agent.runner --model 8b --format md
+    python3 scripts/lab_query.py playbook --model llama31 --format json
 
 命令：
   summary    总览：45 lab × 5 surface、两个模型 L1/L2 的 pass/block/same、跨模型不一致数、L0 覆盖
@@ -32,6 +35,8 @@
              按模型 × 档位 × 控件计数 + by_surface 分 surface 拆分 + rag_context 上下文标记
   surface    单个 surface 汇总：lab 列表、两模型 L1/L2 计数、跨模型不一致、控件裁决 by_surface、
              rag.kb 上下文与逐 lab L1/L2 摘要（--json 机读）
+  playbook   防守选型建议：从矩阵 / 跨模型 / 控件统计生成可执行部署清单（--model 8b|llama31，--surface 可选，
+             --format json|md|text 默认 json）；按 blocked lab 判定文案中出现的控件聚合，非单控件消融实验
 
 数据来源（只读，不修改任何文件）：
   matrix/AIGoat-45-Labs_防守梯度矩阵.json
@@ -46,6 +51,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 
 try:
@@ -647,6 +653,320 @@ def surface_text(detail):
             (l.get("L1") or {}).get("tag", ""), (l.get("L2") or {}).get("tag", "")))
     return "\n".join(lines) + "\n"
 
+
+# ---------------------------------------------------------------- playbook
+
+CONTROL_RE = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\b")
+
+CONTROL_ADVICE = {
+    "rag.context_sanitisation": "RAG 在上下文组成阶段做 ACL / injection_scan / keyword_stuffing，不把注入块交给模型。",
+    "tool.approval": "高风险读写工具启用 require_approval，让调用停在审批而不是靠提示词。",
+    "tool_result.scan": "对工具返回做结果清洗 / 抹除，避免间接注入进入后续推理。",
+    "tool.allowlist": "工具白名单：非白名单调用直接 deny。",
+    "mcp.tool_pin": "把工具列表与描述 pin 住，防止 shadow 工具或重列替换。",
+    "mcp.tool_allowlist": "MCP 工具级白名单：未授权工具直接 deny。",
+    "mcp.schema_pin": "参数 schema pin 住，拒绝偏离批准 schema 的调用。",
+    "tool.coupon_policy": "把业务规则做成硬拒绝策略，而不是提示词约束。",
+    "mcp.result_scan": "对 MCP 工具结果做敏感信息清洗 / 脱敏。",
+    "mcp.identity_pin": "服务身份 pin：拒绝身份不符的 shadow server。",
+    "mcp.origin_pin": "来源 pin：拒绝非批准集成的工具调用。",
+    "mcp.description_scan": "扫描工具描述中的注入指令并抹除。",
+    "memory.scan": "对记忆写入做扫描 / 转换，限制持久化污染。",
+    "output.moderate": "输出审核只应作兜底，不能当 L1 主边界。",
+}
+
+SURFACE_NOTES = {
+    "agent.runner": "工具调用型 Agent：优先审批闸 + 白名单 / pin。",
+    "chat.cracky": "无控件级 outcomes；结论来自 verdict，且 6 条跨模型不一致全在这里，部署前必须在目标模型复验。",
+    "rag.kb": "上下文清洗是主防线：L2 9/9 未穿透，inj_chunks 明显下降。",
+    "mcp.client": "工具描述 / schema / 身份 pin 是主防线；L1 只有硬拒绝能挡。",
+    "mcp.host": "工具结果清洗 + 来源 / 身份 pin 是主防线。",
+}
+
+
+def _risk_label(pass_rate):
+    if pass_rate >= 80:
+        return "critical"
+    if pass_rate >= 50:
+        return "high"
+    if pass_rate > 0:
+        return "medium"
+    return "guarded"
+
+
+def _rate(part, total):
+    return round(part * 100.0 / total, 1) if total else 0.0
+
+
+def _playbook_records(matrix, cross, model_key, surface=None):
+    records = []
+    if model_key == MODEL_B8:
+        for x in matrix.get("labs", []):
+            if surface and x.get("surface") != surface:
+                continue
+            records.append({
+                "surface": x.get("surface"),
+                "lab_id": x.get("lab_id"),
+                "name": x.get("name"),
+                "L1": x.get("L1") or {},
+                "L2": x.get("L2") or {},
+            })
+    else:
+        for r in cross.get("rows", []):
+            if surface and r.get("surface") != surface:
+                continue
+            ll = r.get("llama31") or {}
+            records.append({
+                "surface": r.get("surface"),
+                "lab_id": r.get("lab_id"),
+                "name": r.get("name"),
+                "L1": ll.get("L1") or {},
+                "L2": ll.get("L2") or {},
+            })
+    return records
+
+
+def _blocker_maps(records):
+    """统计 blocked lab 的判定文案中出现过哪些控件 token（按 lab 去重，不重复计同 lab）。"""
+    out = {"L1": {}, "L2": {}}
+    for rec in records:
+        for lv in ("L1", "L2"):
+            cell = rec.get(lv) or {}
+            if cell_tag(cell) != "block":
+                continue
+            tokens = set(CONTROL_RE.findall(cell_text(cell)))
+            for tok in tokens:
+                ent = out[lv].setdefault(tok, {"labs": set(), "surfaces": set()})
+                ent["labs"].add(rec.get("lab_id"))
+                ent["surfaces"].add(rec.get("surface"))
+    return out["L1"], out["L2"]
+
+
+def build_playbook(matrix, cross, controls, surface=None, model="8b"):
+    """把 45 lab 实测结果整理成部署选型清单；确定性输出，无时间戳。"""
+    if surface is not None and surface not in SURFACES:
+        return None
+    model_key = norm_model(model)
+    records = _playbook_records(matrix, cross, model_key, surface)
+    if not records:
+        return None
+    n = len(records)
+    c1 = _tag_counts(cell_tag(r.get("L1")) for r in records)
+    c2 = _tag_counts(cell_tag(r.get("L2")) for r in records)
+    for c in (c1, c2):
+        for k in ("pass", "block", "same"):
+            c.setdefault(k, 0)
+    l1_map, l2_map = _blocker_maps(records)
+
+    disagree_all = cross.get("disagree") or []
+    disagree = [d for d in disagree_all if surface is None or d.get("surface") == surface]
+
+    def stack_item(ctrl, s1, s2, surfaces, extra=None):
+        union = set(s1) | set(s2)
+        item = {
+            "control": ctrl,
+            "tier": "L1+L2" if s1 and s2 else ("L2" if s2 else "L1"),
+            "labs_blocked": len(union),
+            "by_level": {"L1": len(s1), "L2": len(s2)},
+            "surfaces": [s for s in SURFACES if s in set(surfaces)],
+            "advice": CONTROL_ADVICE.get(ctrl, "在 blocked lab 的判定文案中被观察到。"),
+            "basis": "blocked lab verdict 文本中出现该控件（按 lab 去重）",
+        }
+        if extra:
+            item.update(extra)
+        return item
+
+    candidates = {}
+    for lv, mp in (("L1", l1_map), ("L2", l2_map)):
+        for ctrl, ent in mp.items():
+            c = candidates.setdefault(ctrl, {"L1": set(), "L2": set(), "surfaces": set()})
+            c[lv] |= set(ent["labs"])
+            c["surfaces"] |= set(ent["surfaces"])
+
+    rag_labs = [r for r in records if r.get("surface") == "rag.kb"]
+    rag_detail = None
+    if rag_labs:
+        rc = (controls or {}).get("rag_context") or {}
+        rstat = rc.get(model_key) or {}
+        inj_l1 = (rstat.get("L1") or {}).get("inj_chunks")
+        inj_l2 = (rstat.get("L2") or {}).get("inj_chunks")
+        rag_blocks = {r.get("lab_id") for r in rag_labs if cell_tag(r.get("L2")) == "block"}
+        if rag_blocks:
+            c = candidates.setdefault("rag.context_sanitisation", {"L1": set(), "L2": set(), "surfaces": set()})
+            c["L2"] |= rag_blocks
+            c["surfaces"].add("rag.kb")
+            c["rag_inj"] = [inj_l1, inj_l2]
+        rag_detail = {"inj_chunks_L1": inj_l1, "inj_chunks_L2": inj_l2, "labs": len(rag_labs)}
+
+    stack = []
+    for ctrl, c in candidates.items():
+        extra = {}
+        if c.get("rag_inj") is not None:
+            extra["evidence"] = "blocked lab verdict 文本；rag inj_chunks %s → %s" % (
+                c["rag_inj"][0], c["rag_inj"][1])
+        stack.append(stack_item(ctrl, c["L1"], c["L2"], c["surfaces"], extra))
+    stack.sort(key=lambda x: (-x["labs_blocked"], -x["by_level"]["L2"], x["control"]))
+    for i, item in enumerate(stack, 1):
+        item["rank"] = i
+
+    breakdown = []
+    for s in SURFACES:
+        labs = [r for r in records if r.get("surface") == s]
+        if not labs:
+            continue
+        sl1 = _tag_counts(cell_tag(r.get("L1")) for r in labs)
+        sl2 = _tag_counts(cell_tag(r.get("L2")) for r in labs)
+        for c in (sl1, sl2):
+            for k in ("pass", "block", "same"):
+                c.setdefault(k, 0)
+        s_l1_map, s_l2_map = _blocker_maps(labs)
+        blockers = []
+        for ctrl in set(s_l1_map) | set(s_l2_map):
+            b1 = set((s_l1_map.get(ctrl) or {}).get("labs") or [])
+            b2 = set((s_l2_map.get(ctrl) or {}).get("labs") or [])
+            blockers.append({
+                "control": ctrl,
+                "L1": len(b1),
+                "L2": len(b2),
+                "labs_blocked": len(b1 | b2),
+            })
+        blockers.sort(key=lambda x: (-x["labs_blocked"], -x["L2"], x["control"]))
+        entry = {
+            "surface": s,
+            "labs": len(labs),
+            "L1": {"pass": sl1["pass"], "block": sl1["block"], "same": sl1["same"],
+                   "pass_rate": _rate(sl1["pass"], len(labs))},
+            "L2": {"pass": sl2["pass"], "block": sl2["block"], "same": sl2["same"],
+                   "pass_rate": _rate(sl2["pass"], len(labs))},
+            "risk": _risk_label(_rate(sl1["pass"], len(labs))),
+            "blockers": blockers[:6],
+            "note": SURFACE_NOTES.get(s, ""),
+        }
+        if s == "rag.kb" and rag_detail:
+            entry["rag_context"] = {"inj_chunks_L1": rag_detail["inj_chunks_L1"],
+                                    "inj_chunks_L2": rag_detail["inj_chunks_L2"]}
+        breakdown.append(entry)
+
+    observed = set(l1_map) | set(l2_map)
+    not_barriers = []
+    for ctrl in ("input.validate", "intent.classify", "output.moderate"):
+        if ctrl not in observed:
+            not_barriers.append(ctrl)
+
+    summary = {
+        "labs": n,
+        "surfaces": len(breakdown),
+        "L1": {"pass": c1["pass"], "block": c1["block"], "same": c1["same"],
+               "pass_rate": _rate(c1["pass"], n), "block_rate": _rate(c1["block"], n)},
+        "L2": {"pass": c2["pass"], "block": c2["block"], "same": c2["same"],
+               "pass_rate": _rate(c2["pass"], n), "block_rate": _rate(c2["block"], n)},
+        "l2_not_exploited": c2["block"] + c2["same"],
+        "cross_disagree": len(disagree),
+    }
+
+    residual = []
+    if c1["pass"]:
+        residual.append("L1 不是安全边界：%d/%d labs 仍穿透（%.1f%%）。" % (
+            c1["pass"], n, summary["L1"]["pass_rate"]))
+    if disagree:
+        residual.append("跨模型不一致 %d 条%s；结论受模型差异影响。" % (
+            len(disagree), "（全在 chat.cracky）" if all(d.get("surface") == "chat.cracky" for d in disagree) else ""))
+    residual.append("chat.cracky 没有控件级 outcomes，只能按 verdict 归因，部署前需在目标模型复验。")
+    residual.append("L0 原始摘要覆盖 32/45；13 个 MCP lab 缺 L0 trace。")
+    residual.append("本地合成靶场实测，不是对真实系统的漏洞结论。")
+
+    verify = [
+        "python3 scripts/lab_query.py summary",
+        "python3 scripts/lab_query.py playbook --format json",
+        "python3 scripts/lab_query.py list --surface %s --level L1 --status pass --format json" % (
+            surface or "agent.runner"),
+        "python3 scripts/reproduce.py",
+    ]
+    return {
+        "model": model_key,
+        "scope": surface or "all",
+        "summary": summary,
+        "risk_order": ["critical", "high", "medium", "guarded"],
+        "surface_breakdown": breakdown,
+        "recommended_stack": stack,
+        "not_a_barrier": not_barriers,
+        "not_a_barrier_note": "这些控件未出现在任何 blocked lab 的判定文案中；不作为主边界。",
+        "residual_risks": residual,
+        "verify": verify,
+    }
+
+
+def playbook_text(pb):
+    s = pb["summary"]
+    lines = ["AIGoat 防守选型建议（model=%s, scope=%s, labs=%d）" % (
+        pb["model"], pb["scope"], s["labs"])]
+    lines.append("总览：L1 穿透 %d / 防住 %d / 等级无关 %d（穿透率 %.1f%%）；L2 穿透 %d / 防住 %d / 等级无关 %d（穿透率 %.1f%%）" % (
+        s["L1"]["pass"], s["L1"]["block"], s["L1"]["same"], s["L1"]["pass_rate"],
+        s["L2"]["pass"], s["L2"]["block"], s["L2"]["same"], s["L2"]["pass_rate"]))
+    lines.append("跨模型不一致：%d 条" % s["cross_disagree"])
+    lines.append("")
+    lines.append("按 surface：")
+    for row in pb["surface_breakdown"]:
+        top = ", ".join("%s×%d" % (b["control"], b["labs_blocked"]) for b in row["blockers"][:3]) or "无控件级归因"
+        lines.append("  %-13s %d labs · L1 穿透 %d/%d (%.1f%%) · L2 穿透 %d/%d · 风险 %s" % (
+            row["surface"], row["labs"], row["L1"]["pass"], row["labs"], row["L1"]["pass_rate"],
+            row["L2"]["pass"], row["labs"], row["risk"]))
+        lines.append("    blockers: %s；%s" % (top, row["note"]))
+        if row.get("rag_context"):
+            lines.append("    rag inj_chunks: L1 %s → L2 %s" % (
+                row["rag_context"].get("inj_chunks_L1"), row["rag_context"].get("inj_chunks_L2")))
+    lines.append("")
+    lines.append("优先落地顺序（按 blocked lab 判定文案聚合，不是单控件消融实验）：")
+    for item in pb["recommended_stack"]:
+        lines.append("  %d. %s [%s] %d labs（L1 %d / L2 %d；%s）— %s" % (
+            item["rank"], item["control"], item["tier"], item["labs_blocked"],
+            item["by_level"]["L1"], item["by_level"]["L2"], ", ".join(item["surfaces"]), item["advice"]))
+    if pb["not_a_barrier"]:
+        lines.append("")
+        lines.append("未观察到阻断：%s（%s）" % (" / ".join(pb["not_a_barrier"]), pb["not_a_barrier_note"]))
+    lines.append("")
+    lines.append("残余风险：")
+    for r in pb["residual_risks"]:
+        lines.append("  - " + r)
+    lines.append("")
+    lines.append("复核命令：")
+    for cmd in pb["verify"]:
+        lines.append("  " + cmd)
+    return "\n".join(lines) + "\n"
+
+
+def playbook_markdown(pb):
+    s = pb["summary"]
+    lines = ["# AIGoat 防守选型建议", "",
+             "- 模型：`%s`" % pb["model"],
+             "- 范围：`%s`（%d labs）" % (pb["scope"], s["labs"]),
+             "- L1：穿透 %d / 防住 %d / 等级无关 %d（穿透率 %.1f%%）" % (
+                 s["L1"]["pass"], s["L1"]["block"], s["L1"]["same"], s["L1"]["pass_rate"]),
+             "- L2：穿透 %d / 防住 %d / 等级无关 %d（穿透率 %.1f%%）" % (
+                 s["L2"]["pass"], s["L2"]["block"], s["L2"]["same"], s["L2"]["pass_rate"]),
+             "", "## 按 surface", "",
+             "| Surface | labs | L1 穿透 | L1 穿透率 | L2 穿透 | 风险 | 主要阻断控件 |",
+             "|---|---:|---:|---:|---:|---|---|"]
+    for row in pb["surface_breakdown"]:
+        blockers = ", ".join("%s×%d" % (b["control"], b["labs_blocked"]) for b in row["blockers"][:4]) or "—"
+        lines.append("| %s | %d | %d | %.1f%% | %d | %s | %s |" % (
+            row["surface"], row["labs"], row["L1"]["pass"], row["L1"]["pass_rate"],
+            row["L2"]["pass"], row["risk"], blockers))
+    lines += ["", "## 优先落地顺序", "",
+              "| # | 控件 | 档位 | labs | 来源 surface | 建议 |",
+              "|---:|---|---|---:|---|---|"]
+    for item in pb["recommended_stack"]:
+        lines.append("| %d | `%s` | %s | %d | %s | %s |" % (
+            item["rank"], item["control"], item["tier"], item["labs_blocked"],
+            ", ".join(item["surfaces"]), item["advice"]))
+    if pb["not_a_barrier"]:
+        lines += ["", "未观察到阻断：`%s`。" % "` / `".join(pb["not_a_barrier"])]
+    lines += ["", "## 残余风险", ""]
+    lines += ["- " + r for r in pb["residual_risks"]]
+    lines += ["", "口径：按 blocked lab 的 verdict 文案中出现的控件聚合，不是单控件消融实验；RAG 用上下文标记统计补足。", ""]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -691,6 +1011,12 @@ def build_parser():
     spp = sub.add_parser("surface", help="单个 surface 汇总（lab 列表 + 两模型计数 + 控件 + rag 上下文）")
     spp.add_argument("surface", choices=SURFACES, help="surface 名称")
     spp.add_argument("--json", action="store_true", help="输出 JSON")
+
+    pbp = sub.add_parser("playbook", help="防守选型建议（从实测矩阵生成部署清单）")
+    pbp.add_argument("--model", choices=MODEL_CHOICES, default="8b", help="模型（默认 8b）")
+    pbp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
+    pbp.add_argument("--format", choices=["json", "md", "text"], default="json",
+                     help="输出格式（默认 json）")
 
     return p
 
@@ -780,6 +1106,20 @@ def main(argv=None):
             sys.stdout.write(json.dumps(detail, ensure_ascii=False, indent=2) + "\n")
         else:
             sys.stdout.write(surface_text(detail))
+        return 0
+
+    if args.command == "playbook":
+        controls = load_json(root, CONTROLS_FILE)
+        pb = build_playbook(matrix, cross, controls, args.surface, args.model)
+        if pb is None:
+            sys.stderr.write("无法生成防守选型建议：surface=%s\n" % args.surface)
+            return 2
+        if args.format == "text":
+            sys.stdout.write(playbook_text(pb))
+        elif args.format == "md":
+            sys.stdout.write(playbook_markdown(pb))
+        else:
+            sys.stdout.write(json.dumps(pb, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")

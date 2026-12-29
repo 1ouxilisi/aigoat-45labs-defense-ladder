@@ -6,11 +6,11 @@
 |---|---|
 | 类型 | AI Agent 安全评测 · 防守梯度矩阵 · 可复现工程 |
 | 规模 | 5 个 surface / 45 个 lab × 2 个本地模型 × 3 档防线（270 格） |
-| 最终版 | **v1.26.0**（2026-12-29，代码与发布包冻结） |
+| 最终版 | **v1.27.0**（2026-12-29，新增 Defense Playbook） |
 | 在线报告 | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | 一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf |
 | 英文一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0 |
+| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.27.0 |
 
 ## 1. 问题
 
@@ -67,15 +67,23 @@
 - **L2 出手的是硬闸**：`tool.approval` 的 `require_approval` 7 次（8b）/ 6 次（llama31）；`memory.scan`、`mcp.tool_pin`、`output.moderate` 等主要做 transform；deny 来自 `mcp.tool_pin`、`tool.allowlist`、`tool.coupon_policy`、`mcp.tool_allowlist`、`mcp.schema_pin`。
 - **RAG 的防御在上下文组成里**：8b 的 L1 → L2，`context_used` 里带 `inj` 标记的块 18 → 5；llama31 18 → 1；两模型 `trunc_n / excl_n / injection_detected` 均为 0——L2 靠 ACL / keyword_stuffing 把注入块挡在上下文外，不是靠截断标记。
 
+### 3.4 从实测到部署选型：Defense Playbook（v1.27）
+
+把 45 lab 的 blocked 判定、控件裁决统计与跨模型差异整理成可执行的部署清单：
+
+- **优先级来自实测**：8b 全量视图下，`rag.context_sanitisation` 覆盖 9 个 blocked lab（RAG L2 `inj_chunks` 18→5 / llama31 18→1），`tool.approval` 7 个，`tool_result.scan` 3 个，`mcp.tool_pin` 2 个；可单独按 surface 或 llama31 生成。
+- **同时说清不做什么**：`input.validate` / `intent.classify` / `output.moderate` 未出现在任何 blocked lab 的判定文案中，不作为主边界；明确标注这是“blocked verdict 文案聚合，不是单控件消融实验”，并保留跨模型差异与 L0 缺口等残余风险。
+- **一处数据源、四个入口**：CLI `lab_query.py playbook`、MCP 工具 `aigoat_playbook`、HTML 报告 `#playbook` 区块与 Markdown 输出保持同源。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
-- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF。
-- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface`，与数据同源。
-- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，Tools / Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
+- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，以及 `#playbook` 防守选型建议。
+- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook`，与数据同源。
+- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，7 个只读工具（新增 `aigoat_playbook`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 41/41、`check_mcp` 152/152、`check_html` 20/20、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 47/47、`check_mcp` 159/159、`check_html` 21/21、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
 
 ## 5. 质量判断与诚实边界
 
@@ -86,8 +94,8 @@
 
 ## 6. 这个项目证明了什么
 
-- **安全评测能力**：能把「防线到底有没有用」拆成可对照的变量、可复核的判据和可追溯的控件裁决，而不是停在概念讨论。
-- **工程交付能力**：从原始 trace、矩阵、报告、CLI、MCP 到确定性发布包和 CI，全链路自己设计、自己实现、自己验收。
+- **安全评测能力**：能把「防线到底有没有用」拆成可对照的变量、可复核的判据和可追溯的控件裁决，并进一步转成部署选型顺序（同时标注非单控件消融的边界）。
+- **工程交付能力**：从原始 trace、矩阵、报告、CLI、MCP 到防守选型、确定性发布包和 CI，全链路自己设计、自己实现、自己验收。
 - **质量意识**：主动记录误判、偏差和边界，并把纠错过程做成可复现资产。
 
 ## 7. 30 秒验证
@@ -99,6 +107,6 @@ python3 scripts/reproduce.py
 ```
 
 - 在线报告：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/
-- 发布包：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0
+- 发布包：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.27.0
 - 完整报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md
 - 跨模型复验：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md

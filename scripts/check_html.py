@@ -11,9 +11,9 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 5 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令）
-  4. 报告正文卡片：页内目录 8 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
-  5. 无未替换占位符（__DATA__ / __SVG__），内联 SVG 存在；溯源元数据指向的 data/ 文件真实存在
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 7 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议）
+  4. 报告正文卡片：页内目录 9 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
+  5. 无未替换占位符（__DATA__ / __SVG__ / __PLAYBOOK__），内联 SVG 存在；防守选型区块含 8b 基线关键内容；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -36,7 +36,7 @@ SURFACES = ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
 MODELS = ["qwen3-8b-nt-t07", "llama31-8b-q4"]
 
 REQUIRED_IDS = [
-    "chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro",
+    "chart", "takeaways", "playbook", "matrix", "cross", "controls", "deviations", "notes", "repro",
     "repro-copy", "repro-tip", "mcp-copy", "mcp-tip",
     "surface-seg", "matrix-q", "l1only", "crossonly", "crossonly-n",
     "export-csv", "copy-md", "export-tip", "matrix-count", "matrix-rows", "matrix-sort",
@@ -113,6 +113,10 @@ REQUIRED_TEXT = [
     "structuredContent",
     "aigoat_controls",
     "aigoat_surface",
+    "aigoat_playbook",
+    "lab_query.py playbook",
+    "防守选型建议（部署清单）",
+    "不是单控件消融实验",
     "lab_query.py surface",
     "aigoat://surface/{surface}",
     "aigoat://dataset/controls",
@@ -185,7 +189,8 @@ def main():
     if re.search(r"<img\b[^>]*\bsrc\s*=\s*['\"]https?:", html, re.I):
         ext.append("<img src=http>")
     check(not ext, "单文件自包含（无外链脚本 / 样式 / 资源）", ", ".join(ext))
-    check("__DATA__" not in html and "__SVG__" not in html, "占位符已全部替换（__DATA__ / __SVG__）")
+    check("__DATA__" not in html and "__SVG__" not in html and "__PLAYBOOK__" not in html,
+          "占位符已全部替换（__DATA__ / __SVG__ / __PLAYBOOK__）")
     check(html.count("<svg") >= 1 and html.count("</svg>") >= 1, "内联防守梯度 SVG 存在")
 
     # ---- 2. 内联 DATA 可解析且与 matrix/ 文件一致
@@ -239,9 +244,14 @@ def main():
     check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
 
     # ---- 3b. 页内目录 / 报告正文卡片 / 分享元信息
-    toc_targets = ["chart", "takeaways", "matrix", "cross", "controls", "deviations", "notes", "repro"]
+    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "deviations", "notes", "repro"]
     missing_toc = [t for t in toc_targets if ('href="#%s"' % t) not in html]
-    check(not missing_toc, "页内目录 8 个锚点齐全", ", ".join(missing_toc))
+    check(not missing_toc, "页内目录 9 个锚点齐全", ", ".join(missing_toc))
+    pb_start = html.find('<section class="card" id="playbook">')
+    pb_end = html.find("</section>", pb_start)
+    pb_html = html[pb_start:pb_end] if pb_start >= 0 and pb_end > pb_start else ""
+    check(pb_start >= 0 and all(k in pb_html for k in ["防守选型建议", "rag.context_sanitisation", "tool.approval", "L1 仍穿透"]),
+          "防守选型区块含 8b 基线关键内容（rag.context_sanitisation / tool.approval / L1 穿透）")
     check(html.count('data-dev-row="1"') == 10, "官方 expected 偏差表 10 行", str(html.count('data-dev-row="1"')))
     check(html.count('data-note-row="1"') == 5, "值得记住的边角表 5 行", str(html.count('data-note-row="1"')))
     has_meta = bool(re.search(r'<meta name="description" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:title" content="[^"]+"', html)) and bool(re.search(r'<meta property="og:description" content="[^"]+"', html))
