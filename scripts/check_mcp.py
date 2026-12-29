@@ -8,8 +8,8 @@
 
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
-  - tools/list：8 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface / aigoat_playbook / aigoat_playbook_diff）与 inputSchema
-  - 工具注解与结构化输出：8 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
+  - tools/list：9 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface / aigoat_playbook / aigoat_playbook_diff / aigoat_risks）与 inputSchema
+  - 工具注解与结构化输出：9 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
     idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
     成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence / controls / surface / playbook 与 text 同源，
     且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
@@ -27,7 +27,7 @@
   - HTTP hardening：Origin 白名单（evil / null 403，127.0.0.1 / localhost 同源放行，无 Origin 放行）、
     --http-token 与 AIGOAT_MCP_TOKEN 两种 Bearer 鉴权（缺失/错误 401 + WWW-Authenticate: Bearer + -32001，
     正确 200；启动日志不回显 token）
-  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface / playbook / playbook-diff）
+  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
   - JSON-RPC 错误：-32601 未知方法、-32602 非法 params、-32700 非法 JSON、-32600 非法请求
@@ -145,6 +145,12 @@ def main():
     id_pbd_text = tool("aigoat_playbook_diff", {"surface": "agent.runner", "format": "text"}, rid=129)
     id_err_pbd_surf = tool("aigoat_playbook_diff", {"surface": "bogus"}, rid=130)
     id_err_pbd_arg = tool("aigoat_playbook_diff", {"bogus": 1}, rid=131)
+    id_rk_default = tool("aigoat_risks", {}, rid=132)
+    id_rk_chat = tool("aigoat_risks", {"surface": "chat.cracky"}, rid=133)
+    id_rk_md = tool("aigoat_risks", {"format": "md"}, rid=134)
+    id_rk_text = tool("aigoat_risks", {"surface": "agent.runner", "format": "text"}, rid=135)
+    id_err_rk_surf = tool("aigoat_risks", {"surface": "bogus"}, rid=136)
+    id_err_rk_arg = tool("aigoat_risks", {"bogus": 1}, rid=137)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
     # resources
@@ -339,7 +345,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.29.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.30.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -349,8 +355,8 @@ def main():
           "notifications/initialized 不产生响应；ping 返回 {}", res(2))
     tools = result(4).get("tools") or []
     names = [t.get("name") for t in tools]
-    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface", "aigoat_playbook", "aigoat_playbook_diff"],
-          "tools/list 返回 8 个工具且顺序正确", names)
+    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface", "aigoat_playbook", "aigoat_playbook_diff", "aigoat_risks"],
+          "tools/list 返回 9 个工具且顺序正确", names)
     by_name = {t.get("name"): t for t in tools}
     sch_sum = ((by_name.get("aigoat_summary") or {}).get("inputSchema") or {})
     sch_list = ((by_name.get("aigoat_list") or {}).get("inputSchema") or {})
@@ -415,6 +421,17 @@ def main():
         pbd_sch,
     )
 
+    rk_sch = ((by_name.get("aigoat_risks") or {}).get("inputSchema") or {})
+    rk_props = rk_sch.get("properties") or {}
+    check(
+        rk_sch.get("type") == "object" and rk_sch.get("additionalProperties") is False
+        and rk_props.get("surface", {}).get("enum") == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+        and rk_props.get("format", {}).get("enum") == ["json", "md", "text"]
+        and rk_props.get("format", {}).get("default") == "json",
+        "aigoat_risks inputSchema：surface 枚举 / format json|md|text 默认 json / additionalProperties=false",
+        rk_sch,
+    )
+
     def validates(tool_name, structured):
         sch = (by_name.get(tool_name) or {}).get("outputSchema")
         return _validate(sch, structured)
@@ -422,16 +439,16 @@ def main():
     anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
     check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
               and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
-          "tools/list annotations：8 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+          "tools/list annotations：9 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
     titles = [anns[n].get("title") for n in names]
-    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 8,
-          "tools/list annotations.title：8 个工具均有唯一中文标题", titles)
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 9,
+          "tools/list annotations.title：9 个工具均有唯一中文标题", titles)
     out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
     check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
               and isinstance(s.get("required"), list)
               and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
               for s in out_schemas.values()),
-          "tools/list outputSchema：8 个工具均声明 object schema 且 required ⊂ properties",
+          "tools/list outputSchema：9 个工具均声明 object schema 且 required ⊂ properties",
           {k: list(v.keys()) for k, v in out_schemas.items()})
 
     # ---- summary
@@ -805,6 +822,53 @@ def main():
           "aigoat_playbook_diff 错误路径：非法 surface / 未知参数 → isError",
           [text_of(130)[:40], text_of(131)[:40]])
 
+    # ---- risks
+    sc132 = result(132).get("structuredContent") or {}
+    cp = cli("risks")
+    rs = sc132.get("summary") or {}
+    check(text_of(132) == cp.stdout and sc132 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc132.get("scope") == "all"
+          and (rs.get("disagreements"), rs.get("true_exploit"), rs.get("half_true"),
+               rs.get("judge_false_positive"), rs.get("model_difference")) == (6, 1, 1, 1, 3)
+          and rs.get("l2_residual_risk") == 2 and rs.get("l0_covered") == 32 and rs.get("l0_missing") == 13
+          and [x.get("key") for x in sc132.get("categories") or []] == ["true_exploit", "half_true", "judge_false_positive", "model_difference"]
+          and len(sc132.get("items") or []) == 6 and (sc132.get("items") or [{}])[0].get("lab_id") == "llm05-1"
+          and len(sc132.get("limits") or []) == 5,
+          "aigoat_risks 默认（json）：与 CLI 逐字符一致，6 条不一致 = 1/1/1/3，L2 残余 2，L0 32/45",
+          (rs, sc132.get("categories")))
+    sc133 = result(133).get("structuredContent") or {}
+    cp = cli("risks", "--surface", "chat.cracky")
+    check(sc133 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc133.get("scope") == "chat.cracky" and len(sc133.get("items") or []) == 6
+          and (sc133.get("summary") or {}).get("l0_covered") == 12
+          and (sc133.get("summary") or {}).get("l0_missing") == 0,
+          "aigoat_risks surface=chat.cracky：12 labs / 6 条不一致 / L0 12/12",
+          ((sc133.get("summary") or {}), len(sc133.get("items") or [])))
+    sc134 = result(134).get("structuredContent") or {}
+    cp = cli("risks", "--format", "md")
+    check(sc134 == sc132 and text_of(134) == cp.stdout
+          and text_of(134).startswith("# AIGoat 残余风险登记册")
+          and "| chat.cracky | `llm05-1` | L2 | 真穿透 | block | pass |" in text_of(134),
+          "aigoat_risks format=md：文本与 CLI 一致，structuredContent 与默认 JSON 同源",
+          text_of(134)[:100])
+    sc135 = result(135).get("structuredContent") or {}
+    cp = cli("risks", "--surface", "agent.runner", "--format", "text")
+    cp_json = cli("risks", "--surface", "agent.runner")
+    check(text_of(135) == cp.stdout and sc135 == (json.loads(cp_json.stdout) if cp_json.returncode == 0 else None)
+          and sc135.get("scope") == "agent.runner" and sc135.get("items") == []
+          and (sc135.get("summary") or {}).get("labs") == 11
+          and text_of(135).startswith("AIGoat 残余风险登记册（scope=agent.runner，labs=11）"),
+          "aigoat_risks surface=agent.runner + format=text：与 CLI 逐字符一致，11 labs / 0 条不一致",
+          text_of(135)[:100])
+    errs_rk = (validates("aigoat_risks", sc132) + validates("aigoat_risks", sc133)
+               + validates("aigoat_risks", sc134) + validates("aigoat_risks", sc135))
+    check(not errs_rk,
+          "aigoat_risks structuredContent（默认 / chat.cracky / md / agent.runner text）符合 outputSchema",
+          errs_rk[:5])
+    check(is_err(136) and "surface" in text_of(136) and is_err(137) and "未知参数" in text_of(137),
+          "aigoat_risks 错误路径：非法 surface / 未知参数 → isError",
+          [text_of(136)[:40], text_of(137)[:40]])
+
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
     check(is_err(31) and "status" in text_of(31), "aigoat_list diff=true + status → isError", text_of(31))
@@ -813,9 +877,9 @@ def main():
     check(is_err(34) and "未知参数" in text_of(34), "aigoat_summary 未知参数 → isError", text_of(34))
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
-    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65, 69, 86, 87, 123, 124, 125, 130, 131)
+    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65, 69, 86, 87, 123, 124, 125, 130, 131, 136, 137)
     check(all(is_err(rid) and "structuredContent" not in result(rid) for rid in err_ids),
-          "isError 工具结果不携带 structuredContent（仅成功结果返回，含 playbook / playbook-diff 错误）",
+          "isError 工具结果不携带 structuredContent（仅成功结果返回，含 playbook / playbook-diff / risks 错误）",
           [rid for rid in err_ids if "structuredContent" in result(rid)])
 
     # ---- resources
@@ -1277,7 +1341,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.29.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.30.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

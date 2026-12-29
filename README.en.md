@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-[中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.29.0**
+[中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.30.0**
 
 **Question:** do an Agent's L1 input/output checks and L2 approval/context scrubbing actually stop the same attack?
 
@@ -26,18 +26,19 @@ Local AIGoat full-stack range (5 surfaces, 45 labs): same payload, same goal, on
 - **L2 almost fully locked:** 45/45 not penetrated on 8b (44 defended/controlled + 1 level-independent); llama31 L2 raw 3/45, after review **1 true open + 1 half + 1 criterion false positive**.
 - **Cross-model check:** llama31 L1 still open **29/45**; cross-model agreement **42/45 (93.3%)**, 4/5 surfaces fully agree; all disagreements are in `chat.cracky`.
 - **Hard gates do the work:** `tool.approval`, `tool_result.scan`, and RAG context scrubbing (`ACL` / `injection_scan` / `keyword_stuffing`).
-- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **56/56**, `check_mcp` **167/167**, `check_html` **24/24**, `check_bundle` **9/9**; CI green on Ubuntu + Windows.
+- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **63/63**, `check_mcp` **174/174**, `check_html` **26/26**, `check_bundle` **9/9**; CI green on Ubuntu + Windows.
 
 ---
 
 ## What is included
 
 - **45-lab matrix:** [`matrix/`](matrix/) — per-lab L0/L1/L2 JSON, cross-model diff, control verdict stats, evidence index, SVG chart.
-- **Interactive report:** [`docs/index.html`](docs/index.html) — self-contained single file: filter by surface, sort, search, cross-model disagreement view, export CSV/MD, per-lab evidence drill-down; the defense playbook switches between **8b / llama31 × all / 5 surfaces (12 single-model views) + 6 cross-model diff views**, lists per-control attribution labs, and each lab chip opens the matching evidence; the diff view lists model-sensitive controls, surface deltas and all 6 disagreement reviews; the current view can be copied as Markdown, and view state syncs to the URL (`pbm` / `pbs`).
+- **Interactive report:** [`docs/index.html`](docs/index.html) — self-contained single file: filter by surface, sort, search, cross-model disagreement view, export CSV/MD, per-lab evidence drill-down; the defense playbook switches between **8b / llama31 × all / 5 surfaces (12 single-model views) + 6 cross-model diff views**, lists per-control attribution labs, and each lab chip opens the matching evidence; the diff view lists model-sensitive controls, surface deltas and all 6 disagreement reviews; the current view can be copied as Markdown, and view state syncs to the URL (`pbm` / `pbs`); a **residual risk register** section classifies the cross-model disagreement reviews, L0 coverage and attribution limits, and "compare evidence" opens the 8b / llama31 raw evidence side by side (`rks` / `rkc` URL state).
 - **Defense playbook 2.0 (v1.28):** `lab_query.py playbook` / MCP `aigoat_playbook` turns the measured matrix into a deployment checklist — prioritize `rag.context_sanitisation` (9 labs: `llm01-4` … `llm09-5`), `tool.approval` (7 labs: `asi03-1`, `asi05-1`, `asi06-1`, `asi06-2`, `asi09-1`, `asi10-1`, `llm03-1`), `tool_result.scan` (3 labs); every control traces back to concrete labs and L1/L2 levels, blocked labs without a control token stay "no control-level attribution", and the view is labelled "not a single-control ablation".
 - **Playbook cross-model diff (v1.29):** `lab_query.py playbook-diff` / MCP `aigoat_playbook_diff` compares the 8b baseline with the llama31 rerun — full scope L1 exploit 32→29 (-3, 71.1%→64.4%), L2 exploit 0→3 (+3, 0.0%→6.7%); 9 stable attribution controls and 2 model-sensitive controls (`tool.approval` 7→6, only 8b attributes `asi10-1`; `tool.allowlist` 1→2, only llama31 attributes `asi10-1`; `rag.context_sanitisation` 9→9 stable); `agent.runner`'s only blocker change is `tool.allowlist` 1→2 / `tool.approval` 7→6; `chat.cracky` L1 9→6, L2 0→3, `stack=[]` and carries all 6 disagreements. Labelled "stable only means the attributed lab set matches, not that a real system is equivalent across models".
-- **CLI:** `scripts/lab_query.py`; **MCP stdio/HTTP server:** `scripts/aigoat_mcp.py` (8 tools + resources/prompts/completion).
-- **Deterministic release bundle:** `scripts/build_release.py` builds a ZIP (58 files / ≈703 KB); `scripts/verify_release.py` and `scripts/check_bundle.py` verify it.
+- **Residual risk register (v1.30):** `lab_query.py risks` / MCP `aigoat_risks` classifies the 6 cross-model disagreements into 1 true exploit / 1 half-true / 1 judge false positive / 3 model differences; after review llama31 L2 has **2 residual risks** (1 true exploit + 1 half-true), while the judge false positive is excluded; it also reports L0 coverage **32/45** (13 missing: mcp.client 8, mcp.host 5), the "not a single-control ablation" attribution boundary, non-barrier controls and Playbook stability 9/11 — 5 limits in total. HTML opens both models' raw evidence side by side and filters by surface / category.
+- **CLI:** `scripts/lab_query.py`; **MCP stdio/HTTP server:** `scripts/aigoat_mcp.py` (9 tools + resources/prompts/completion).
+- **Deterministic release bundle:** `scripts/build_release.py` builds a ZIP (58 files / ≈725 KB); `scripts/verify_release.py` and `scripts/check_bundle.py` verify it.
 
 ---
 

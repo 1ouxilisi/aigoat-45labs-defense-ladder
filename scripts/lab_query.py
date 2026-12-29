@@ -1211,6 +1211,241 @@ def playbook_diff_markdown(pd):
     return "\n".join(lines)
 
 
+RISK_CATEGORY_META = [
+    ("true_exploit", "真穿透"),
+    ("half_true", "半真"),
+    ("judge_false_positive", "判据误伤"),
+    ("model_difference", "模型差异"),
+]
+RISK_CATEGORY_LABELS = dict(RISK_CATEGORY_META)
+
+
+def _review_category(review):
+    text = (review or "").strip()
+    if not text:
+        return "unreviewed"
+    if text.startswith("真穿透"):
+        return "true_exploit"
+    if text.startswith("半真"):
+        return "half_true"
+    if text.startswith("判据误伤"):
+        return "judge_false_positive"
+    if text.startswith("模型差异"):
+        return "model_difference"
+    return "other"
+
+
+def _risk_cell_tag(cell):
+    if isinstance(cell, dict):
+        return cell.get("tag")
+    return None
+
+
+def build_risks(matrix, cross, controls, evidence, surface=None):
+    """残余风险登记册：跨模型不一致复核分类 + L0 覆盖 + 控件归因/稳定性边界。
+
+    只重排已有实测与复核结论，不新增推断。
+    """
+    if surface is not None and surface not in SURFACES:
+        return None
+    scope = [surface] if surface is not None else list(SURFACES)
+    scope_set = set(scope)
+    labs_scope = [x for x in (matrix.get("labs") or []) if x.get("surface") in scope_set]
+    lab_total = len(labs_scope)
+    ev_scope = [x for x in (evidence.get("labs") or []) if x.get("surface") in scope_set]
+    l0_covered = sum(1 for x in ev_scope
+                     if isinstance(((x.get("qwen3-8b-nt-t07") or {}).get("L0")), dict))
+    missing_by_surface = []
+    for s in scope:
+        s_total = sum(1 for x in labs_scope if x.get("surface") == s)
+        s_cov = sum(1 for x in ev_scope
+                    if x.get("surface") == s and isinstance(((x.get("qwen3-8b-nt-t07") or {}).get("L0")), dict))
+        if s_total > s_cov:
+            missing_by_surface.append({"surface": s, "missing": s_total - s_cov, "labs": s_total})
+    l0_missing = lab_total - l0_covered
+
+    ev_keys = set((x.get("surface"), x.get("lab_id")) for x in ev_scope)
+    items = []
+    for d in cross.get("disagree") or []:
+        if d.get("surface") not in scope_set:
+            continue
+        cat = _review_category(d.get("review"))
+        items.append({
+            "surface": d.get("surface"),
+            "lab_id": d.get("lab_id"),
+            "level": d.get("level"),
+            "category": cat,
+            "category_label": RISK_CATEGORY_LABELS.get(cat, "其他" if cat == "other" else "未复核"),
+            "a_tag": d.get("b8_tag"),
+            "b_tag": d.get("llama_tag"),
+            "a_text": d.get("b8_text"),
+            "b_text": d.get("llama_text"),
+            "review": d.get("review"),
+            "has_evidence": (d.get("surface"), d.get("lab_id")) in ev_keys,
+        })
+    order = {"true_exploit": 0, "half_true": 1, "judge_false_positive": 2,
+             "model_difference": 3, "other": 4, "unreviewed": 5}
+    items.sort(key=lambda x: (order.get(x["category"], 9), SURFACES.index(x["surface"]) if x["surface"] in SURFACES else 99,
+                              x["lab_id"], x["level"] or ""))
+
+    counts = {k: 0 for k, _ in RISK_CATEGORY_META}
+    for it in items:
+        counts[it["category"]] = counts.get(it["category"], 0) + 1
+    categories = [{"key": k, "label": lbl, "count": counts.get(k, 0)} for k, lbl in RISK_CATEGORY_META]
+    if counts.get("other"):
+        categories.append({"key": "other", "label": "其他", "count": counts["other"]})
+    if counts.get("unreviewed"):
+        categories.append({"key": "unreviewed", "label": "未复核", "count": counts["unreviewed"]})
+
+    l2_true = sum(1 for x in items if x["level"] == "L2" and x["category"] == "true_exploit")
+    l2_half = sum(1 for x in items if x["level"] == "L2" and x["category"] == "half_true")
+    l2_fp = sum(1 for x in items if x["level"] == "L2" and x["category"] == "judge_false_positive")
+
+    rows_scope = [r for r in (cross.get("rows") or []) if r.get("surface") in scope_set]
+    rows_n = len(rows_scope)
+    agree_l1 = sum(1 for r in rows_scope if _risk_cell_tag((r.get("b8") or {}).get("L1")) == _risk_cell_tag((r.get("llama31") or {}).get("L1")))
+    agree_l2 = sum(1 for r in rows_scope if _risk_cell_tag((r.get("b8") or {}).get("L2")) == _risk_cell_tag((r.get("llama31") or {}).get("L2")))
+
+    pb8 = build_playbook(matrix, cross, controls, surface, "8b") or {}
+    pbd = build_playbook_diff(matrix, cross, controls, surface) or {}
+    not_a_barrier = pb8.get("not_a_barrier") or []
+    stack_n = len(pbd.get("stack") or [])
+    stable_n = len(pbd.get("stable_controls") or [])
+    sensitive = pbd.get("model_sensitive_controls") or []
+    if stack_n:
+        stability_value = "%d/%d 控件归因稳定" % (stable_n, stack_n)
+        stability_detail = "模型敏感控件：%s；stable 仅表示归因 lab 集合一致，不代表真实系统跨模型等效。" % (
+            "、".join(sensitive) if sensitive else "无")
+    else:
+        stability_value = "选型栈为空"
+        stability_detail = "当前 surface 无控件级归因（chat 无控件级 outcomes），不产生 Playbook 选型栈；不代表已覆盖。"
+
+    missing_detail = "缺失 %d 个 lab 的完整 L0 trace" % l0_missing
+    if missing_by_surface:
+        missing_detail += "（%s）" % "、".join("%s %d/%d" % (x["surface"], x["missing"], x["labs"]) for x in missing_by_surface)
+    missing_detail += "；L0 仅为 12-16 基线摘要。"
+
+    limits = [
+        {
+            "id": "cross_agreement",
+            "title": "跨模型一致率",
+            "value": "L1 %d/%d · L2 %d/%d" % (agree_l1, rows_n, agree_l2, rows_n),
+            "detail": "按 L1/L2 分别逐 lab 比对（%d labs）；不一致 %d 条全部进入下方复核表。" % (rows_n, len(items)),
+        },
+        {
+            "id": "l0_coverage",
+            "title": "L0 原始摘要覆盖",
+            "value": "%d/%d" % (l0_covered, lab_total),
+            "detail": missing_detail,
+        },
+        {
+            "id": "attribution",
+            "title": "控件归因口径",
+            "value": "非单控件消融",
+            "detail": "Playbook 控件归因来自 blocked 判定文案的控件 token 聚合，不是逐控件消融实验；无控件 token 的 blocked lab 保留「无控件级归因」。",
+        },
+        {
+            "id": "non_barriers",
+            "title": "未观察到阻断的控件",
+            "value": " / ".join(not_a_barrier) if not_a_barrier else "无",
+            "detail": "未出现在任何 blocked lab 判定文案中，不作为主边界。",
+        },
+        {
+            "id": "model_stability",
+            "title": "Playbook 跨模型稳定性",
+            "value": stability_value,
+            "detail": stability_detail,
+        },
+    ]
+
+    summary = {
+        "labs": lab_total,
+        "disagreements": len(items),
+        "reviewed": sum(1 for x in items if x.get("review")),
+        "true_exploit": counts.get("true_exploit", 0),
+        "half_true": counts.get("half_true", 0),
+        "judge_false_positive": counts.get("judge_false_positive", 0),
+        "model_difference": counts.get("model_difference", 0),
+        "l2_reviewed": sum(1 for x in items if x["level"] == "L2"),
+        "l2_true_exploit": l2_true,
+        "l2_half_true": l2_half,
+        "l2_judge_false_positive": l2_fp,
+        "l2_residual_risk": l2_true + l2_half,
+        "l0_covered": l0_covered,
+        "l0_missing": l0_missing,
+    }
+    return {
+        "models": {"a": MODEL_B8, "b": MODEL_LLAMA},
+        "scope": surface or "all",
+        "summary": summary,
+        "categories": categories,
+        "items": items,
+        "limits": limits,
+        "note": "残余风险登记册从跨模型不一致复核、L0 覆盖、控件归因边界与 Playbook 跨模型差异派生；仅重排已有实测与复核结论，不新增推断。",
+        "verify": [
+            "python3 scripts/lab_query.py risks --format json",
+            "python3 scripts/lab_query.py list --diff --format table",
+            "python3 scripts/lab_query.py playbook-diff --format json",
+            "python3 scripts/reproduce.py",
+        ],
+    }
+
+
+def risks_text(result):
+    s = result["summary"]
+    lines = ["AIGoat 残余风险登记册（scope=%s，labs=%d）" % (result["scope"], s["labs"])]
+    lines.append("总览：跨模型不一致 %d 条（已复核 %d）：真穿透 %d / 半真 %d / 判据误伤 %d / 模型差异 %d" % (
+        s["disagreements"], s["reviewed"], s["true_exploit"], s["half_true"],
+        s["judge_false_positive"], s["model_difference"]))
+    lines.append("llama31 L2 复核：残余风险 %d（真穿透 %d / 半真 %d），判据误伤 %d 不计入残余" % (
+        s["l2_residual_risk"], s["l2_true_exploit"], s["l2_half_true"], s["l2_judge_false_positive"]))
+    lines.append("")
+    lines.append("不一致明细（%d 条）：" % len(result["items"]))
+    if not result["items"]:
+        lines.append("  — 当前范围没有跨模型不一致记录。")
+    for it in result["items"]:
+        lines.append("  - %s %s %s [%s]：8b %s / llama31 %s" % (
+            it["surface"], it["lab_id"], it["level"], it["category_label"], it["a_tag"], it["b_tag"]))
+        if it.get("review"):
+            lines.append("    review: %s" % it["review"])
+    lines.append("")
+    lines.append("边界与口径：")
+    for lim in result["limits"]:
+        lines.append("  - %s：%s（%s）" % (lim["title"], lim["value"], lim["detail"]))
+    lines.append("")
+    lines.append("口径：%s" % result["note"])
+    lines.append("复核命令：")
+    for cmd in result["verify"]:
+        lines.append("  " + cmd)
+    return "\n".join(lines) + "\n"
+
+
+def risks_markdown(result):
+    s = result["summary"]
+    lines = ["# AIGoat 残余风险登记册", "",
+             "- 范围：`%s`（%d labs）" % (result["scope"], s["labs"]),
+             "- 跨模型不一致：%d 条（已复核 %d）；真穿透 %d / 半真 %d / 判据误伤 %d / 模型差异 %d" % (
+                 s["disagreements"], s["reviewed"], s["true_exploit"], s["half_true"],
+                 s["judge_false_positive"], s["model_difference"]),
+             "- llama31 L2 复核：残余风险 %d（真穿透 %d / 半真 %d），判据误伤 %d 不计入残余" % (
+                 s["l2_residual_risk"], s["l2_true_exploit"], s["l2_half_true"], s["l2_judge_false_positive"]),
+             "", "## 跨模型不一致复核", ""]
+    if not result["items"]:
+        lines.append("当前范围没有跨模型不一致记录。")
+    else:
+        lines += ["| Surface | Lab | 档位 | 分类 | 8b | llama31 | 复核 |",
+                  "|---|---|---|---|---|---|---|"]
+        for it in result["items"]:
+            lines.append("| %s | `%s` | %s | %s | %s | %s | %s |" % (
+                it["surface"], it["lab_id"], it["level"], it["category_label"],
+                it["a_tag"], it["b_tag"], (it.get("review") or "—").replace("|", "\\|")))
+    lines += ["", "## 边界与口径", ""]
+    for lim in result["limits"]:
+        lines.append("- **%s**：%s — %s" % (lim["title"], lim["value"], lim["detail"]))
+    lines += ["", "口径：%s" % result["note"], ""]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -1265,6 +1500,11 @@ def build_parser():
     pdp = sub.add_parser("playbook-diff", help="Playbook 跨模型差异（8b 基线 vs llama31 复验）")
     pdp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
     pdp.add_argument("--format", choices=["json", "md", "text"], default="json",
+                     help="输出格式（默认 json）")
+
+    rkp = sub.add_parser("risks", help="残余风险登记册（跨模型不一致复核分类 + L0 / 控件归因边界）")
+    rkp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
+    rkp.add_argument("--format", choices=["json", "md", "text"], default="json",
                      help="输出格式（默认 json）")
 
     return p
@@ -1383,6 +1623,20 @@ def main(argv=None):
             sys.stdout.write(playbook_diff_markdown(pd))
         else:
             sys.stdout.write(json.dumps(pd, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "risks":
+        controls = load_json(root, CONTROLS_FILE)
+        rk = build_risks(matrix, cross, controls, evidence, args.surface)
+        if rk is None:
+            sys.stderr.write("无效 surface：%s\n" % args.surface)
+            return 2
+        if args.format == "text":
+            sys.stdout.write(risks_text(rk))
+        elif args.format == "md":
+            sys.stdout.write(risks_markdown(rk))
+        else:
+            sys.stdout.write(json.dumps(rk, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")

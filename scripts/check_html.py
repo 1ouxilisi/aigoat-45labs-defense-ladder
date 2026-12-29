@@ -11,11 +11,12 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 8 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议）
-  4. 报告正文卡片：页内目录 9 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 9 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议 / 残余风险登记册与双模型证据对照）
+  4. 报告正文卡片：页内目录 10 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__ / __PLAYBOOK__），内联 SVG 存在；防守选型区块含 8b 基线关键内容、
-     模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源、6 份 playbook_diff 与 lab_query.build_playbook_diff 同源；
-     跨模型差异视图 / 复制 Markdown / URL 参数；溯源元数据指向的 data/ 文件真实存在
+     模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源、6 份 playbook_diff 与 lab_query.build_playbook_diff 同源、
+     6 份 risks 与 lab_query.build_risks 同源；跨模型差异视图 / 复制 Markdown / URL 参数；残余风险区块与双模型证据对照弹窗；
+     溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -48,6 +49,8 @@ REQUIRED_IDS = [
     "ev-modal", "ev-title", "ev-sub", "ev-close", "ev-model-seg", "ev-level-seg",
     "ev-link", "ev-copy-json", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
     "pb-model-seg", "pb-surface-seg", "pb-count", "pb-body", "pb-copy-md", "pb-tip",
+    "risks", "risk-scope-seg", "risk-cat-seg", "risk-count", "risk-summary", "risk-body", "risk-limits",
+    "cmp-modal", "cmp-title", "cmp-sub", "cmp-body", "cmp-close",
 ]
 
 REQUIRED_CODE = [
@@ -76,10 +79,17 @@ REQUIRED_CODE = [
     "function currentPlaybookMarkdown(",
     "DATA.playbooks",
     "DATA.playbook_diff",
+    "DATA.risks",
     "data-pb-lab",
+    "function renderRisks(",
+    "function openRiskCompare(",
+    "function renderEvidencePane(",
+    "function closeRiskCompare(",
     'pbState.model !== "8b"',
     'pbm',
     'pbs',
+    'p.set("rks"',
+    'p.set("rkc"',
 ]
 
 REQUIRED_TEXT = [
@@ -152,8 +162,16 @@ REQUIRED_TEXT = [
     "llama31-8b-q4",
     "跨模型差异",
     "复制当前视图 Markdown",
-    "8 个只读工具",
+    "9 个只读工具",
     "aigoat_playbook_diff",
+    "aigoat_risks",
+    "残余风险登记册",
+    "对照证据",
+    "真穿透",
+    "判据误伤",
+    "模型差异",
+    "边界与口径（5 项）",
+    "非单控件消融",
 ]
 
 
@@ -278,6 +296,16 @@ def main():
                       and exd["summary"]["cross_disagree"] == 6
                       and exc["stack"] == [])
             check(pbd_ok, "内联 6 份 playbook_diff 与 lab_query.build_playbook_diff 同源（all 敏感控件 2 / chat 6 条不一致 / stack=[]）")
+            risks = data.get("risks") or {}
+            exr = lq.build_risks(matrix, cross, controls, index, None)
+            excr = lq.build_risks(matrix, cross, controls, index, "chat.cracky")
+            risks_ok = (sorted(risks.keys()) == sorted(["all"] + SURFACES) and len(risks) == 6
+                        and risks.get("all") == exr and risks.get("chat.cracky") == excr
+                        and exr["summary"]["disagreements"] == 6
+                        and exr["summary"]["l2_residual_risk"] == 2
+                        and exr["summary"]["l0_covered"] == 32
+                        and len(exr["items"]) == 6 and len(exr["limits"]) == 5)
+            check(risks_ok, "内联 6 份 risks 与 lab_query.build_risks 同源（6 条不一致 / L2 残余 2 / L0 32/45 / 5 条边界）")
         except Exception as e:  # noqa
             check(False, "内联 12 份 playbook 与 lab_query.build_playbook 同源", repr(e))
 
@@ -290,9 +318,9 @@ def main():
     check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
 
     # ---- 3b. 页内目录 / 报告正文卡片 / 分享元信息
-    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "deviations", "notes", "repro"]
+    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "risks", "deviations", "notes", "repro"]
     missing_toc = [t for t in toc_targets if ('href="#%s"' % t) not in html]
-    check(not missing_toc, "页内目录 9 个锚点齐全", ", ".join(missing_toc))
+    check(not missing_toc, "页内目录 10 个锚点齐全", ", ".join(missing_toc))
     pb_start = html.find('<section class="card" id="playbook">')
     pb_end = html.find("</section>", pb_start)
     pb_html = html[pb_start:pb_end] if pb_start >= 0 and pb_end > pb_start else ""
@@ -301,6 +329,14 @@ def main():
           and 'class="link-btn pb-lab"' in pb_html and "pb-model-seg" in pb_html
           and 'data-pb-model="diff"' in pb_html and 'id="pb-copy-md"' in pb_html,
           "防守选型区块含 8b 基线关键内容 + 模型/surface 切换器 + lab 证据按钮")
+    rk_start = html.find('<section class="card" id="risks">')
+    rk_end = html.find("</section>", rk_start)
+    rk_html = html[rk_start:rk_end] if rk_start >= 0 and rk_end > rk_start else ""
+    check(rk_start >= 0 and all(k in rk_html for k in ["残余风险登记册", "risk-scope-seg", "risk-cat-seg", "risk-summary", "risk-body", "risk-limits", "对照证据"])
+          and 'data-risk-scope="chat.cracky"' in rk_html and 'id="cmp-modal"' in html
+          and 'id="cmp-title"' in html and 'id="cmp-close"' in html
+          and 'data-risk-cmp' in html and 'cmp-pane' in html,
+          "残余风险区块含范围/分类筛选 + 边界卡片 + 双模型证据对照弹窗标记")
     check(all(k in html for k in ['data-pb-model="diff"', 'id="pb-copy-md"', "function renderPlaybookDiff(",
                                      "function currentPlaybookMarkdown(", "DATA.playbook_diff", 'p.set("pbm"', 'p.set("pbs"'])
           and "跨模型不一致明细" in html and "仅 llama31" in html and "已复制当前视图 Markdown" in html,

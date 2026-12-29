@@ -23,7 +23,7 @@
   completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
-工具（8 个，均为只读）：
+工具（9 个，均为只读）：
   aigoat_summary   总览统计（45 lab / 5 surface / 两模型 L1·L2 / 6 条跨模型不一致 / L0 覆盖）
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
@@ -32,6 +32,7 @@
   aigoat_surface   单 surface 汇总（lab 列表、两模型 L1/L2 计数、跨模型不一致、by_surface 控件、rag.kb 上下文；json|text）
   aigoat_playbook  防守选型建议（按实测矩阵生成部署清单；可选 surface / model，json|md|text）
   aigoat_playbook_diff  防守选型跨模型差异（8b 基线 vs llama31；可选 surface，json|md|text）
+  aigoat_risks     残余风险登记册（跨模型不一致复核分类 + L0 覆盖 + 控件归因边界；可选 surface，json|md|text）
   每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
   openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
   （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
@@ -82,7 +83,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.29.0"
+SERVER_VERSION = "1.30.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -309,6 +310,64 @@ PLAYBOOK_DIFF_OUTPUT_SCHEMA = {
                  "surface_delta", "disagreements", "note", "verify"],
 }
 
+RISKS_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "models": {"type": "object"},
+        "scope": {"type": "string"},
+        "summary": {"type": "object"},
+        "categories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "label": {"type": "string"},
+                    "count": {"type": "integer"},
+                },
+                "required": ["key", "label", "count"],
+            },
+        },
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "surface": {"type": "string"},
+                    "lab_id": {"type": "string"},
+                    "level": {"type": "string"},
+                    "category": {"type": "string"},
+                    "category_label": {"type": "string"},
+                    "a_tag": {"type": "string"},
+                    "b_tag": {"type": "string"},
+                    "a_text": {"type": "string"},
+                    "b_text": {"type": "string"},
+                    "review": {"type": "string"},
+                    "has_evidence": {"type": "boolean"},
+                },
+                "required": ["surface", "lab_id", "level", "category", "category_label",
+                             "a_tag", "b_tag", "a_text", "b_text", "review", "has_evidence"],
+            },
+        },
+        "limits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "value": {"type": "string"},
+                    "detail": {"type": "string"},
+                },
+                "required": ["id", "title", "value", "detail"],
+            },
+        },
+        "note": {"type": "string"},
+        "verify": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["models", "scope", "summary", "categories", "items", "limits", "note", "verify"],
+}
+
 TOOLS = [
     {
         "name": "aigoat_summary",
@@ -483,6 +542,26 @@ TOOLS = [
         },
         "outputSchema": PLAYBOOK_DIFF_OUTPUT_SCHEMA,
     },
+    {
+        "name": "aigoat_risks",
+        "description": "残余风险登记册：跨模型不一致复核分类（真穿透 / 半真 / 判据误伤 / 模型差异）、llama31 L2 残余风险计数，以及 L0 覆盖、控件归因口径、未阻断控件与 Playbook 跨模型稳定性边界；可选 surface 过滤，支持 json / md / text。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "surface": {"type": "string", "enum": list(lq.SURFACES),
+                            "description": "只聚焦某个 surface（可选；默认全部）"},
+                "format": {"type": "string", "enum": ["json", "md", "text"], "default": "json",
+                           "description": "输出格式（默认 json）"},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "AIGoat 残余风险登记册",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": RISKS_OUTPUT_SCHEMA,
+    },
 ]
 
 ALLOWED_ARGS = {
@@ -494,6 +573,7 @@ ALLOWED_ARGS = {
     "aigoat_surface": {"surface", "format"},
     "aigoat_playbook": {"surface", "model", "format"},
     "aigoat_playbook_diff": {"surface", "format"},
+    "aigoat_risks": {"surface", "format"},
 }
 
 RESOURCES = [
@@ -905,6 +985,30 @@ def call_playbook_diff(args, data):
     return tool_ok(json.dumps(pd, ensure_ascii=False, indent=2) + "\n", pd)
 
 
+def call_risks(args, data):
+    err = _check_args("aigoat_risks", args)
+    if err:
+        return tool_error(err)
+    try:
+        surface = _enum_arg(args, "surface", lq.SURFACES)
+        fmt = _enum_arg(args, "format", ["json", "md", "text"], "json")
+    except ValueError as e:
+        return tool_error(str(e))
+    matrix, cross, evidence = data[:3]
+    extras = data[3] if len(data) > 3 else {}
+    controls = extras.get("controls")
+    if not controls:
+        return tool_error("当前仓库缺少控件裁决统计文件：matrix/%s" % CONTROLS_FILE)
+    rk = lq.build_risks(matrix, cross, controls, evidence, surface)
+    if rk is None:
+        return tool_error("无法生成残余风险登记册：surface=%s" % surface)
+    if fmt == "text":
+        return tool_ok(lq.risks_text(rk), rk)
+    if fmt == "md":
+        return tool_ok(lq.risks_markdown(rk), rk)
+    return tool_ok(json.dumps(rk, ensure_ascii=False, indent=2) + "\n", rk)
+
+
 CALLERS = {
     "aigoat_summary": call_summary,
     "aigoat_list": call_list,
@@ -914,6 +1018,7 @@ CALLERS = {
     "aigoat_surface": call_surface,
     "aigoat_playbook": call_playbook,
     "aigoat_playbook_diff": call_playbook_diff,
+    "aigoat_risks": call_risks,
 }
 
 PROMPTS = [
@@ -1318,7 +1423,7 @@ def handle_message(msg, data):
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
                             "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface 下钻；"
-                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险），需要对比两模型归因差异时调用 aigoat_playbook_diff；"
+                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险），需要对比两模型归因差异时调用 aigoat_playbook_diff，需要跨模型不一致复核分类与边界清单时调用 aigoat_risks；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|controls|evidence-index、"
                             "aigoat://report/defense-ladder|crossmodel|mcp09-1-correction、aigoat://overview/defense-ladder、"
                             "aigoat://chart/defense-ladder、aigoat://lab/{lab_id} 与 aigoat://surface/{surface}，"
