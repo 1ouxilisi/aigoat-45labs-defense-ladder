@@ -121,6 +121,13 @@ aigoat-ladder regression "$OUT/scan.json" \
   --out "$OUT/gate.json"
 ```
 
+门禁失败排查顺序（LLM 防线采样波动）：
+
+1. 先用同一目标快照单点复测 2–3 次：`aigoat-ladder scan --url ... --surface <surface> --lab <lab> --levels <level> --out reports/retest-<key>`（例如 `--surface rag.kb --lab llm01-4 --levels 1`）。
+2. 若单点复测在 `BLOCKED` / `VULNERABLE` 间翻转，记录为模型采样/靶场波动并保留两次报告；不要把 `--max-regressions` 调大来静默通过。
+3. 若单点复测稳定复现 `VULNERABLE`，按真实回归处理：先修靶场/提示词/防线配置，再决定是否更新基线，并在基线文件外记录变更原因。
+4. 若目标支持，CI 固定模型版本、seed 与温度；`ERROR` 始终按执行错误处理，不能用回归容差掩盖。
+
 建议：
 
 - 保留 `$OUT/` 下全部 `scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / checkpoint.json / gate.json`，报告按敏感等级控制留存。
