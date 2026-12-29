@@ -2,11 +2,25 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-> English version: [README.en.md](README.en.md) ｜ 更新记录：[CHANGELOG.md](CHANGELOG.md) ｜ **交互式网页版**：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ （离线单文件 [docs/index.html](docs/index.html)；含核心结论 / 官方偏差 10 条 / 边角·方法坑·诚实边界 / 复跑指南，支持逐 lab 证据下钻 + 溯源复现 + 命令行查询 + MCP 工具 + 可分享筛选 URL / 打印导出 PDF）
+> English version: [README.en.md](README.en.md) ｜ **Case Study**: [CASE-STUDY.md](CASE-STUDY.md) ｜ 更新记录：[CHANGELOG.md](CHANGELOG.md) ｜ **交互式网页版**：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ ｜ 离线单文件：[docs/index.html](docs/index.html) ｜ **最终版：v1.26.0**
 
-**一句话**：在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，把 killchain-1 的「同一攻击 × 多姿态」方法推广成 **45 行防守梯度矩阵**：同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，看每一档到底挡不挡得住。
+## 首屏摘要
 
-> 本地模拟靶场（`qwen3-8b-nt-t07:latest`，跨模型复验 `llama31-8b-q4:latest`），不是对真实系统的漏洞结论。
+**问题**：Agent 的 L1 输入/输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
+
+**做了什么**：在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，做成 **45 行防守梯度矩阵**；再用第二个本地模型把 45 个 lab 整跑一遍，逐格对照（45 lab × 2 模型 × 3 档 = 270 格）。
+
+**关键结果（8b 基线 / llama31 跨模型复验）**
+- **L1 ≈ 一层纸**：8b 的 45 个 lab 里 **32 个照旧穿透（71%）**，只有硬拒绝能挡；llama31 L1 29/45 穿透。
+- **L2 几乎全锁**：8b L2 **0/45 穿透**（45/45 未穿透：44 防住/受控 + 1 等级无关）；llama31 L2 原始判分 3/45，复核后 1 真穿透 + 1 半真 + 1 判据误伤。
+- **跨模型一致率 42/45（93.3%）**：4/5 surface 逐 lab 满一致，6 条不一致全在 `chat.cracky`。
+- **真正救场的是硬闸**：`tool.approval`（审批）、`tool_result.scan`（工具结果擦除）、RAG 上下文清洗（ACL / injection_scan / keyword_stuffing）。
+
+**交付与可复现**：45 lab 矩阵、逐 lab 证据索引、交互式 HTML 报告、CLI（`lab_query.py`）+ MCP 服务、确定性离线发布包（56 files / 398,912 bytes）；`reproduce.py` **17/17**、`check_mcp` 152/152、`check_bundle` 9/9；GitHub Actions 双平台绿。
+
+**入口**：[Case Study](CASE-STUDY.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Release v1.26.0](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0) ｜ 30 秒自检：`python3 scripts/reproduce.py`
+
+> 本地模拟靶场（`qwen3-8b-nt-t07:latest`；跨模型 `llama31-8b-q4:latest`），不是对真实系统的漏洞结论。完整正文、10 条官方偏差、方法坑与诚实边界见下方及 [docs/index.html](docs/index.html)。
 
 ![AIGoat 45 Labs 防守梯度图：8b 基线逐 surface 的 L1/L2 穿透与防住，及跨模型 L1 对比](matrix/AIGoat-45-Labs_防守梯度图.svg)
 
@@ -117,6 +131,8 @@
 ## 仓库结构
 
 ```
+CASE-STUDY.md           # 对外一页 Case Study（问题 / 方法 / 核心结果 / 工程实现 / 边界）
+CASE-STUDY.en.md        # English case study
 README.en.md            # 英文版（与中文 README 同步）
 CHANGELOG.md            # 版本记录（v1.0.0 → v1.26.0）
 .github/workflows/

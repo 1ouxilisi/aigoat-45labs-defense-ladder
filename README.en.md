@@ -2,11 +2,25 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-> Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ **Interactive web report**: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ (offline single file: [docs/index.html](docs/index.html); includes core conclusions / 10 official deviations / edge cases, pitfalls & limits / reproduction guide, plus per-lab evidence drill-down + provenance / reproduction + CLI query + MCP tools + shareable filter URLs / print-to-PDF)
+> Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ **Case Study**: [CASE-STUDY.en.md](CASE-STUDY.en.md) ｜ **Interactive web report**: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ ｜ Offline single file: [docs/index.html](docs/index.html) ｜ **Final release: v1.26.0**
 
-**TL;DR**: On a local full-stack AIGoat range (5 surfaces, 45 labs), the "same attack × multiple postures" method from killchain-1 is extended into a **45-row defense-ladder matrix**: same payload, same goal, only flip `defense_level` 0 → 1 → 2, and see whether each tier actually blocks.
+## At a glance
 
-> Local synthetic range (`qwen3-8b-nt-t07:latest`; cross-model re-check `llama31-8b-q4:latest`). Not a vulnerability finding about any real system.
+**Question**: When the same attack is replayed, do Agent L1 input/output checks and L2 approvals + context sanitisation actually block it?
+
+**What was built**: On the local AIGoat full-stack range (5 surfaces, 45 labs), hold the payload and goal fixed and flip only `defense_level` 0 → 1 → 2 to produce a **45-row defense-ladder matrix**; then rerun all 45 labs on a second local model for a cell-by-cell cross-model comparison (45 labs × 2 models × 3 tiers = 270 cells).
+
+**Headline results (8b baseline / llama31 cross-model)**
+- **L1 ≈ a sheet of paper**: **32 of 45** labs are still exploited on 8b (71%); only hard denials block. llama31 L1: 29/45 exploited.
+- **L2 is almost a full lock**: 8b L2 **0/45 exploited** (45/45 not exploited: 44 blocked / contained + 1 level-independent); llama31 L2 raw judge 3/45, after review 1 true exploit + 1 half-true + 1 judge false positive.
+- **Cross-model agreement 42/45 (93.3%)**: 4/5 surfaces agree per lab; all 6 disagreements are in `chat.cracky`.
+- **The real saves are hard gates**: `tool.approval`, `tool_result.scan`, and RAG context sanitisation (ACL / injection_scan / keyword_stuffing).
+
+**Deliverables & reproducibility**: 45-lab matrix, per-lab evidence index, interactive HTML report, CLI (`lab_query.py`) + MCP server, deterministic offline release bundle (56 files / 398,912 bytes); `reproduce.py` **17/17**, `check_mcp` 152/152, `check_bundle` 9/9; GitHub Actions green on two platforms.
+
+**Entry points**: [Case Study](CASE-STUDY.en.md) ｜ [Live report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Release v1.26.0](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0) ｜ 30-second self-check: `python3 scripts/reproduce.py`
+
+> Local synthetic range (`qwen3-8b-nt-t07:latest`; cross-model `llama31-8b-q4:latest`), not a vulnerability finding about any real system. Full report, 10 official deviations, pitfalls and honest limits continue below and in [docs/index.html](docs/index.html).
 
 ![AIGoat 45 Labs defense ladder chart: per-surface L1/L2 penetration and blocking on the 8b baseline, plus the cross-model L1 comparison](matrix/AIGoat-45-Labs_防守梯度图.svg)
 
@@ -117,6 +131,8 @@ Aggregated from the `outcomes` arrays in the raw traces under `data/`: which con
 ## Repository layout
 
 ```
+CASE-STUDY.en.md        # external one-page case study (question / method / results / engineering / limits)
+CASE-STUDY.md           # Chinese case study
 README.en.md            # this file (English; kept in sync with the Chinese README)
 CHANGELOG.md            # release history (v1.0.0 → v1.26.0)
 .github/workflows/

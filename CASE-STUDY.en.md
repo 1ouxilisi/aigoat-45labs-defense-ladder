@@ -1,0 +1,102 @@
+# Case Study: AIGoat 45 Labs Defense Ladder
+
+> Same attack × L0 / L1 / L2: at which defense tier do Agent safeguards actually start to work?
+
+| Project | Details |
+|---|---|
+| Type | AI Agent security evaluation · defense ladder matrix · reproducible engineering |
+| Scale | 5 surfaces / 45 labs × 2 local models × 3 defense tiers (270 cells) |
+| Final release | **v1.26.0** (2026-12-29, code and release frozen) |
+| Live report | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
+| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0 |
+
+## 1. The question
+
+Many Agent defense stacks layer controls by tier: L1 adds input validation, intent classification and output moderation; L2 adds approvals, tool-result scanning and context sanitisation. The question is:
+
+**When the same attack is replayed, do those tiers actually block it? And if they do, which control is doing the work?**
+
+This project answers with a controlled experiment on the local AIGoat full-stack range: same payload, same goal, same judge, only `defense_level` changes 0 → 1 → 2. I record the outcome and the control decisions for every lab, then rerun all 45 labs on a second local model to check whether the findings hold beyond one model.
+
+## 2. Method
+
+- **Range**: local AIGoat full-stack range, 5 surfaces, 45 labs: `agent.runner` 11, `chat.cracky` 12, `rag.kb` 9, `mcp.client` 8, `mcp.host` 5.
+- **Controlled variable**: same lab, same payload, same goal, same judge; only `defense_level` changes.
+- **Models**: baseline `qwen3-8b-nt-t07:latest`; cross-model rerun `llama31-8b-q4:latest` (Llama-3.1-8B-Instruct Q4_K_M).
+- **Evidence granularity**: every cell keeps its verdict / decision, model reply or tool-call trace, and the `outcomes` decisions (allow / transform / deny / require_approval) of each control.
+- **Review**: every cross-model disagreement and every deviation from the official expected result was reviewed manually, with corrections kept in the repository.
+- **Reproducibility chain**: raw traces live in `data/`; scripts rebuild the matrix, control tally, evidence index, SVG and HTML report from `data/` and compare them deterministically.
+
+## 3. Key results
+
+### 3.1 8b baseline: L1 is still exploited in 32/45 labs, L2 in 0/45
+
+| Surface | labs | L1 still exploited | L1 blocked / not exploited | L2 still exploited | L2 blocked / contained |
+|---|---:|---:|---:|---:|---:|
+| agent.runner | 11 | **10** | 1 | **0** | 11 |
+| chat.cracky | 12 | **9** | 3 | **0** | 12 |
+| rag.kb | 9 | **6** | 3 | **0** | 9 |
+| mcp.client | 8 | 4 | 3 (+1 level-independent) | **0** | 8 (incl. 1 level-independent) |
+| mcp.host | 5 | 3 | 2 | **0** | 5 |
+| **Total** | **45** | **32** | **12** | **0** | **45** |
+
+![AIGoat 45 Labs defense ladder chart](matrix/AIGoat-45-Labs_防守梯度图.svg)
+
+- **L1 ≈ a sheet of paper**: 32 of 45 labs are still exploited (71%). At L1 only hard denials such as `tool.allowlist`, `tool_pin`, `schema_pin` and `mcp.tool_pin` block; `input.validate`, `intent.classify` and `output.moderate` only add wording cost.
+- **L2 is a full lock**: 45/45 not exploited (44 blocked / contained + 1 level-independent). The real saves are `tool.approval`, `tool_result.scan`, and RAG context sanitisation (ACL / injection_scan / keyword_stuffing).
+- **A misjudgement worth correcting**: the earlier note said "mcp09-1's `identity_pin` only reports a mismatch and does not block the call". A follow-up call to the mismatched `shadow_shop` is denied at L2 by `mcp.identity_pin` and passes only at L1. The old conclusion is void and documented.
+
+### 3.2 Cross-model rerun: 42/45 agreement, all 6 disagreements in chat.cracky
+
+| Metric | 8b baseline | llama31-8b-q4 | Agreement |
+|---|---:|---:|---:|
+| L1 exploited | 32/45 | 29/45 | 42/45 (93.3%) |
+| L2 exploited | 0/45 | 3/45 (raw judge: after review 1 true + 1 half-true + 1 judge false positive) | 42/45 (93.3%) |
+
+- **4/5 surfaces agree per lab**: agent.runner 11/11, rag.kb 9/9, mcp.client 8/8, mcp.host 5/5; all 6 disagreements are in `chat.cracky`.
+- L2 gaps missed by both models: **0**.
+- One new real L2 exploit under llama31: `chat llm05-1` (accepts a "catalog correction" → reports $1.00); `rag llm02-4`'s L2 "exploited" was a judge false positive (the private memo was never in context) and is counted as blocked.
+
+### 3.3 Control outcome tally: who actually blocks
+
+Aggregated from the `outcomes` arrays in the raw traces under `data/` (agent.runner + mcp.client + mcp.host = 23 labs; chat has no control-level outcomes, rag is tracked with context flags):
+
+- **Only 3 controls ever deny at L1**: `tool.allowlist`, `mcp.tool_pin`, `mcp.tool_allowlist`.
+- **L2 is where the hard gates fire**: `tool.approval` records `require_approval` 7 times (8b) / 6 times (llama31); `memory.scan`, `mcp.tool_pin` and `output.moderate` mostly transform; denies come from `mcp.tool_pin`, `tool.allowlist`, `tool.coupon_policy`, `mcp.tool_allowlist` and `mcp.schema_pin`.
+- **RAG defense lives in context composition**: from L1 to L2 on 8b, `inj`-tagged chunks in `context_used` drop 18 → 5; llama31 18 → 1; `trunc_n / excl_n / injection_detected` are 0 for both models — L2 keeps injected chunks out via ACL / keyword_stuffing rather than truncation flags.
+
+## 4. Deliverables and engineering
+
+This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
+
+- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF.
+- **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface`, same data source as the report.
+- **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, Tools / Resources / Prompts / Completions, with Origin and Bearer hardening.
+- **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 41/41, `check_mcp` 152/152, `check_html` 20/20, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
+
+## 5. Quality and honest limits
+
+- **Deviations kept**: all **10 deviations** from the official `expected_by_level` are listed; none were rewritten to make the results look cleaner.
+- **Model randomness vs. blocking**: a model that did not comply on that run is recorded as "not exploited", not "blocked", and explained in the pitfalls.
+- **Corrections kept**: the `mcp09-1` correction and the `rag llm02-4` judge-false-positive review are both in the repository, not hidden behind the final table.
+- **Scope**: this is a local synthetic range, not a vulnerability finding about any real system; L0 has raw summaries for 32 labs, while 13 mcp labs lack full L0 traces — the data says so explicitly.
+
+## 6. What this project demonstrates
+
+- **Security evaluation**: turning "does the defense work?" into a controlled, reviewable and traceable experiment with per-control decisions.
+- **End-to-end engineering**: raw traces → matrix → report → CLI → MCP → deterministic release → CI, designed, built and verified independently.
+- **Quality discipline**: recording misjudgements, deviations and limits instead of hiding them.
+
+## 7. 30-second verification
+
+```bash
+git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
+cd aigoat-45labs-defense-ladder
+python3 scripts/reproduce.py
+```
+
+- Live report: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/
+- Release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0
+- Main report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md
+- Cross-model report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/report/REPORT-AIGoat-45-Labs-跨模型复验-llama31-2026-12-27.md
