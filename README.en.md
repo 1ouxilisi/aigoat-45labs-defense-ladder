@@ -4,7 +4,7 @@
 
 [中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.32.0**
 
-> **Production tool entry: `aigoat-ladder` v1.0.0** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
+> **Production tool entry: `aigoat-ladder` v1.0.1** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
 >
 > ```bash
 > python3 -m pip install --no-build-isolation --no-deps .

@@ -26,7 +26,7 @@ python3 -m pip wheel --no-build-isolation --no-deps -w dist .
 安装后：
 
 ```bash
-aigoat-ladder --version      # aigoat-ladder 1.0.0
+aigoat-ladder --version      # aigoat-ladder 1.0.1
 aigoat-ladder --help
 aigoat-ladder catalog
 ```
@@ -213,4 +213,4 @@ python3 scripts/reproduce.py
 - 该工具是 **针对 AIGoat 兼容靶场的评测/回归 CLI**，不是通用 WAF、不是运行时流量防护代理，也不提供策略引擎。它运行的是已发布的 45 个 lab 探针，并把这些探针、判分和回归门禁产品化。
 - 判分器是确定性的 AIGoat rubric 移植，不调用外部 LLM；因此跨模型结果只反映探针命中的确定判据。
 - 报告含探针证据（靶场返回片段），但不会包含登录 token 或配置的密码。分享报告前仍建议确认 evidence 中没有内部敏感信息。
-- 版本 `1.0.0` 与仓库 v1.32.0 的矩阵/证据发布并存：`pyproject.toml`、`src/`、`tests/`、`PRODUCTION.md` 是生产工具交付；旧 `scripts/`、`docs/`、`matrix/` 发布链保持不变。
+- 版本 `1.0.1` 与仓库 v1.32.0 的矩阵/证据发布并存：`pyproject.toml`、`src/`、`tests/`、`PRODUCTION.md` 是生产工具交付；旧 `scripts/`、`docs/`、`matrix/` 发布链保持不变。

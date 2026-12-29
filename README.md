@@ -4,7 +4,7 @@
 
 [English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.32.0**
 
-> **生产工具入口：`aigoat-ladder` v1.0.0**（[PRODUCTION.md](PRODUCTION.md)）。本仓库现在同时交付一个可安装、可重复运行、可接入 CI 的 Python CLI：真实扫描 AIGoat 兼容目标的 5 surface / 45 lab / L1-L2 共 90 个任务，输出 JSON / Markdown / HTML / JUnit 报告，并提供基线回归门禁（`ERROR` 永远不计为 `BLOCKED`）。
+> **生产工具入口：`aigoat-ladder` v1.0.1**（[PRODUCTION.md](PRODUCTION.md)）。本仓库现在同时交付一个可安装、可重复运行、可接入 CI 的 Python CLI：真实扫描 AIGoat 兼容目标的 5 surface / 45 lab / L1-L2 共 90 个任务，输出 JSON / Markdown / HTML / JUnit 报告，并提供基线回归门禁（`ERROR` 永远不计为 `BLOCKED`）。
 >
 > ```bash
 > python3 -m pip install --no-build-isolation --no-deps .
