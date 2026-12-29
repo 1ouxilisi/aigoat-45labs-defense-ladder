@@ -1,5 +1,22 @@
 # Changelog / 更新记录
 
+## v1.25.0 — 2026-12-29
+
+### Added / 新增
+
+- **Standalone offline bundle verifier `scripts/verify_release.py`** (stdlib only, no network):
+  - 11 checks: ZIP CRC integrity; sibling `.sha256` format / filename / total SHA256; path safety (relative paths only, no `..`, backslashes, duplicate entries, symlinks, encrypted entries or directory entries); single top-level `aigoat-45labs-defense-ladder-v<version>/` directory; `RELEASE-MANIFEST.json` schema / sorted paths / count; exact entry set (manifest files + manifest); per-file size + sha256; forbidden entries; required files; embedded `SERVER_VERSION` equals manifest version.
+  - Text or `--format json` output (`ok`, `checks[]`, `errors[]`, `sha256`, `version`, `tag`, `file_count`, `extracted_to`); exit codes 0 verified / 1 failed / 2 bad input or extraction target.
+  - `--extract DIR` runs only after all checks pass, requires a missing or empty directory, strips the top-level directory, keeps `RELEASE-MANIFEST.json`, and refuses paths outside the target; failed bundles are never extracted.
+- **`scripts/check_verify.py`** — 19 checks: positive text / JSON / extraction (plus runnable extracted `aigoat_mcp.py --version`); tampered payload with updated sidecar (manifest per-file hash catches it); extra entry; missing required file; manifest `file_count` tampering; embedded `SERVER_VERSION` mismatch with matching manifest hash; missing sidecar; wrong sidecar hash / filename; path traversal with refused extraction; symlink entry; duplicate entries; truncated ZIP with parseable JSON failure output; non-empty extract target refused; missing manifest; forbidden `__pycache__` / `*.pyc` entry.
+
+### Changed / 变更
+
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` 1.24.0 → **1.25.0**; `scripts/check_mcp.py` version assertions updated, still **152/152 PASS**.
+- `scripts/reproduce.py`: new step `[12/12] check_verify.py` and 16th checklist row 「发布包校验自检」, self-check total 15/15 → **16/16 PASS**; step labels `[n/12]` and docstrings/summary updated.
+- `scripts/build_html.py` + `docs/index.html`: 15/15 → **16/16**; new 「怎么复跑」 step 7 「校验发布包（可选）」 documents `verify_release.py` (`--format json` / `--extract DIR`) and `check_verify.py`; `scripts/check_html.py` copy markers 52 → **56**, still **20/20 PASS**; `docs/index.html` 325,264 bytes.
+- README zh/en: version range → v1.25.0; new 「离线发布包校验（verify_release.py）」 / 「Offline bundle verification (verify_release.py)」 section; script layout, self-check totals, copy markers, 7-step reproduction guide and manual commands updated.
+
 ## v1.24.0 — 2026-12-29
 
 ### Added / 新增

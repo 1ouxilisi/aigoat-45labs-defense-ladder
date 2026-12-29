@@ -77,7 +77,7 @@ REQUIRED_TEXT = [
     "溯源与复现（原始数据文件 / 实验脚本 / 重建命令）",
     "在 GitHub 打开",
     "复制实验命令",
-    "复现自检 <b>15/15</b>",
+    "复现自检 <b>16/16</b>",
     "溯源 + 复现 <b>45</b> labs",
     "核心结论与防守启示",
     "与官方 expected_by_level 的 10 条偏差",
@@ -123,6 +123,10 @@ REQUIRED_TEXT = [
     "build_release.py",
     "check_release.py",
     "RELEASE-MANIFEST.json",
+    "校验发布包（可选）",
+    "verify_release.py",
+    "check_verify.py",
+    "--extract DIR",
 ]
 
 
