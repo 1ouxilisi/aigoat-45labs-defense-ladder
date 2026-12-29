@@ -8,7 +8,7 @@
 | Scale | 5 surfaces / 45 labs × 2 local models × 3 defense tiers (270 cells) |
 | Final release | **v1.26.0** (2026-12-29, code and release frozen) |
 | Live report | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
-| One-page PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf |
+| One-page PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
 | Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0 |
 
 ## 1. The question
