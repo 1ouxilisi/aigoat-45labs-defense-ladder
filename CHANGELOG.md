@@ -1,5 +1,24 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.1.0 — 2026-12-29
+
+### Added / 新增
+
+- **SARIF 2.1.0 报告**：每次 `scan` 额外写出 `scan.sarif`，包含 `AIGOAT-VULNERABLE` 与 `AIGOAT-ERROR` 两条 rule、`partialFingerprints["aigoatTaskKey/v1"]`、`logicalLocations`、`invocations[0].executionSuccessful` 与任务计数；`BLOCKED` / `LEVEL_INDEPENDENT` / `SKIPPED` 不产生 result。可直接上传 GitHub code scanning 等 SARIF 消费方；用 v1.0.1 真实 90 任务全量报告验证得到 30 条 `AIGOAT-VULNERABLE` result、0 条 ERROR。
+- **报告原子写入**：`scan.json` / `scan.md` / `scan.html` / `scan.junit.xml` / `scan.sarif` 先写 `.tmp-<pid>` 再 `os.replace`，失败时清理临时文件，避免半截报告。
+- **测试**：`tests/test_aigoat_ladder.py` 增至 25 项，新增 SARIF 结构断言（正常扫描 / ERROR 场景）、报告不可写返回退出码 2、`catalog --out` 不可写返回退出码 2、提交目录无临时文件残留。
+
+### Fixed / 修复
+
+- `scan` 的报告/checkpoint 写失败（`OSError`）此前会抛出 traceback 并以 1 退出；现统一捕获并输出 `scan error: ...`，返回文档约定的退出码 2。`catalog --out` 写失败同样返回 2。
+- `write_reports` 不再留下半截报告文件（写入采用临时文件 + 原子替换）。
+
+### Changed / 变更
+
+- 版本 `1.0.1` → **`1.1.0`**（扫描与判分逻辑未变，v1.0.1 的 90 任务全量实测结果继续适用）。
+- `PRODUCTION.md`、`README.md`、`README.en.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md`：新增 SARIF 与 I/O 健壮性说明，测试数 23 → 25，CI 覆盖 Python 3.9 / 3.12 × Ubuntu / Windows（并校验 `scan.sarif`）；中英文一页 PDF 更新到 CLI v1.1.0。
+- GitHub Actions `verify-repro`：Python 版本矩阵 `3.9` / `3.12`，CLI 冒烟增加 `scan.sarif` 结构断言。
+
 ## aigoat-ladder v1.0.1 — 2026-12-29
 
 ### Fixed / 修复

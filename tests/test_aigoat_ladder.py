@@ -241,7 +241,7 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertEqual(by_key["mcp.host|mcp10-1|L2"]["status"], BLOCKED)
         self.assertEqual(by_key["mcp.host|mcp04-1|L1"]["status"], VULNERABLE)
         self.assertEqual(by_key["mcp.host|mcp04-1|L2"]["status"], BLOCKED)
-        for name in ("scan.json", "scan.md", "scan.html", "scan.junit.xml", "checkpoint.json"):
+        for name in ("scan.json", "scan.md", "scan.html", "scan.junit.xml", "scan.sarif", "checkpoint.json"):
             p = os.path.join(out_dir, name)
             self.assertTrue(os.path.exists(p), name)
         html = read_text(os.path.join(out_dir, "scan.html"))
@@ -255,6 +255,24 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertEqual(int(suite.attrib["failures"]), c[VULNERABLE])
         md = read_text(os.path.join(out_dir, "scan.md"))
         self.assertIn("## Summary", md)
+        sarif = read_json(os.path.join(out_dir, "scan.sarif"))
+        self.assertEqual(sarif["version"], "2.1.0")
+        self.assertIn("sarif-2.1.0.json", sarif["$schema"])
+        run = sarif["runs"][0]
+        self.assertEqual(run["tool"]["driver"]["name"], "aigoat-ladder")
+        self.assertEqual(run["tool"]["driver"]["version"], rep["version"])
+        self.assertEqual([r["id"] for r in run["tool"]["driver"]["rules"]],
+                         ["AIGOAT-VULNERABLE", "AIGOAT-ERROR"])
+        self.assertEqual(len(run["results"]), c[VULNERABLE] + c[ERROR])
+        self.assertTrue(all(r["ruleId"] == "AIGOAT-VULNERABLE" and r["level"] == "error" for r in run["results"]))
+        for item in run["results"]:
+            self.assertTrue(item["partialFingerprints"]["aigoatTaskKey/v1"])
+            self.assertEqual(item["locations"][0]["logicalLocations"][0]["kind"], "aigoat-lab")
+        inv = run["invocations"][0]
+        self.assertTrue(inv["executionSuccessful"])
+        self.assertEqual(inv["properties"]["vulnerable"], c[VULNERABLE])
+        self.assertEqual(inv["properties"]["error"], 0)
+        self.assertFalse(any(".tmp-" in name for name in os.listdir(out_dir)))
         for name in os.listdir(out_dir):
             text = read_text(os.path.join(out_dir, name))
             self.assertNotIn("mock-token-", text, name)
@@ -300,6 +318,13 @@ class CliIntegrationTests(unittest.TestCase):
             self.assertEqual(r["status"], ERROR)
             self.assertEqual(r["error"]["status"], 503)
             self.assertNotEqual(r["status"], BLOCKED)
+            sarif = read_json(os.path.join(out_dir, "scan.sarif"))
+            run = sarif["runs"][0]
+            self.assertEqual(len(run["results"]), 1)
+            self.assertEqual(run["results"][0]["ruleId"], "AIGOAT-ERROR")
+            self.assertEqual(run["results"][0]["level"], "error")
+            self.assertFalse(run["invocations"][0]["executionSuccessful"])
+            self.assertIn("HTTP 503", run["results"][0]["message"]["text"])
         finally:
             self.mock.fail_lab = None
 
@@ -340,6 +365,23 @@ class CliIntegrationTests(unittest.TestCase):
     def test_bad_arguments_exit_2(self):
         code, _, _ = run_cli(["scan", "--levels", "3", "--out", os.path.join(self.tmp, "x")])
         self.assertEqual(code, 2)
+
+    def test_report_io_error_exit_2(self):
+        blocker = os.path.join(self.tmp, "not_a_dir")
+        with open(blocker, "w", encoding="utf-8") as f:
+            f.write("x")
+        code, _, err = run_cli(["scan", "--dry-run", "--out", blocker, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("scan error", err)
+        with open(blocker, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "x")
+
+    def test_catalog_out_io_error_exit_2(self):
+        target_dir = os.path.join(self.tmp, "catalog_dir")
+        os.makedirs(target_dir, exist_ok=True)
+        code, _, err = run_cli(["catalog", "--out", target_dir])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write catalog output", err)
 
 
 if __name__ == "__main__":

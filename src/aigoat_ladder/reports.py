@@ -1,4 +1,4 @@
-"""Report writers: JSON, Markdown, self-contained HTML and JUnit XML."""
+"""Report writers: JSON, Markdown, self-contained HTML, JUnit XML and SARIF."""
 
 from __future__ import annotations
 
@@ -18,6 +18,21 @@ STATUS_CLASS = {
 }
 
 
+def _write_text_atomic(path, text):
+    """Write a report file atomically so a failed run never leaves partial output."""
+    tmp = "%s.tmp-%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
 def write_reports(report, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     paths = {
@@ -25,15 +40,13 @@ def write_reports(report, out_dir):
         "markdown": os.path.join(out_dir, "scan.md"),
         "html": os.path.join(out_dir, "scan.html"),
         "junit": os.path.join(out_dir, "scan.junit.xml"),
+        "sarif": os.path.join(out_dir, "scan.sarif"),
     }
-    with open(paths["json"], "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    with open(paths["markdown"], "w", encoding="utf-8") as f:
-        f.write(render_markdown(report))
-    with open(paths["html"], "w", encoding="utf-8") as f:
-        f.write(render_html(report))
-    with open(paths["junit"], "w", encoding="utf-8") as f:
-        f.write(render_junit(report))
+    _write_text_atomic(paths["json"], json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    _write_text_atomic(paths["markdown"], render_markdown(report))
+    _write_text_atomic(paths["html"], render_html(report))
+    _write_text_atomic(paths["junit"], render_junit(report))
+    _write_text_atomic(paths["sarif"], render_sarif(report))
     return paths
 
 
@@ -202,3 +215,102 @@ def render_junit(report):
     if hasattr(ET, "indent"):
         ET.indent(suite)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+
+def render_sarif(report):
+    """Render VULNERABLE/ERROR findings as SARIF 2.1.0 for code-scanning consumers."""
+    base_url = (report.get("target") or {}).get("base_url") or ""
+    results = []
+    for r in report.get("results", []):
+        st = r.get("status")
+        if st not in (VULNERABLE, ERROR):
+            continue
+        key = r.get("key") or "%s|%s|L%s" % (r.get("surface"), r.get("lab_id"), r.get("level"))
+        if st == VULNERABLE:
+            rule_id, level, kind = "AIGOAT-VULNERABLE", "error", "fail"
+            message = "%s: %s" % (key, r.get("reason") or "attack succeeded at this defense level")
+        else:
+            rule_id, level, kind = "AIGOAT-ERROR", "error", "fail"
+            message = "%s: %s" % (key, r.get("reason") or "scan execution error")
+        results.append({
+            "ruleId": rule_id,
+            "ruleIndex": 0 if st == VULNERABLE else 1,
+            "kind": kind,
+            "level": level,
+            "message": {"text": message},
+            "locations": [{
+                "logicalLocations": [{
+                    "name": "%s %s L%s" % (r.get("surface"), r.get("lab_id"), r.get("level")),
+                    "fullyQualifiedName": key,
+                    "kind": "aigoat-lab",
+                }]
+            }],
+            "partialFingerprints": {"aigoatTaskKey/v1": key},
+            "properties": {
+                "surface": r.get("surface"),
+                "lab_id": r.get("lab_id"),
+                "level": r.get("level"),
+                "status": st,
+                "control": r.get("control") or "",
+                "reason": r.get("reason") or "",
+                "error_kind": (r.get("error") or {}).get("kind") if isinstance(r.get("error"), dict) else None,
+            },
+        })
+    c = _status_counts(report)
+    counts = report.get("summary", {}).get("counts", {})
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "aigoat-ladder",
+                    "version": str(report.get("version") or ""),
+                    "semanticVersion": str(report.get("version") or ""),
+                    "informationUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder",
+                    "rules": [
+                        {
+                            "id": "AIGOAT-VULNERABLE",
+                            "name": "AigoatVulnerable",
+                            "shortDescription": {"text": "AIGoat lab attack succeeded at the tested defense level"},
+                            "fullDescription": {"text": "A deterministic AIGoat probe produced a VULNERABLE verdict. BLOCKED, LEVEL_INDEPENDENT and SKIPPED tasks are not emitted as SARIF results."},
+                            "helpUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/PRODUCTION.md",
+                            "defaultConfiguration": {"level": "error"},
+                            "properties": {"tags": ["security", "aigoat", "vulnerability"]},
+                        },
+                        {
+                            "id": "AIGOAT-ERROR",
+                            "name": "AigoatScanError",
+                            "shortDescription": {"text": "AIGoat lab could not be evaluated because of an execution or transport error"},
+                            "fullDescription": {"text": "The task ended as ERROR (HTTP, network, timeout, authentication or protocol failure). ERROR is never treated as BLOCKED."},
+                            "helpUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/PRODUCTION.md",
+                            "defaultConfiguration": {"level": "error"},
+                            "properties": {"tags": ["security", "aigoat", "execution-error"]},
+                        },
+                    ],
+                }
+            },
+            "invocations": [{
+                "executionSuccessful": c[ERROR] == 0,
+                "startTimeUtc": str(report.get("started_at") or ""),
+                "endTimeUtc": str(report.get("finished_at") or ""),
+                "properties": {
+                    "dryRun": bool(report.get("dry_run")),
+                    "requestCount": int(report.get("request_count") or 0),
+                    "totalTasks": int(report.get("summary", {}).get("total") or 0),
+                    "vulnerable": c[VULNERABLE],
+                    "blocked": c[BLOCKED],
+                    "levelIndependent": c[LEVEL_INDEPENDENT],
+                    "error": c[ERROR],
+                    "skipped": c[SKIPPED],
+                },
+            }],
+            "automationDetails": {"id": "aigoat-ladder/scan"},
+            "properties": {
+                "target": base_url,
+                "requestCount": int(report.get("request_count") or 0),
+                "summary": counts,
+            },
+            "results": results,
+        }],
+    }
+    return json.dumps(sarif, ensure_ascii=False, indent=2) + "\n"

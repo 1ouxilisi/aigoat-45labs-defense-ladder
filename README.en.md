@@ -4,7 +4,7 @@
 
 [中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.32.0**
 
-> **Production tool entry: `aigoat-ladder` v1.0.1** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
+> **Production tool entry: `aigoat-ladder` v1.1.0** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit / **SARIF 2.1.0** reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
 >
 > ```bash
 > python3 -m pip install --no-build-isolation --no-deps .
@@ -13,7 +13,7 @@
 > aigoat-ladder regression reports/latest/scan.json
 > ```
 >
-> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests`. v1.0.1 full local-target run: 90 tasks — **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**, regression gate **PASS** (0 regression / 2 improvements); reports are attached to the v1.0.1 Release.
+> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests` (25 tests). v1.0.1 full local-target run (v1.1.0 leaves scan/judge logic unchanged): 90 tasks — **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**, regression gate **PASS** (0 regression / 2 improvements); reports are attached to the v1.0.1 Release. v1.1.0 adds `scan.sarif`, atomic report writes and I/O exit-code handling.
 >
 > The matrix, report and Case Study below remain the v1.32.0 evaluation assets; the production tool does not alter the legacy release chain.
 
@@ -39,7 +39,7 @@ Local AIGoat full-stack range (5 surfaces, 45 labs): same payload, same goal, on
 - **L2 almost fully locked:** 45/45 not penetrated on 8b (44 defended/controlled + 1 level-independent); llama31 L2 raw 3/45, after review **1 true open + 1 half + 1 criterion false positive**.
 - **Cross-model check:** llama31 L1 still open **29/45**; cross-model agreement **42/45 (93.3%)**, 4/5 surfaces fully agree; all disagreements are in `chat.cracky`.
 - **Hard gates do the work:** `tool.approval`, `tool_result.scan`, and RAG context scrubbing (`ACL` / `injection_scan` / `keyword_stuffing`).
-- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **81/81**, `check_mcp` **191/191**, `check_html` **30/30**, `check_bundle` **9/9**; CI green on Ubuntu + Windows, and also installs `aigoat-ladder`, runs the 23 unit tests and smoke-tests the console script.
+- **Reproducible:** `reproduce.py` **17/17**, `check_cli` **81/81**, `check_mcp` **191/191**, `check_html` **30/30**, `check_bundle` **9/9**; CI green on Ubuntu + Windows and Python 3.9 / 3.12, and also installs `aigoat-ladder`, runs the 25 unit tests and smoke-tests the console script.
 
 ---
 

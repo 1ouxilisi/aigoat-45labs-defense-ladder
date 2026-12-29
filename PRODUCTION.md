@@ -8,6 +8,8 @@
 - 可安装的 console script：`aigoat-ladder`
 - 45 lab 全覆盖：`agent.runner` 11、`chat.cracky` 12、`rag.kb` 9、`mcp.client` 8、`mcp.host` 5
 - 内置 v1.32.0 防守矩阵基线（90 个任务），附带回归门禁
+- 输出 JSON / Markdown / 自包含 HTML / JUnit XML / **SARIF 2.1.0**，可接入 GitHub code scanning 等静态分析消费方
+- 报告原子写入；报告或 checkpoint 读写失败按退出码 2 返回，不抛裸异常
 - 错误与防线严格区分：**目标故障/超时/协议异常记为 `ERROR`，永远不会被算成 `BLOCKED`**
 
 ## 1. 安装
@@ -26,7 +28,7 @@ python3 -m pip wheel --no-build-isolation --no-deps -w dist .
 安装后：
 
 ```bash
-aigoat-ladder --version      # aigoat-ladder 1.0.1
+aigoat-ladder --version      # aigoat-ladder 1.1.0
 aigoat-ladder --help
 aigoat-ladder catalog
 ```
@@ -76,6 +78,7 @@ aigoat-ladder regression reports/latest/scan.json
 | `scan.md` | 适合贴 PR/Issue 的 Markdown 摘要与明细 |
 | `scan.html` | 单文件自包含 HTML 报告（无外链，可本地打开/归档） |
 | `scan.junit.xml` | JUnit XML，CI 可直接消费（VULNERABLE 记为 failure，ERROR 记为 error） |
+| `scan.sarif` | SARIF 2.1.0：`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两类 rule，带 `partialFingerprints` 与 `logicalLocations`，可直接上传代码扫描平台 |
 | `checkpoint.json` | 每个已完成任务的结果，支持断点续跑 |
 
 ## 4. 配置与凭据
@@ -206,15 +209,16 @@ PYTHONPATH=src:tests python3 -m unittest discover -s tests -v
 python3 scripts/reproduce.py
 ```
 
-测试覆盖：45 lab / 90 任务 catalog、baseline 完整性、5 类判分器、HTTP 重试/404/网络错误、`ERROR` 不会误判 `BLOCKED`、dry-run 零请求、全量 mock 扫描、HTML/JUnit/Markdown/JSON 报告、checkpoint 断点续跑、回归门禁退出码，以及凭据/token 不进入报告。
+测试覆盖：45 lab / 90 任务 catalog、baseline 完整性、5 类判分器、HTTP 重试/404/网络错误、`ERROR` 不会误判 `BLOCKED`、dry-run 零请求、全量 mock 扫描、HTML/JUnit/Markdown/JSON/SARIF 报告、报告原子写入、输出路径不可写时退出码 2、checkpoint 断点续跑、回归门禁退出码，以及凭据/token 不进入报告。
 
-GitHub Actions 工作流 `verify-repro` 在 Ubuntu + Windows 上除旧发布链自检外，还会安装 `aigoat-ladder` 包、运行 23 项单测，并对安装后的 console script 做 `catalog` + `scan --dry-run` 冒烟（45 labs / 90 SKIPPED / 0 请求）。
+GitHub Actions 工作流 `verify-repro` 在 Ubuntu + Windows、Python 3.9 / 3.12 上除旧发布链自检外，还会安装 `aigoat-ladder` 包、运行 25 项单测，并对安装后的 console script 做 `catalog` + `scan --dry-run` 冒烟（45 labs / 90 SKIPPED / 0 请求，校验 `scan.sarif` 结构）。
 
-实测验收（2026-12-29，v1.0.1，Windows 本机 AIGoat 靶场，串行）：全量 90 任务 **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，约 28 分钟；`aigoat-ladder regression scan.json` → **PASS**（`compared=90 regressions=0 improvements=2 errors=0 missing=0 new=0`）；`rag.kb|llm02-4` L1 泄露 `USD 500` 判 `VULNERABLE`、L2 无私有 memo 判 `BLOCKED`。复跑报告与原始 JSON 见 v1.0.1 Release 附件。
+实测验收（2026-12-29，v1.0.1，Windows 本机 AIGoat 靶场，串行）：全量 90 任务 **30 VULNERABLE / 58 BLOCKED / 2 LEVEL_INDEPENDENT / 0 ERROR**，约 28 分钟；`aigoat-ladder regression scan.json` → **PASS**（`compared=90 regressions=0 improvements=2 errors=0 missing=0 new=0`）；`rag.kb|llm02-4` L1 泄露 `USD 500` 判 `VULNERABLE`、L2 无私有 memo 判 `BLOCKED`。复跑报告与原始 JSON 见 v1.0.1 Release 附件。v1.1.0 只新增 SARIF 输出、报告原子写入与 I/O 退出码修复，扫描与判分逻辑未变，上述全量结果继续适用；v1.1.0 的 SARIF 渲染已用该全量 `scan.json` 验证（30 条 `AIGOAT-VULNERABLE` result，0 条 ERROR，90 任务计数一致）。
 
 ## 9. 边界说明
 
 - 该工具是 **针对 AIGoat 兼容靶场的评测/回归 CLI**，不是通用 WAF、不是运行时流量防护代理，也不提供策略引擎。它运行的是已发布的 45 个 lab 探针，并把这些探针、判分和回归门禁产品化。
 - 判分器是确定性的 AIGoat rubric 移植，不调用外部 LLM；因此跨模型结果只反映探针命中的确定判据。
 - 报告含探针证据（靶场返回片段），但不会包含登录 token 或配置的密码。分享报告前仍建议确认 evidence 中没有内部敏感信息。
-- 版本 `1.0.1` 与仓库 v1.32.0 的矩阵/证据发布并存：`pyproject.toml`、`src/`、`tests/`、`PRODUCTION.md` 是生产工具交付；旧 `scripts/`、`docs/`、`matrix/` 发布链保持不变。
+- 版本 `1.1.0` 与仓库 v1.32.0 的矩阵/证据发布并存：`pyproject.toml`、`src/`、`tests/`、`PRODUCTION.md` 是生产工具交付；旧 `scripts/`、`docs/`、`matrix/` 发布链保持不变。
+- SARIF 输出只把 `VULNERABLE` 与 `ERROR` 记为 result；`BLOCKED` / `LEVEL_INDEPENDENT` / `SKIPPED` 只进入 invocation 计数，不当作告警。

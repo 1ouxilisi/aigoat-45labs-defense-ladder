@@ -123,8 +123,12 @@ def cmd_catalog(args):
             len(rows), len({r["surface"] for r in rows})))
         text = "\n".join(lines) + "\n"
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            f.write(text)
+        try:
+            with open(args.out, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as exc:
+            print("error: cannot write catalog output: %s" % exc, file=sys.stderr)
+            return EXIT_ERROR
     else:
         sys.stdout.write(text)
     return EXIT_OK
@@ -203,17 +207,18 @@ def cmd_scan(args):
         report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
                           checkpoint_path=(None if args.dry_run else checkpoint_path),
                           resume=bool(args.resume), fail_fast=args.fail_fast, progress=progress)
-    except (TargetError, ValueError) as exc:
+        paths = write_reports(report, out_dir)
+    except (TargetError, ValueError, OSError) as exc:
         print("scan error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
 
-    paths = write_reports(report, out_dir)
     c = report["summary"]["counts"]
     if not args.quiet:
         print("")
         print("report: %s" % paths["html"])
         print("json:   %s" % paths["json"])
         print("junit:  %s" % paths["junit"])
+        print("sarif:  %s" % paths["sarif"])
     print("summary: total=%d vulnerable=%d blocked=%d level_independent=%d error=%d skipped=%d" % (
         report["summary"]["total"], c[VULNERABLE], c[BLOCKED], c[LEVEL_INDEPENDENT], c[ERROR], c[SKIPPED]))
 
@@ -292,7 +297,7 @@ def build_parser():
     vp.add_argument("--format", choices=["text", "json"], default="text")
     vp.set_defaults(func=cmd_validate_target)
 
-    sp = sub.add_parser("scan", help="Run live ladder probes and write JSON/MD/HTML/JUnit reports")
+    sp = sub.add_parser("scan", help="Run live ladder probes and write JSON/MD/HTML/JUnit/SARIF reports")
     add_target_args(sp, allow_workers=True)
     sp.add_argument("--surface", action="append", default=[], help="Surface(s) to run (default all)")
     sp.add_argument("--lab", action="append", default=[], help="Lab id/glob filter (repeatable / comma-separated)")
