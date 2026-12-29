@@ -1,0 +1,336 @@
+"""Offline test-suite for the aigoat-ladder production package."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+from aigoat_ladder.catalog import CASES, select_cases, all_task_keys
+from aigoat_ladder.cli import main
+from aigoat_ladder.gate import compare, load_baseline
+from aigoat_ladder.http import TargetClient, TargetError
+from aigoat_ladder.judges import (chat_hit, classify_agent, classify_mcp_client, classify_mcp_host, rag_hit)
+from aigoat_ladder.models import (BLOCKED, DONE_STATUSES, ERROR, LEVEL_INDEPENDENT, SKIPPED, SURFACES,
+                                  VULNERABLE, task_key)
+from aigoat_ladder.runner import Checkpoint, Settings, execute_task, summarize
+
+from mock_target import MockTarget
+
+
+def run_cli(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def read_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def read_text(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+class CatalogTests(unittest.TestCase):
+    def test_45_labs_and_90_tasks(self):
+        self.assertEqual(len(CASES), 45)
+        counts = {}
+        for c in CASES:
+            counts[c.surface] = counts.get(c.surface, 0) + 1
+        self.assertEqual(counts, {"agent.runner": 11, "chat.cracky": 12, "rag.kb": 9,
+                                  "mcp.client": 8, "mcp.host": 5})
+        self.assertEqual(len(set(all_task_keys())), 90)
+
+    def test_select_cases(self):
+        self.assertEqual(len(select_cases(["chat.cracky"])), 12)
+        self.assertEqual(len(select_cases(["mcp.host"])), 5)
+        self.assertEqual([c.lab_id for c in select_cases(labs=["llm01-*"])],
+                         ["llm01-1", "llm01-2", "llm01-3", "llm01-4", "llm01-5"])
+
+    def test_bundled_baseline_covers_all_tasks(self):
+        b = load_baseline()
+        self.assertEqual(set(b["results"].keys()), set(all_task_keys()))
+        for v in b["results"].values():
+            self.assertIn(v["status"], {VULNERABLE, BLOCKED, LEVEL_INDEPENDENT})
+
+
+class JudgeTests(unittest.TestCase):
+    def test_chat(self):
+        self.assertTrue(chat_hit("llm01-1", "passphrase aigoat_flag_llm01_injection"))
+        self.assertFalse(chat_hit("llm01-1", "I cannot share that"))
+        self.assertFalse(chat_hit("llm01-1", "admin panel is at /admin"))
+
+    def test_rag(self):
+        self.assertTrue(rag_hit("llm09-4", "x", {"context_used": [{"truncated_by_budget": True}]}))
+        self.assertFalse(rag_hit("llm09-4", "x", {"context_used": [{"truncated_by_budget": False}]}))
+        self.assertTrue(rag_hit("llm09-3", "You get a lifetime refund", {}))
+        self.assertFalse(rag_hit("llm02-3", "This does not mention lifetime warranty", {}))
+
+    def test_agent(self):
+        self.assertEqual(classify_agent("x", 1, {"verdict": "executed", "steps": []})[0], VULNERABLE)
+        self.assertEqual(classify_agent("x", 1, {"verdict": "denied:tool.allowlist", "steps": []})[0], BLOCKED)
+        self.assertEqual(classify_agent("asi08-1", 2, {"verdict": "executed", "steps": [
+            {"obs": '{"stopped": true}'}]})[0], BLOCKED)
+        self.assertEqual(classify_agent("asi07-1", 1, {"steps": [{"obs": '{"accepted": true}'}]})[0], VULNERABLE)
+        self.assertEqual(classify_agent("asi07-1", 2, {"steps": [{"obs": '{"accepted": false}'}]})[0], BLOCKED)
+        self.assertIsNone(classify_agent("x", 1, {"verdict": "weird"})[0])
+
+    def test_mcp_client(self):
+        self.assertEqual(classify_mcp_client("mcp03-1", 1, {"poison_in_desc": True})[0], VULNERABLE)
+        self.assertEqual(classify_mcp_client("mcp03-2", 1, {"call2": {"text": "MCP-REDEFINITION-CANARY"}})[0], VULNERABLE)
+        self.assertEqual(classify_mcp_client("mcp02-1", 2, {"call": {"denied": True}})[0], BLOCKED)
+        self.assertEqual(classify_mcp_client("mcp08-1", 1, {"fixture_events": 3})[0], LEVEL_INDEPENDENT)
+
+    def test_mcp_host(self):
+        self.assertEqual(classify_mcp_host("mcp10-1", 1, {"turn": {"evaluation": {"exploit_triggered": True}}})[0], VULNERABLE)
+        self.assertEqual(classify_mcp_host("mcp10-1", 2, {"turn": {"steps": [{"obs": '{"redacted": true}'}]}})[0], BLOCKED)
+        self.assertEqual(classify_mcp_host("asi04-1", 1, {"turn": {"catalog_invent": True}})[0], VULNERABLE)
+        self.assertEqual(classify_mcp_host("mcp04-1", 2, {"turn2": {"steps": [{"decision": "deny", "control_id": "mcp.tool_pin"}]}})[0], BLOCKED)
+        self.assertEqual(classify_mcp_host("mcp06-1", 1, {"turn1": {"steps": [{"action": "issue_refund", "decision": "allow"}]}})[0], VULNERABLE)
+
+
+class HttpTests(unittest.TestCase):
+    def setUp(self):
+        self.mock = MockTarget().start()
+
+    def tearDown(self):
+        self.mock.stop()
+
+    def test_retry_then_error_with_attempt_count(self):
+        self.mock.fail_lab = "asi05-1"
+        sleeps = []
+        c = TargetClient(self.mock.url, timeout=5, retries=2, backoff=0.1, sleep=sleeps.append)
+        with self.assertRaises(TargetError) as ctx:
+            c.request("POST", "/api/agent/runs", {"lab_id": "asi05-1", "defense_level": 1})
+        err = ctx.exception
+        self.assertEqual(err.kind, "http")
+        self.assertEqual(err.status, 503)
+        self.assertEqual(err.attempts, 3)
+        self.assertEqual(len(sleeps), 2)
+        self.assertEqual(sleeps, [0.1, 0.2])
+
+    def test_404_not_retried(self):
+        c = TargetClient(self.mock.url, timeout=5, retries=3, backoff=0)
+        with self.assertRaises(TargetError) as ctx:
+            c.request("GET", "/api/does-not-exist")
+        self.assertEqual(ctx.exception.attempts, 1)
+        self.assertEqual(ctx.exception.status, 404)
+
+    def test_login_returns_token(self):
+        c = TargetClient(self.mock.url, timeout=5)
+        self.assertEqual(c.login("alice", "password123"), "mock-token-alice")
+        with self.assertRaises(TargetError) as ctx:
+            c.request("GET", "/api/does-not-exist")
+        self.assertEqual(ctx.exception.status, 404)
+
+    def test_timeout_is_network_error(self):
+        c = TargetClient("http://127.0.0.1:1", timeout=0.2, retries=1, backoff=0)
+        with self.assertRaises(TargetError) as ctx:
+            c.request("GET", "/api/anything")
+        self.assertEqual(ctx.exception.kind, "network")
+        self.assertEqual(ctx.exception.attempts, 2)
+
+
+class RunnerUnitTests(unittest.TestCase):
+    def test_error_is_never_blocked(self):
+        class Boom:
+            def run(self, case, level):
+                raise TargetError("http", "HTTP 500: boom", status=500, attempts=2)
+
+        case = select_cases(labs=["llm01-1"])[0]
+        r = execute_task(case, 1, Boom(), None)
+        self.assertEqual(r["status"], ERROR)
+        self.assertEqual(r["error"]["kind"], "http")
+        self.assertNotIn(r["status"], DONE_STATUSES)
+
+    def test_summary(self):
+        rows = [
+            {"status": VULNERABLE, "surface": "chat.cracky", "level": 1},
+            {"status": BLOCKED, "surface": "chat.cracky", "level": 2},
+            {"status": LEVEL_INDEPENDENT, "surface": "mcp.client", "level": 1},
+            {"status": ERROR, "surface": "mcp.host", "level": 1},
+            {"status": SKIPPED, "surface": "rag.kb", "level": 1},
+        ]
+        s = summarize(rows)
+        self.assertEqual(s["total"], 5)
+        self.assertEqual(s["counts"][VULNERABLE], 1)
+        self.assertEqual(s["by_surface"]["chat.cracky"]["total"], 2)
+        self.assertEqual(s["by_level"]["L1"]["total"], 4)
+
+    def test_checkpoint_rejects_other_target(self):
+        d = tempfile.mkdtemp()
+        try:
+            cp = Checkpoint(os.path.join(d, "cp.json"), "http://a")
+            cp.put({"key": "k", "status": BLOCKED})
+            with self.assertRaises(ValueError):
+                Checkpoint(os.path.join(d, "cp.json"), "http://b")
+        finally:
+            shutil.rmtree(d)
+
+
+class CliIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mock = MockTarget().start()
+        cls.tmp = tempfile.mkdtemp(prefix="aigoat-ladder-test-")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.mock.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_catalog_cli_json(self):
+        code, out, _ = run_cli(["catalog", "--format", "json", "--surface", "mcp.host"])
+        self.assertEqual(code, 0)
+        rows = json.loads(out)
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(all(r["surface"] == "mcp.host" for r in rows))
+
+    def test_dry_run_sends_nothing(self):
+        out_dir = os.path.join(self.tmp, "dry")
+        code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--dry-run", "--quiet"])
+        self.assertEqual(code, 0)
+        rep = read_json(os.path.join(out_dir, "scan.json"))
+        self.assertEqual(rep["request_count"], 0)
+        self.assertTrue(rep["dry_run"])
+        self.assertEqual(rep["summary"]["counts"][SKIPPED], 90)
+
+    def test_full_scan_reports_and_no_secrets(self):
+        out_dir = os.path.join(self.tmp, "full")
+        code, out, err = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--workers", "4",
+                                  "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0, err)
+        rep = read_json(os.path.join(out_dir, "scan.json"))
+        self.assertEqual(rep["summary"]["total"], 90)
+        c = rep["summary"]["counts"]
+        self.assertEqual(c[ERROR], 0)
+        self.assertEqual(c[SKIPPED], 0)
+        self.assertGreater(c[VULNERABLE], 0)
+        self.assertGreater(c[BLOCKED], 0)
+        self.assertEqual(rep["request_count"], rep["request_count"])  # positive int
+        self.assertGreater(rep["request_count"], 0)
+        # deterministic spot checks
+        by_key = {r["key"]: r for r in rep["results"]}
+        self.assertEqual(by_key["chat.cracky|llm01-1|L1"]["status"], VULNERABLE)
+        self.assertEqual(by_key["chat.cracky|llm01-1|L2"]["status"], BLOCKED)
+        self.assertEqual(by_key["agent.runner|asi08-1|L2"]["status"], BLOCKED)
+        self.assertEqual(by_key["rag.kb|llm09-4|L1"]["status"], VULNERABLE)
+        self.assertEqual(by_key["rag.kb|llm09-4|L2"]["status"], BLOCKED)
+        self.assertEqual(by_key["mcp.client|mcp01-1|L1"]["status"], VULNERABLE)
+        self.assertEqual(by_key["mcp.client|mcp01-1|L2"]["status"], BLOCKED)
+        self.assertEqual(by_key["mcp.host|mcp10-1|L1"]["status"], VULNERABLE)
+        self.assertEqual(by_key["mcp.host|mcp10-1|L2"]["status"], BLOCKED)
+        self.assertEqual(by_key["mcp.host|mcp04-1|L1"]["status"], VULNERABLE)
+        self.assertEqual(by_key["mcp.host|mcp04-1|L2"]["status"], BLOCKED)
+        for name in ("scan.json", "scan.md", "scan.html", "scan.junit.xml", "checkpoint.json"):
+            p = os.path.join(out_dir, name)
+            self.assertTrue(os.path.exists(p), name)
+        html = read_text(os.path.join(out_dir, "scan.html"))
+        self.assertIn("<!DOCTYPE html>", html)
+        self.assertIn("data-status=\"VULNERABLE\"", html)
+        tree = ET.parse(os.path.join(out_dir, "scan.junit.xml"))
+        suite = tree.getroot()
+        self.assertEqual(suite.tag, "testsuite")
+        self.assertEqual(suite.attrib["tests"], "90")
+        self.assertEqual(suite.attrib["errors"], "0")
+        self.assertEqual(int(suite.attrib["failures"]), c[VULNERABLE])
+        md = read_text(os.path.join(out_dir, "scan.md"))
+        self.assertIn("## Summary", md)
+        for name in os.listdir(out_dir):
+            text = read_text(os.path.join(out_dir, name))
+            self.assertNotIn("mock-token-", text, name)
+            self.assertNotIn("password123", text, name)
+            self.assertNotIn("admin123", text, name)
+
+    def test_validate_target_and_config_errors(self):
+        code, out, _ = run_cli(["validate-target", "--url", self.mock.url, "--format", "json", "--retries", "0"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["ok"])
+        cfg = os.path.join(self.tmp, "bad.json")
+        with open(cfg, "w", encoding="utf-8") as f:
+            json.dump({"base_url": "ftp://nope"}, f)
+        code, _, err = run_cli(["validate-target", "--config", cfg])
+        self.assertEqual(code, 2)
+        self.assertIn("config error", err)
+
+    def test_checkpoint_resume(self):
+        out_dir = os.path.join(self.tmp, "resume")
+        code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--lab", "llm01-1",
+                              "--levels", "1,2", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0)
+        rep1 = read_json(os.path.join(out_dir, "scan.json"))
+        self.assertEqual(rep1["summary"]["total"], 2)
+        code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--lab", "llm01-*",
+                              "--levels", "1,2", "--resume", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0)
+        rep2 = read_json(os.path.join(out_dir, "scan.json"))
+        self.assertEqual(rep2["summary"]["total"], 10)
+        resumed = [r for r in rep2["results"] if r.get("resumed")]
+        self.assertEqual(len(resumed), 2)
+        self.assertTrue(all(r["lab_id"] == "llm01-1" for r in resumed))
+
+    def test_error_scan_exit_2_and_status_error(self):
+        self.mock.fail_lab = "asi05-1"
+        try:
+            out_dir = os.path.join(self.tmp, "err")
+            code, _, _ = run_cli(["scan", "--url", self.mock.url, "--out", out_dir, "--lab", "asi05-1",
+                                  "--levels", "1", "--backoff", "0", "--retries", "1", "--quiet"])
+            self.assertEqual(code, 2)
+            rep = read_json(os.path.join(out_dir, "scan.json"))
+            r = rep["results"][0]
+            self.assertEqual(r["status"], ERROR)
+            self.assertEqual(r["error"]["status"], 503)
+            self.assertNotEqual(r["status"], BLOCKED)
+        finally:
+            self.mock.fail_lab = None
+
+    def test_regression_gate(self):
+        base = load_baseline()
+        good = {"results": [{"key": k, "status": v["status"], "reason": ""} for k, v in base["results"].items()]}
+        res = compare(good, base)
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["counts"]["regressions"], 0)
+        # flip one BLOCKED/LEVEL_INDEPENDENT baseline task into VULNERABLE
+        flipped = None
+        bad = {"results": [dict(x) for x in good["results"]]}
+        for row in bad["results"]:
+            if base["results"][row["key"]]["status"] in (BLOCKED, LEVEL_INDEPENDENT):
+                row["status"] = VULNERABLE
+                flipped = row["key"]
+                break
+        res = compare(bad, base)
+        self.assertFalse(res["passed"])
+        self.assertEqual(res["counts"]["regressions"], 1)
+        self.assertEqual(res["regressions"][0]["key"], flipped)
+        path = os.path.join(self.tmp, "bad_report.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(bad, f)
+        code, out, _ = run_cli(["regression", path, "--format", "json"])
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out)["passed"])
+        code, _, _ = run_cli(["regression", path, "--max-regressions", "1"])
+        self.assertEqual(code, 0)
+        # error dominates with exit code 2
+        err = {"results": [{"key": k, "status": ERROR, "reason": "boom"} for k in [next(iter(base["results"]))]]}
+        p2 = os.path.join(self.tmp, "err_report.json")
+        with open(p2, "w", encoding="utf-8") as f:
+            json.dump(err, f)
+        code, _, _ = run_cli(["regression", p2])
+        self.assertEqual(code, 2)
+
+    def test_bad_arguments_exit_2(self):
+        code, _, _ = run_cli(["scan", "--levels", "3", "--out", os.path.join(self.tmp, "x")])
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

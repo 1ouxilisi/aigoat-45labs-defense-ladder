@@ -4,6 +4,17 @@
 
 [English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.32.0**
 
+> **生产工具入口：`aigoat-ladder` v1.0.0**（[PRODUCTION.md](PRODUCTION.md)）。本仓库现在同时交付一个可安装、可重复运行、可接入 CI 的 Python CLI：真实扫描 AIGoat 兼容目标的 5 surface / 45 lab / L1-L2 共 90 个任务，输出 JSON / Markdown / HTML / JUnit 报告，并提供基线回归门禁（`ERROR` 永远不计为 `BLOCKED`）。
+>
+> ```bash
+> python3 -m pip install --no-build-isolation --no-deps .
+> aigoat-ladder validate-target --url http://127.0.0.1:18080
+> aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/latest
+> aigoat-ladder regression reports/latest/scan.json
+> ```
+>
+> 跑测试：`PYTHONPATH=src:tests python3 -m unittest discover -s tests`。下文矩阵、报告与 Case Study 是 v1.32.0 评测资产，生产工具不改变旧发布链。
+
 **问题**：Agent 的 L1 输入输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
 
 在本地 AIGoat 全栈靶场（5 个 surface、45 个 lab）上，同一 payload、同一 goal，只切 `defense_level` 0 → 1 → 2，做成 45 行矩阵；再用第二个本地模型整跑一遍，逐格对照（45 lab × 2 模型 × 3 档 = 270 格）。

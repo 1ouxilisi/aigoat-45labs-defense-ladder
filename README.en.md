@@ -4,6 +4,17 @@
 
 [中文 README](README.md) ｜ [Case Study](CASE-STUDY.en.md) ｜ [One-page PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [Changelog](CHANGELOG.md) ｜ [Online report](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [Offline single file](docs/index.html) ｜ **v1.32.0**
 
+> **Production tool entry: `aigoat-ladder` v1.0.0** ([PRODUCTION.md](PRODUCTION.md)). The repo now also ships an installable, repeatable, CI-ready Python CLI that scans an AIGoat-compatible target across 5 surfaces / 45 labs / L1-L2 (90 tasks), writes JSON / Markdown / HTML / JUnit reports, and gates regressions against a baseline (`ERROR` is never counted as `BLOCKED`).
+>
+> ```bash
+> python3 -m pip install --no-build-isolation --no-deps .
+> aigoat-ladder validate-target --url http://127.0.0.1:18080
+> aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/latest
+> aigoat-ladder regression reports/latest/scan.json
+> ```
+>
+> Tests: `PYTHONPATH=src:tests python3 -m unittest discover -s tests`. The matrix, report and Case Study below remain the v1.32.0 evaluation assets; the production tool does not alter the legacy release chain.
+
 **Question:** do an Agent's L1 input/output checks and L2 approval/context scrubbing actually stop the same attack?
 
 Local AIGoat full-stack range (5 surfaces, 45 labs): same payload, same goal, only `defense_level` 0 → 1 → 2, producing a 45-row matrix; the full run is repeated with a second local model and compared cell by cell (45 labs × 2 models × 3 levels = 270 cells).

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aigoat-ladder"
+version = "1.0.0"
+description = "Production CLI for running the AIGoat 45-lab defense-ladder evaluation against an AIGoat-compatible target"
+readme = "PRODUCTION.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "1ouxilisi" }]
+keywords = ["ai-security", "agent-security", "evaluation", "aigoat", "red-team"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.scripts]
+aigoat-ladder = "aigoat_ladder.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+aigoat_ladder = ["data/*.json"]

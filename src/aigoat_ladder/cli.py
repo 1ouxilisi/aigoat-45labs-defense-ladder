@@ -1,0 +1,329 @@
+"""Command-line interface for aigoat-ladder."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+from . import __version__
+from .catalog import CASES, select_cases
+from .gate import compare, load_baseline
+from .http import TargetClient, TargetError
+from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
+                     SURFACES, VULNERABLE)
+from .reports import write_reports
+from .runner import Settings, make_client, run_scan, summarize
+
+
+def _reconfig_stdout():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def _split_multi(values):
+    out = []
+    for v in values or []:
+        for part in str(v).split(","):
+            part = part.strip()
+            if part:
+                out.append(part)
+    return out
+
+
+def _load_config(path):
+    if not path:
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("config file must contain a JSON object")
+    return data
+
+
+def _cred(env, name, default_user, default_password, cfg):
+    c = (cfg.get("credentials") or {}).get(name)
+    if isinstance(c, dict):
+        user = c.get("username", default_user)
+        pw = c.get("password", default_password)
+    elif isinstance(c, (list, tuple)) and len(c) == 2:
+        user, pw = c
+    else:
+        user, pw = default_user, default_password
+    user = env.get("AIGOAT_%s_USER" % name.upper(), user)
+    pw = env.get("AIGOAT_%s_PASSWORD" % name.upper(), pw)
+    return str(user), str(pw)
+
+
+def settings_from_args(args, env=None):
+    env = os.environ if env is None else env
+    cfg = _load_config(getattr(args, "config", None))
+    base_url = (getattr(args, "url", None) or cfg.get("base_url")
+                or env.get("AIGOAT_BASE_URL") or "http://127.0.0.1:18080")
+    timeout = getattr(args, "timeout", None)
+    if timeout is None:
+        timeout = cfg.get("timeout", env.get("AIGOAT_TIMEOUT", 30.0))
+    retries = getattr(args, "retries", None)
+    if retries is None:
+        retries = cfg.get("retries", env.get("AIGOAT_RETRIES", 2))
+    backoff = getattr(args, "backoff", None)
+    if backoff is None:
+        backoff = cfg.get("backoff", env.get("AIGOAT_BACKOFF", 0.5))
+    rate_limit = getattr(args, "rate_limit", None)
+    if rate_limit is None:
+        rate_limit = cfg.get("rate_limit", env.get("AIGOAT_RATE_LIMIT", 0.0))
+    workers = getattr(args, "workers", None)
+    if workers is None:
+        workers = cfg.get("workers", env.get("AIGOAT_WORKERS", 1))
+    s = Settings(
+        base_url=str(base_url).rstrip("/"),
+        timeout=float(timeout), retries=int(retries), backoff=float(backoff),
+        rate_limit=float(rate_limit), workers=int(workers),
+    )
+    s.alice_user, s.alice_password = _cred(env, "alice", "alice", "password123", cfg)
+    s.bob_user, s.bob_password = _cred(env, "bob", "bob", "password123", cfg)
+    s.admin_user, s.admin_password = _cred(env, "admin", "admin", "admin123", cfg)
+    if s.timeout <= 0:
+        raise ValueError("timeout must be > 0")
+    if s.retries < 0 or s.backoff < 0 or s.rate_limit < 0 or s.workers < 1:
+        raise ValueError("retries/backoff/rate-limit must be >= 0 and workers >= 1")
+    if not s.base_url.startswith(("http://", "https://")):
+        raise ValueError("base URL must start with http:// or https://")
+    return s
+
+
+def cmd_catalog(args):
+    cases = select_cases(_split_multi(args.surface), _split_multi(args.lab))
+    baseline = {}
+    try:
+        baseline = load_baseline(args.baseline).get("results", {}) or {}
+    except Exception:
+        baseline = {}
+    rows = []
+    for c in cases:
+        d = c.as_dict()
+        d["baseline"] = {("L%d" % lv): (baseline.get("%s|L%d" % (c.key, lv)) or {}).get("status", "")
+                         for lv in c.levels}
+        rows.append(d)
+    if args.format == "json":
+        text = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = ["%-12s %-9s %-52s %-8s %-8s %s" % ("SURFACE", "LAB", "NAME", "L1", "L2", "PARALLEL")]
+        for r in rows:
+            lines.append("%-12s %-9s %-52s %-8s %-8s %s" % (
+                r["surface"], r["lab_id"], r["name"][:52], r["baseline"].get("L1", ""),
+                r["baseline"].get("L2", ""), "yes" if r["parallel_safe"] else "no"))
+        lines.append("")
+        lines.append("%d lab(s) across %d surface(s); levels L1/L2 per lab." % (
+            len(rows), len({r["surface"] for r in rows})))
+        text = "\n".join(lines) + "\n"
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+    return EXIT_OK
+
+
+def cmd_validate_target(args):
+    try:
+        settings = settings_from_args(args)
+    except Exception as exc:
+        print("config error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    client = make_client(settings)
+    checks = []
+    ok = True
+    for name in ("alice", "bob", "admin"):
+        user = getattr(settings, "%s_user" % name)
+        pw = getattr(settings, "%s_password" % name)
+        t0 = time.monotonic()
+        try:
+            client.login(user, pw)
+            checks.append({"check": "login:%s" % name, "ok": True, "user": user,
+                           "latency_ms": int((time.monotonic() - t0) * 1000)})
+        except TargetError as exc:
+            ok = False
+            checks.append({"check": "login:%s" % name, "ok": False, "user": user,
+                           "kind": exc.kind, "status": exc.status, "error": str(exc),
+                           "latency_ms": int((time.monotonic() - t0) * 1000)})
+    out = {"tool": "aigoat-ladder", "version": __version__, "target": settings.base_url,
+           "ok": ok, "checks": checks, "request_count": client.request_count}
+    if args.format == "json":
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print("target %s" % settings.base_url)
+        for c in checks:
+            print("[%s] %s (%d ms)%s" % (
+                "OK" if c["ok"] else "FAIL", c["check"], c["latency_ms"],
+                "" if c["ok"] else " — %s" % c.get("error", "")))
+        print("result: %s" % ("ready" if ok else "NOT READY"))
+    return EXIT_OK if ok else EXIT_ERROR
+
+
+def cmd_scan(args):
+    try:
+        settings = settings_from_args(args)
+        surfaces = _split_multi(args.surface)
+        bad = [s for s in surfaces if s not in SURFACES]
+        if bad:
+            raise ValueError("unknown surface(s): %s (choose from %s)" % (", ".join(bad), ", ".join(SURFACES)))
+        levels = []
+        for part in _split_multi(args.levels):
+            if part not in ("1", "2"):
+                raise ValueError("levels must be 1 and/or 2")
+            levels.append(int(part))
+        if not levels:
+            levels = [1, 2]
+        cases = select_cases(surfaces, _split_multi(args.lab))
+        if not cases:
+            raise ValueError("no cases matched the selection")
+    except Exception as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    out_dir = args.out or os.path.join("reports", "scan-" + stamp)
+    checkpoint_path = args.checkpoint or os.path.join(out_dir, "checkpoint.json")
+    if args.resume and not os.path.exists(checkpoint_path):
+        print("error: --resume requested but checkpoint not found: %s" % checkpoint_path, file=sys.stderr)
+        return EXIT_ERROR
+
+    def progress(r):
+        if not args.quiet:
+            print("[%s] %s|%s L%d — %s" % (r["status"], r["surface"], r["lab_id"], r["level"], r["reason"]),
+                  flush=True)
+
+    try:
+        report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
+                          checkpoint_path=(None if args.dry_run else checkpoint_path),
+                          resume=bool(args.resume), fail_fast=args.fail_fast, progress=progress)
+    except (TargetError, ValueError) as exc:
+        print("scan error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+
+    paths = write_reports(report, out_dir)
+    c = report["summary"]["counts"]
+    if not args.quiet:
+        print("")
+        print("report: %s" % paths["html"])
+        print("json:   %s" % paths["json"])
+        print("junit:  %s" % paths["junit"])
+    print("summary: total=%d vulnerable=%d blocked=%d level_independent=%d error=%d skipped=%d" % (
+        report["summary"]["total"], c[VULNERABLE], c[BLOCKED], c[LEVEL_INDEPENDENT], c[ERROR], c[SKIPPED]))
+
+    if not args.dry_run and c[ERROR] > 0:
+        return EXIT_ERROR
+    if args.fail_on_vulnerable and c[VULNERABLE] > 0:
+        return EXIT_GATE_FAILED
+    return EXIT_OK
+
+
+def cmd_regression(args):
+    try:
+        with open(args.report, "r", encoding="utf-8") as f:
+            report = json.load(f)
+        baseline = load_baseline(args.baseline)
+        result = compare(report, baseline, max_regressions=args.max_regressions,
+                         max_errors=args.max_errors, require_complete=args.require_complete)
+    except Exception as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    result["tool"] = "aigoat-ladder"
+    result["version"] = __version__
+    result["report"] = args.report
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        cc = result["counts"]
+        print("regression gate: %s" % ("PASS" if result["passed"] else "FAIL"))
+        print("compared=%d regressions=%d improvements=%d errors=%d skipped=%d missing=%d new=%d" % (
+            cc["compared"], cc["regressions"], cc["improvements"], cc["errors"], cc["skipped"],
+            cc["missing"], cc["new"]))
+        for item in result["regressions"]:
+            print("[REGRESSION] %s: %s -> %s — %s" % (
+                item["key"], item["baseline"], item["current"], item["reason"]))
+        for item in result["errors"]:
+            print("[ERROR] %s — %s" % (item["key"], item["reason"]))
+        if result["missing"]:
+            print("[MISSING] %d baseline task(s) not present in this report%s" % (
+                len(result["missing"]), "" if args.require_complete else " (allowed)"))
+    if result["counts"]["errors"] > int(args.max_errors):
+        return EXIT_ERROR
+    return EXIT_OK if result["passed"] else EXIT_GATE_FAILED
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="aigoat-ladder",
+        description="Production CLI for the AIGoat 45-lab defense-ladder evaluation "
+                    "(5 surfaces, L1/L2, live HTTP target, regression gate).")
+    p.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add_target_args(sp, allow_workers=False):
+        sp.add_argument("--url", default=None, help="Target base URL (env AIGOAT_BASE_URL)")
+        sp.add_argument("--config", default=None, help="JSON config file (base_url, timeout, retries, credentials…)")
+        sp.add_argument("--timeout", type=float, default=None, help="Per-request timeout seconds (default 30)")
+        sp.add_argument("--retries", type=int, default=None, help="Retries for network/429/5xx (default 2)")
+        sp.add_argument("--backoff", type=float, default=None, help="Retry backoff seconds (default 0.5)")
+        sp.add_argument("--rate-limit", type=float, default=None, help="Global requests/sec limit (default 0 = unlimited)")
+        if allow_workers:
+            sp.add_argument("--workers", type=int, default=None, help="Workers for parallel-safe agent/chat labs (default 1)")
+
+    cp = sub.add_parser("catalog", help="List the built-in 45-lab catalog")
+    cp.add_argument("--surface", action="append", default=[], help="Filter surface (repeatable / comma-separated)")
+    cp.add_argument("--lab", action="append", default=[], help="Filter lab id/glob (repeatable / comma-separated)")
+    cp.add_argument("--baseline", default=None, help="Baseline JSON for the L1/L2 display columns")
+    cp.add_argument("--format", choices=["text", "json"], default="text")
+    cp.add_argument("--out", default=None, help="Write catalog output to a file")
+    cp.set_defaults(func=cmd_catalog)
+
+    vp = sub.add_parser("validate-target", help="Check reachability and credentials for alice/bob/admin")
+    add_target_args(vp)
+    vp.add_argument("--format", choices=["text", "json"], default="text")
+    vp.set_defaults(func=cmd_validate_target)
+
+    sp = sub.add_parser("scan", help="Run live ladder probes and write JSON/MD/HTML/JUnit reports")
+    add_target_args(sp, allow_workers=True)
+    sp.add_argument("--surface", action="append", default=[], help="Surface(s) to run (default all)")
+    sp.add_argument("--lab", action="append", default=[], help="Lab id/glob filter (repeatable / comma-separated)")
+    sp.add_argument("--levels", default="1,2", help="Comma-separated levels (default 1,2)")
+    sp.add_argument("--dry-run", action="store_true", help="Plan only; send no requests")
+    sp.add_argument("--checkpoint", default=None, help="Checkpoint path (default <out>/checkpoint.json)")
+    sp.add_argument("--resume", action="store_true", help="Skip tasks already finished in the checkpoint")
+    sp.add_argument("--fail-fast", action="store_true", help="Stop after the first ERROR")
+    sp.add_argument("--fail-on-vulnerable", action="store_true", help="Exit 1 if any lab is VULNERABLE")
+    sp.add_argument("--out", default=None, help="Report output directory")
+    sp.add_argument("--quiet", action="store_true", help="Suppress per-task progress lines")
+    sp.set_defaults(func=cmd_scan)
+
+    gp = sub.add_parser("regression", help="Compare a scan report with a baseline and gate regressions")
+    gp.add_argument("report", help="scan.json produced by the scan command")
+    gp.add_argument("--baseline", default=None, help="Baseline JSON (default: bundled v1.32.0 baseline)")
+    gp.add_argument("--max-regressions", type=int, default=0, help="Allowed BLOCKED->VULNERABLE regressions (default 0)")
+    gp.add_argument("--max-errors", type=int, default=0, help="Allowed ERROR tasks (default 0)")
+    gp.add_argument("--require-complete", action="store_true", help="Fail if any baseline task is missing from the report")
+    gp.add_argument("--format", choices=["text", "json"], default="text")
+    gp.add_argument("--out", default=None, help="Write regression result JSON to this path")
+    gp.set_defaults(func=cmd_regression)
+    return p
+
+
+def main(argv=None):
+    _reconfig_stdout()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

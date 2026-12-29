@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.0.0 — 2026-12-29
+
+### Added / 新增
+
+- **Installable production CLI `aigoat-ladder` (`pyproject.toml`, `src/aigoat_ladder/`, `tests/`, `PRODUCTION.md`)**：
+  - 零第三方依赖、Python >= 3.9 的可安装包，console script `aigoat-ladder`；与旧 v1.32.0 矩阵/发布链并存。
+  - 45 lab / 5 surface / L1-L2（90 任务）真实 HTTP 扫描适配器：`agent.runner` 11、`chat.cracky` 12、`rag.kb` 9、`mcp.client` 8、`mcp.host` 5；确定性判分器移植自 build_matrix rubric。
+  - 子命令：`catalog`、`validate-target`、`scan`、`regression`；支持 `--config` JSON、环境变量与默认值优先级、timeout/retries/backoff/rate-limit、并行安全 surface（仅 agent/chat）`--workers`、`--dry-run`、`--checkpoint/--resume`、`--fail-fast`、`--fail-on-vulnerable`。
+  - 报告输出：`scan.json`、`scan.md`、自包含 `scan.html`、`scan.junit.xml`、`checkpoint.json`；登录 token 不落盘不进报告。
+  - 状态与退出码：`VULNERABLE`/`BLOCKED`/`LEVEL_INDEPENDENT`/`ERROR`/`SKIPPED`；`0` 成功、`1` 门禁失败、`2` 执行错误。HTTP/网络/协议/内部异常统一记为 `ERROR`，绝不当作 `BLOCKED`。
+  - 回归门禁：内置 v1.32.0 防守矩阵 90 任务基线（`src/aigoat_ladder/data/baseline.json`），检测 `BLOCKED/LEVEL_INDEPENDENT → VULNERABLE` 回归、改进与缺失，支持 `--max-regressions`、`--max-errors`、`--require-complete`。
+  - 离线测试：23 项单元 + in-process mock target 集成测试（`tests/mock_target.py` + `tests/test_aigoat_ladder.py`），覆盖 catalog/baseline/判分器/HTTP 重试/ERROR 非 BLOCKED/dry-run/全量扫描/报告/断点续跑/回归门禁/凭据不泄漏。
+  - 旧 `scripts/reproduce.py` 保持 17/17 通过。
+
 ## v1.32.0 — 2026-12-29
 
 ### Added / 新增

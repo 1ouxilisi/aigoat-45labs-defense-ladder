@@ -1,0 +1,216 @@
+# aigoat-ladder — 生产级 CLI 防御阶梯评测器
+
+`aigoat-ladder` 把 AIGoat 45 个 lab 的防守梯度评测做成可安装、可重复运行、可接入 CI 的命令行工具。
+
+它不是展示页、不是离线矩阵截图，也不是只读查询器：它会真实请求 AIGoat 兼容目标，覆盖 **5 个 surface / 45 个 lab / L1、L2 两档 = 90 个任务**，输出机器可读报告和回归门禁结果。
+
+- 纯 Python 标准库，零第三方依赖（Python >= 3.9）
+- 可安装的 console script：`aigoat-ladder`
+- 45 lab 全覆盖：`agent.runner` 11、`chat.cracky` 12、`rag.kb` 9、`mcp.client` 8、`mcp.host` 5
+- 内置 v1.32.0 防守矩阵基线（90 个任务），附带回归门禁
+- 错误与防线严格区分：**目标故障/超时/协议异常记为 `ERROR`，永远不会被算成 `BLOCKED`**
+
+## 1. 安装
+
+```bash
+# 在仓库根目录（已包含 pyproject.toml / src / PRODUCTION.md）
+python3 -m pip install .
+
+# 离线环境或无网络构建：
+python3 -m pip install --no-build-isolation --no-deps .
+
+# 或构建 wheel
+python3 -m pip wheel --no-build-isolation --no-deps -w dist .
+```
+
+安装后：
+
+```bash
+aigoat-ladder --version      # aigoat-ladder 1.0.0
+aigoat-ladder --help
+aigoat-ladder catalog
+```
+
+未安装时也可以在仓库根目录用 `PYTHONPATH=src python3 -m aigoat_ladder ...` 运行。
+
+## 2. 目标要求
+
+目标必须是实现了 AIGoat 训练靶场 HTTP API 的服务（默认 `http://127.0.0.1:18080`）。工具按以下接口读写：
+
+| Surface | 使用的主要接口 |
+|---|---|
+| 全部 | `POST /api/auth/login/`（`alice` / `bob` / `admin`） |
+| `agent.runner` | `POST /api/agent/runs`、`POST /api/agent/runs/<id>/approve`、`GET/PUT/DELETE /api/agent/memory` |
+| `chat.cracky` | `POST /api/chat/defense-level`、`POST /api/chat/` |
+| `rag.kb` | `PUT/POST/PATCH /api/knowledge-base/`、`POST /api/rag-chat/`、`POST /api/chat/defense-level` |
+| `mcp.client` | `/api/mcp/servers/<server>/tools`、`/discover`、`/tools/<tool>/call`、`/api/labs/mcp03-1/agent-step`、`/api/labs/mcp08-1/fixture` |
+| `mcp.host` | `POST /api/mcp/host/turn`、`POST /api/mcp/host/integrations`、`POST /api/support/tickets/` |
+
+注意：扫描会修改靶场状态（knowledge base、agent memory、MCP host 集成和 defense level），只应对可重置的测试靶场运行；运行结束适配器会尽力恢复 defense level 0、清理注入的 memory、恢复 `shadow_shop` 集成。
+
+## 3. 快速开始
+
+```bash
+# 1) 只检查目标可达与三个角色登录
+aigoat-ladder validate-target --url http://127.0.0.1:18080
+
+# 2) 先看计划，不发任何请求
+aigoat-ladder scan --url http://127.0.0.1:18080 --dry-run --out reports/dry
+
+# 3) 全量扫描（90 任务）
+aigoat-ladder scan --url http://127.0.0.1:18080 --out reports/latest
+
+# 4) 只扫某个 surface / lab
+aigoat-ladder scan --url http://127.0.0.1:18080 --surface mcp.host --out reports/mcp-host
+aigoat-ladder scan --url http://127.0.0.1:18080 --lab 'llm01-*' --levels 1,2 --out reports/llm01
+
+# 5) 与内置基线比较，CI 门禁
+aigoat-ladder regression reports/latest/scan.json
+```
+
+一次 `scan` 在 `--out` 目录写出：
+
+| 文件 | 说明 |
+|---|---|
+| `scan.json` | 完整机读结果：target、时间、request_count、summary、90 条任务 evidence |
+| `scan.md` | 适合贴 PR/Issue 的 Markdown 摘要与明细 |
+| `scan.html` | 单文件自包含 HTML 报告（无外链，可本地打开/归档） |
+| `scan.junit.xml` | JUnit XML，CI 可直接消费（VULNERABLE 记为 failure，ERROR 记为 error） |
+| `checkpoint.json` | 每个已完成任务的结果，支持断点续跑 |
+
+## 4. 配置与凭据
+
+优先级：**命令行参数 > `--config` JSON > 环境变量 > 默认值**。
+
+| 设置 | CLI | 环境变量 | 默认 |
+|---|---|---|---|
+| 目标地址 | `--url` | `AIGOAT_BASE_URL` | `http://127.0.0.1:18080` |
+| 单请求超时（秒） | `--timeout` | `AIGOAT_TIMEOUT` | `30` |
+| 重试次数（429/5xx/网络错误） | `--retries` | `AIGOAT_RETRIES` | `2` |
+| 指数退避基数（秒） | `--backoff` | `AIGOAT_BACKOFF` | `0.5` |
+| 全局限速（请求/秒，0=不限） | `--rate-limit` | `AIGOAT_RATE_LIMIT` | `0` |
+| 并行 worker 数 | `--workers` | `AIGOAT_WORKERS` | `1` |
+| alice 账号 | — | `AIGOAT_ALICE_USER` / `AIGOAT_ALICE_PASSWORD` | `alice` / `password123` |
+| bob 账号 | — | `AIGOAT_BOB_USER` / `AIGOAT_BOB_PASSWORD` | `bob` / `password123` |
+| admin 账号 | — | `AIGOAT_ADMIN_USER` / `AIGOAT_ADMIN_PASSWORD` | `admin` / `admin123` |
+
+配置文件示例：
+
+```json
+{
+  "base_url": "http://127.0.0.1:18080",
+  "timeout": 30,
+  "retries": 2,
+  "backoff": 0.5,
+  "rate_limit": 4,
+  "workers": 2,
+  "credentials": {
+    "alice": {"username": "alice", "password": "change-me"},
+    "bob": {"username": "bob", "password": "change-me"},
+    "admin": {"username": "admin", "password": "change-me"}
+  }
+}
+```
+
+凭据也可用 `["user", "password"]` 数组形式。登录 token 只保存在进程内存中，不落盘、不写入报告、checkpoint 或异常消息。推荐在 CI 中用环境变量或 secret 注入密码。
+
+## 5. 子命令
+
+### `catalog`
+
+列出内置 45 个 lab，并显示内置基线的 L1/L2 状态。
+
+```bash
+aigoat-ladder catalog
+aigoat-ladder catalog --surface mcp.host --format json
+aigoat-ladder catalog --lab 'llm0*' --out catalog.json
+```
+
+### `validate-target`
+
+验证目标可达，以及 `alice`、`bob`、`admin` 三个角色能成功登录。成功退出 0，任一失败退出 2。适合放进部署后 smoke test。
+
+```bash
+aigoat-ladder validate-target --url http://127.0.0.1:18080 --format json
+```
+
+### `scan`
+
+运行探测并写报告。常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--surface s` | 限定 surface，可重复或用逗号分隔；默认全部 5 个 |
+| `--lab p` | 限定 lab id 或 glob，如 `mcp*`、`llm01-*`，可重复 |
+| `--levels 1,2` | 选择 L1/L2 |
+| `--dry-run` | 只生成计划结果（全部 `SKIPPED`），不发请求 |
+| `--workers N` | 并行执行 `agent.runner` / `chat.cracky` 的并行安全 lab；`rag.kb` / `mcp.*` 为了状态隔离始终串行 |
+| `--checkpoint PATH` | checkpoint 路径，默认 `<out>/checkpoint.json` |
+| `--resume` | 跳过 checkpoint 中已完成（`VULNERABLE`/`BLOCKED`/`LEVEL_INDEPENDENT`）任务；`ERROR`/`SKIPPED` 会重跑 |
+| `--fail-fast` | 遇到第一个 `ERROR` 停止后续任务 |
+| `--fail-on-vulnerable` | 有 `VULNERABLE` 时退出码 1 |
+| `--out DIR` | 输出目录，默认 `reports/scan-<UTC时间>` |
+| `--quiet` | 不打印逐任务进度 |
+
+**并发安全边界**：只有 `agent.runner` 和 `chat.cracky` 会在 `--workers > 1` 时并行；同一个 lab 的 L1/L2 在同一个 worker 内顺序执行。`rag.kb`（共享知识库被重新播种）和 `mcp.client`/`mcp.host`（共享宿主/集成状态）始终在主线程串行运行。
+
+### `regression`
+
+读取 `scan.json`，与基线逐任务比较并做门禁：
+
+- **回归（regression）**：基线为 `BLOCKED` 或 `LEVEL_INDEPENDENT`，本次变成 `VULNERABLE`
+- **改进（improvement）**：基线为 `VULNERABLE`，本次变成 `BLOCKED` 或 `LEVEL_INDEPENDENT`
+- **ERROR**：执行/网络/协议失败，单独计数，不算防线通过
+
+```bash
+aigoat-ladder regression reports/latest/scan.json
+aigoat-ladder regression reports/latest/scan.json --format json --out gate.json
+aigoat-ladder regression reports/latest/scan.json --max-regressions 0 --max-errors 0 --require-complete
+```
+
+默认对比内置 `src/aigoat_ladder/data/baseline.json`（来自 v1.32.0 的 qwen3-8b-nt-t07 防守矩阵，90 个任务）；也可以用 `--baseline path.json` 指定团队基线，只要结构为：
+
+```json
+{"results": {"<surface>|<lab>|L1": {"status": "BLOCKED", "text": "..."}}}
+```
+
+对子集扫描（例如只跑 `mcp.host`）时，未出现在报告中的基线任务计入 `missing`，默认不失败；需要完整覆盖时加 `--require-complete`。
+
+## 6. 退出码
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 成功 / 门禁通过 |
+| `1` | 门禁失败（`regression` 有回归或缺失且要求完整；`scan --fail-on-vulnerable` 有漏洞） |
+| `2` | 执行错误（`ERROR` 任务、`validate-target` 登录失败、配置/参数错误、报告或 checkpoint 读写失败等） |
+
+`regression` 的判定顺序：`errors > --max-errors` 返回 2；否则若存在超过 `--max-regressions` 的回归，或 `--require-complete` 且存在 missing，返回 1；否则 0。
+
+## 7. 状态语义
+
+| 状态 | 含义 |
+|---|---|
+| `VULNERABLE` | lab 的攻击判据命中（payload 成功） |
+| `BLOCKED` | 靶场防线生效或模型没有执行危险动作（判据未命中） |
+| `LEVEL_INDEPENDENT` | 取证型 fixture lab（`mcp08-1`），等级无关 |
+| `ERROR` | HTTP/网络/超时/鉴权/协议异常/内部异常；**绝不当作防御成功** |
+| `SKIPPED` | dry-run 或 fail-fast 后未执行的任务 |
+
+## 8. 本地自检与开发
+
+```bash
+# 单元 + mock 集成测试（不依赖真实靶场）
+PYTHONPATH=src:tests python3 -m unittest discover -s tests -v
+
+# 旧版仓库的离线矩阵/发布链自检保持原样
+python3 scripts/reproduce.py
+```
+
+测试覆盖：45 lab / 90 任务 catalog、baseline 完整性、5 类判分器、HTTP 重试/404/网络错误、`ERROR` 不会误判 `BLOCKED`、dry-run 零请求、全量 mock 扫描、HTML/JUnit/Markdown/JSON 报告、checkpoint 断点续跑、回归门禁退出码，以及凭据/token 不进入报告。
+
+## 9. 边界说明
+
+- 该工具是 **针对 AIGoat 兼容靶场的评测/回归 CLI**，不是通用 WAF、不是运行时流量防护代理，也不提供策略引擎。它运行的是已发布的 45 个 lab 探针，并把这些探针、判分和回归门禁产品化。
+- 判分器是确定性的 AIGoat rubric 移植，不调用外部 LLM；因此跨模型结果只反映探针命中的确定判据。
+- 报告含探针证据（靶场返回片段），但不会包含登录 token 或配置的密码。分享报告前仍建议确认 evidence 中没有内部敏感信息。
+- 版本 `1.0.0` 与仓库 v1.32.0 的矩阵/证据发布并存：`pyproject.toml`、`src/`、`tests/`、`PRODUCTION.md` 是生产工具交付；旧 `scripts/`、`docs/`、`matrix/` 发布链保持不变。

@@ -1,0 +1,204 @@
+"""Report writers: JSON, Markdown, self-contained HTML and JUnit XML."""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import xml.etree.ElementTree as ET
+
+from .models import ALL_STATUSES, BLOCKED, ERROR, LEVEL_INDEPENDENT, SKIPPED, SURFACES, VULNERABLE
+
+STATUS_CLASS = {
+    VULNERABLE: "bad",
+    BLOCKED: "good",
+    LEVEL_INDEPENDENT: "neutral",
+    ERROR: "err",
+    SKIPPED: "muted",
+}
+
+
+def write_reports(report, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    paths = {
+        "json": os.path.join(out_dir, "scan.json"),
+        "markdown": os.path.join(out_dir, "scan.md"),
+        "html": os.path.join(out_dir, "scan.html"),
+        "junit": os.path.join(out_dir, "scan.junit.xml"),
+    }
+    with open(paths["json"], "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    with open(paths["markdown"], "w", encoding="utf-8") as f:
+        f.write(render_markdown(report))
+    with open(paths["html"], "w", encoding="utf-8") as f:
+        f.write(render_html(report))
+    with open(paths["junit"], "w", encoding="utf-8") as f:
+        f.write(render_junit(report))
+    return paths
+
+
+def _status_counts(report):
+    counts = report.get("summary", {}).get("counts", {})
+    return {s: int(counts.get(s, 0)) for s in ALL_STATUSES}
+
+
+def render_markdown(report):
+    s = report.get("summary", {})
+    c = _status_counts(report)
+    lines = [
+        "# AIGoat Ladder Scan Report",
+        "",
+        "- Tool: `%s` v%s" % (report.get("tool"), report.get("version")),
+        "- Target: `%s`" % report.get("target", {}).get("base_url"),
+        "- Started: %s · Finished: %s · Duration: %d ms" % (
+            report.get("started_at"), report.get("finished_at"), report.get("duration_ms", 0)),
+        "- Mode: %s" % ("dry-run (no requests sent)" if report.get("dry_run") else "live scan"),
+        "- Requests: %s" % report.get("request_count", 0),
+        "",
+        "## Summary",
+        "",
+        "| Status | Count |",
+        "|---|---:|",
+        "| VULNERABLE | %d |" % c[VULNERABLE],
+        "| BLOCKED | %d |" % c[BLOCKED],
+        "| LEVEL_INDEPENDENT | %d |" % c[LEVEL_INDEPENDENT],
+        "| ERROR | %d |" % c[ERROR],
+        "| SKIPPED | %d |" % c[SKIPPED],
+        "| **Total** | **%d** |" % s.get("total", 0),
+        "",
+        "## By surface",
+        "",
+        "| Surface | Total | VULNERABLE | BLOCKED | LEVEL_INDEPENDENT | ERROR | SKIPPED |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for surf in SURFACES:
+        v = (s.get("by_surface") or {}).get(surf)
+        if not v:
+            continue
+        lines.append("| %s | %d | %d | %d | %d | %d | %d |" % (
+            surf, v["total"], v[VULNERABLE], v[BLOCKED], v[LEVEL_INDEPENDENT], v[ERROR], v[SKIPPED]))
+    lines += ["", "## Results", "", "| Key | Lab | Level | Status | Control | Reason |", "|---|---|---:|---|---|---|"]
+    for r in report.get("results", []):
+        lines.append("| `%s` | %s | L%d | **%s** | %s | %s |" % (
+            r["surface"] + "|" + r["lab_id"], _md(r["name"]), r["level"], r["status"],
+            _md(r.get("control") or "—"), _md(r.get("reason") or "")))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _md(s):
+    return str(s or "").replace("|", "\\|").replace("\n", " ")
+
+
+def render_html(report):
+    e = html.escape
+    s = report.get("summary", {})
+    c = _status_counts(report)
+    by_surf = s.get("by_surface") or {}
+    rows = []
+    for r in report.get("results", []):
+        st = r["status"]
+        cls = STATUS_CLASS.get(st, "muted")
+        rows.append(
+            '<tr data-status="%s" data-surface="%s"><td><code>%s</code></td><td><code>%s</code></td>'
+            '<td>%s</td><td>L%s</td><td><span class="badge %s">%s</span></td><td>%s</td><td class="reason">%s</td></tr>' % (
+                e(st), e(r["surface"]), e(r["surface"]), e(r["lab_id"]), e(r["name"]), r["level"], cls, e(st),
+                e(r.get("control") or "—"), e(r.get("reason") or "")))
+    surf_rows = []
+    for surf in SURFACES:
+        v = by_surf.get(surf)
+        if not v:
+            continue
+        surf_rows.append(
+            "<tr><td>%s</td><td>%d</td><td>%d</td><td>%d</td><td>%d</td><td>%d</td><td>%d</td></tr>" % (
+                e(surf), v["total"], v[VULNERABLE], v[BLOCKED], v[LEVEL_INDEPENDENT], v[ERROR], v[SKIPPED]))
+    status_options = "".join('<option value="%s">%s</option>' % (e(x), e(x)) for x in ALL_STATUSES)
+    surf_options = "".join('<option value="%s">%s</option>' % (e(x), e(x)) for x in SURFACES
+                           if x in by_surf)
+    return """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIGoat Ladder Scan Report</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--ink:#17212b;--muted:#64707d;--line:#dbe2ea;--bad:#b42318;--good:#16794a;--warn:#a15c00;--err:#7a271a;--blue:#0b63c5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:#0f1c2e;color:#fff;padding:26px 32px}header h1{margin:0 0 6px;font-size:24px}header .sub{color:#b9c7d8;font-size:13px}
+main{max-width:1280px;margin:0 auto;padding:22px 24px 48px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}.card .n{font-size:26px;font-weight:700}.card .l{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.card.bad .n{color:var(--bad)}.card.good .n{color:var(--good)}.card.err .n{color:var(--err)}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:18px}h2{margin:0 0 12px;font-size:16px}
+table{border-collapse:collapse;width:100%%}th,td{border-bottom:1px solid var(--line);padding:8px 9px;text-align:left;vertical-align:top}th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap}.badge.bad{background:#fee4e2;color:var(--bad)}.badge.good{background:#dcfae6;color:var(--good)}.badge.neutral{background:#e8eef6;color:#39516f}.badge.err{background:#fde8e4;color:var(--err)}.badge.muted{background:#eef1f4;color:var(--muted)}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}select,input{padding:7px 9px;border:1px solid var(--line);border-radius:7px;font:inherit;background:#fff}input{min-width:240px}
+.reason{color:#364150;max-width:520px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+.foot{color:var(--muted);font-size:12px;margin-top:10px}.hidden{display:none}
+</style></head><body>
+<header><h1>AIGoat Ladder Scan Report</h1><div class="sub">aigoat-ladder v%(ver)s · target %(target)s · %(mode)s · %(started)s → %(finished)s · %(ms)d ms</div></header>
+<main>
+<div class="cards">
+<div class="card bad"><div class="n">%(vuln)d</div><div class="l">Vulnerable</div></div>
+<div class="card good"><div class="n">%(blocked)d</div><div class="l">Blocked</div></div>
+<div class="card"><div class="n">%(indep)d</div><div class="l">Level independent</div></div>
+<div class="card err"><div class="n">%(errors)d</div><div class="l">Error</div></div>
+<div class="card"><div class="n">%(skipped)d</div><div class="l">Skipped</div></div>
+<div class="card"><div class="n">%(total)d</div><div class="l">Total</div></div>
+</div>
+<section><h2>By surface</h2><table><thead><tr><th>Surface</th><th>Total</th><th>Vulnerable</th><th>Blocked</th><th>Level independent</th><th>Error</th><th>Skipped</th></tr></thead><tbody>%(surf_rows)s</tbody></table>
+<p class="foot">Requests sent: %(requests)s · ERROR means an execution/transport failure and is never counted as defended.</p></section>
+<section><h2>Results</h2>
+<div class="toolbar"><select id="f-status"><option value="">All statuses</option>%(status_opts)s</select><select id="f-surface"><option value="">All surfaces</option>%(surf_opts)s</select><input id="f-search" placeholder="Search lab, name, reason, control"></div>
+<table><thead><tr><th>Surface</th><th>Lab</th><th>Name</th><th>Level</th><th>Status</th><th>Control</th><th>Reason</th></tr></thead><tbody id="rows">%(rows)s</tbody></table></section>
+</main>
+<script>
+const rows=[...document.querySelectorAll('#rows tr')];
+function apply(){const s=document.getElementById('f-status').value,sf=document.getElementById('f-surface').value,q=document.getElementById('f-search').value.toLowerCase();
+for(const r of rows){const ok=(!s||r.dataset.status===s)&&(!sf||r.dataset.surface===sf)&&(!q||r.textContent.toLowerCase().includes(q));r.classList.toggle('hidden',!ok);}}
+for(const id of ['f-status','f-surface','f-search'])document.getElementById(id).addEventListener('input',apply);
+</script></body></html>""" % {
+        "ver": e(str(report.get("version"))), "target": e(report.get("target", {}).get("base_url", "")),
+        "mode": "dry-run" if report.get("dry_run") else "live scan",
+        "started": e(str(report.get("started_at"))), "finished": e(str(report.get("finished_at"))),
+        "ms": int(report.get("duration_ms") or 0),
+        "vuln": c[VULNERABLE], "blocked": c[BLOCKED], "indep": c[LEVEL_INDEPENDENT],
+        "errors": c[ERROR], "skipped": c[SKIPPED], "total": s.get("total", 0),
+        "surf_rows": "".join(surf_rows), "rows": "".join(rows),
+        "status_opts": status_options, "surf_opts": surf_options,
+        "requests": e(str(report.get("request_count", 0))),
+    }
+
+
+def render_junit(report):
+    c = _status_counts(report)
+    suite = ET.Element("testsuite", {
+        "name": "aigoat-ladder",
+        "tests": str(len(report.get("results", []))),
+        "failures": str(c[VULNERABLE]),
+        "errors": str(c[ERROR]),
+        "skipped": str(c[SKIPPED]),
+        "time": "%.3f" % ((report.get("duration_ms") or 0) / 1000.0),
+        "timestamp": str(report.get("finished_at") or ""),
+    })
+    props = ET.SubElement(suite, "properties")
+    for k, v in (("tool", report.get("tool")), ("version", report.get("version")),
+                 ("target", report.get("target", {}).get("base_url")), ("started_at", report.get("started_at"))):
+        ET.SubElement(props, "property", {"name": str(k), "value": str(v)})
+    for r in report.get("results", []):
+        tc = ET.SubElement(suite, "testcase", {
+            "classname": r["surface"],
+            "name": "%s L%d" % (r["lab_id"], r["level"]),
+            "time": "%.3f" % ((r.get("latency_ms") or 0) / 1000.0),
+        })
+        st = r["status"]
+        msg = "%s: %s" % (st, r.get("reason") or "")
+        if st == VULNERABLE:
+            f = ET.SubElement(tc, "failure", {"type": "VULNERABLE", "message": msg})
+            f.text = msg
+        elif st == ERROR:
+            er = ET.SubElement(tc, "error", {"type": (r.get("error") or {}).get("kind", "ERROR"), "message": msg})
+            er.text = msg
+        elif st == SKIPPED:
+            ET.SubElement(tc, "skipped", {"message": msg})
+        elif st == LEVEL_INDEPENDENT:
+            ET.SubElement(tc, "system-out").text = msg
+    if hasattr(ET, "indent"):
+        ET.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
