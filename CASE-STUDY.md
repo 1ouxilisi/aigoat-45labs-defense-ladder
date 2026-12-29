@@ -8,6 +8,7 @@
 | 规模 | 5 个 surface / 45 个 lab × 2 个本地模型 × 3 档防线（270 格） |
 | 最终版 | **v1.26.0**（2026-12-29，代码与发布包冻结） |
 | 在线报告 | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
+| 一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf |
 | 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.26.0 |
 
 ## 1. 问题

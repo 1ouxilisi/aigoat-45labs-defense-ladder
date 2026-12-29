@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.26.0**
+[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.26.0**
 
 **问题**：Agent 的 L1 输入输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
 
