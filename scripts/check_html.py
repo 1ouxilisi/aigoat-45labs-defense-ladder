@@ -11,12 +11,12 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 10 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议 / 残余风险登记册与双模型证据对照）
-  4. 报告正文卡片：页内目录 11 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 11 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议 / 残余风险登记册与双模型证据对照）
+  4. 报告正文卡片：页内目录 12 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__ / __PLAYBOOK__），内联 SVG 存在；防守选型区块含 8b 基线关键内容、
      模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源、6 份 playbook_diff 与 lab_query.build_playbook_diff 同源、
-     6 份 risks 与 lab_query.build_risks 同源；内联 ladder 与 lab_query.build_ladder 同源；跨模型差异视图 / 复制 Markdown / URL 参数；残余风险区块与双模型证据对照弹窗；
-     防守阶梯区块含两模型首次不再穿透档位 / 控件级归因 / 阶梯差异筛选与阶梯证据对照；溯源元数据指向的 data/ 文件真实存在
+     6 份 risks 与 lab_query.build_risks 同源；内联 ladder 与 lab_query.build_ladder 同源；内联 ladder_diff 与 lab_query.build_ladder_diff 同源；跨模型差异视图 / 复制 Markdown / URL 参数；残余风险区块与双模型证据对照弹窗；
+     防守阶梯区块含两模型首次不再穿透档位 / 控件级归因 / 阶梯差异筛选与阶梯证据对照；阶梯差异审计区块含防御相关 / 判据误伤 / 模型差异 / L0 未照做分类筛选；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -51,6 +51,7 @@ REQUIRED_IDS = [
     "pb-model-seg", "pb-surface-seg", "pb-count", "pb-body", "pb-copy-md", "pb-tip",
     "risks", "risk-scope-seg", "risk-cat-seg", "risk-count", "risk-summary", "risk-body", "risk-limits",
     "ladder", "ladder-surface-seg", "ladder-delta-seg", "ladder-count", "ladder-summary", "ladder-body", "ladder-note",
+    "ladder-audit", "audit-surface-seg", "audit-cat-seg", "audit-count", "audit-summary", "audit-body", "audit-note",
     "cmp-modal", "cmp-title", "cmp-sub", "cmp-body", "cmp-close",
 ]
 
@@ -82,12 +83,16 @@ REQUIRED_CODE = [
     "DATA.playbook_diff",
     "DATA.risks",
     "DATA.ladder",
+    "DATA.ladder_diff",
     "data-pb-lab",
     "function renderRisks(",
     "function openRiskCompare(",
     "function renderLadder(",
     "function openLadderCompare(",
     "function ladderProfileCell(",
+    "function renderAudit(",
+    "function auditBadgeCls(",
+    "AUDIT_CAT_KEYS",
     "function renderEvidencePane(",
     "function closeRiskCompare(",
     'pbState.model !== "8b"',
@@ -97,6 +102,8 @@ REQUIRED_CODE = [
     'p.set("rkc"',
     'p.set("lds"',
     'p.set("ldd"',
+    'p.set("las"',
+    'p.set("lac"',
 ]
 
 REQUIRED_TEXT = [
@@ -169,10 +176,11 @@ REQUIRED_TEXT = [
     "llama31-8b-q4",
     "跨模型差异",
     "复制当前视图 Markdown",
-    "10 个只读工具",
+    "11 个只读工具",
     "aigoat_playbook_diff",
     "aigoat_risks",
     "aigoat_ladder",
+    "aigoat_ladder_diff",
     "残余风险登记册",
     "防守阶梯剖面",
     "首次不再穿透",
@@ -331,6 +339,19 @@ def main():
                          and ladder.get("summary", {}).get("llama31", {}).get("L0") == 6 and ladder.get("summary", {}).get("llama31", {}).get("residual") == 3
                          and len(ladder.get("items", [])) == 45)
             check(ladder_ok, "内联 ladder 与 lab_query.build_ladder 同源（45 lab / 阶梯一致 35 / llama31 更早 7 / 仅残余 3）")
+            ld = data.get("ladder_diff") or {}
+            exld_all = lq.build_ladder_diff(matrix, cross, index)
+            exld_chat = lq.build_ladder_diff(matrix, cross, index, "chat.cracky")
+            ladder_diff_ok = (sorted(ld.keys()) == sorted(["all"] + SURFACES) and len(ld) == 6
+                              and ld.get("all") == exld_all and ld.get("chat.cracky") == exld_chat
+                              and exld_all["summary"]["deltas"] == 10
+                              and exld_all["summary"]["defense_relevant"] == 2
+                              and exld_all["summary"]["not_defense_relevant"] == 8
+                              and exld_all["summary"]["by_category"] == {"true_exploit": 1, "half_true": 1,
+                                                                          "judge_false_positive": 1, "model_difference": 3,
+                                                                          "l0_noncompliance": 4, "other": 0}
+                              and exld_chat["summary"]["deltas"] == 6 and exld_chat["summary"]["defense_relevant"] == 2)
+            check(ladder_diff_ok, "内联 6 份 ladder_diff 与 lab_query.build_ladder_diff 同源（10 条差异 / 防御相关 2 / 判据误伤 1 / 模型差异 3 / L0 未照做 4）")
         except Exception as e:  # noqa
             check(False, "内联 12 份 playbook 与 lab_query.build_playbook 同源", repr(e))
 
@@ -343,9 +364,9 @@ def main():
     check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
 
     # ---- 3b. 页内目录 / 报告正文卡片 / 分享元信息
-    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "risks", "ladder", "deviations", "notes", "repro"]
+    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "risks", "ladder", "ladder-audit", "deviations", "notes", "repro"]
     missing_toc = [t for t in toc_targets if ('href="#%s"' % t) not in html]
-    check(not missing_toc, "页内目录 11 个锚点齐全", ", ".join(missing_toc))
+    check(not missing_toc, "页内目录 12 个锚点齐全", ", ".join(missing_toc))
     pb_start = html.find('<section class="card" id="playbook">')
     pb_end = html.find("</section>", pb_start)
     pb_html = html[pb_start:pb_end] if pb_start >= 0 and pb_end > pb_start else ""
@@ -369,6 +390,14 @@ def main():
           and 'data-ladder-scope="chat.cracky"' in ld_html and 'data-ladder-scope="mcp.host"' in ld_html
           and 'data-ladder-cmp' in html and 'function ladderLevel(' in html and '阶梯对照' in html,
           "防守阶梯区块含范围/差异筛选 + 两模型首次阻断档位 + 阶梯证据对照弹窗标记")
+    la_start = html.find('<section class="card" id="ladder-audit">')
+    la_end = html.find("</section>", la_start)
+    la_html = html[la_start:la_end] if la_start >= 0 and la_end > la_start else ""
+    check(la_start >= 0 and all(k in la_html for k in ["阶梯差异审计", "audit-surface-seg", "audit-cat-seg", "audit-summary", "audit-body", "audit-note", "防御相关"])
+          and 'data-audit-scope="chat.cracky"' in la_html and 'data-audit-scope="rag.kb"' in la_html
+          and 'data-audit-cat' in html and 'data-audit-scope' in html and 'data-ladder-cmp' in html
+          and 'function renderAudit(' in html and 'function auditBadgeCls(' in html and 'DATA.ladder_diff' in html,
+          "阶梯差异审计区块含范围/分类筛选 + 防御相关标记 + 阶梯证据对照复用标记")
     check(all(k in html for k in ['data-pb-model="diff"', 'id="pb-copy-md"', "function renderPlaybookDiff(",
                                      "function currentPlaybookMarkdown(", "DATA.playbook_diff", 'p.set("pbm"', 'p.set("pbs"'])
           and "跨模型不一致明细" in html and "仅 llama31" in html and "已复制当前视图 Markdown" in html,

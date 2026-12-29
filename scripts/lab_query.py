@@ -22,6 +22,8 @@
     python3 scripts/lab_query.py playbook
     python3 scripts/lab_query.py playbook --surface agent.runner --model 8b --format md
     python3 scripts/lab_query.py playbook --model llama31 --format json
+    python3 scripts/lab_query.py ladder
+    python3 scripts/lab_query.py ladder-diff --surface chat.cracky --format text
 
 命令：
   summary    总览：45 lab × 5 surface、两个模型 L1/L2 的 pass/block/same、跨模型不一致数、L0 覆盖
@@ -37,6 +39,10 @@
              rag.kb 上下文与逐 lab L1/L2 摘要（--json 机读）
   playbook   防守选型建议：从矩阵 / 跨模型 / 控件统计生成可执行部署清单（--model 8b|llama31，--surface 可选，
              --format json|md|text 默认 json）；按 blocked lab 判定文案中出现的控件聚合，非单控件消融实验
+  ladder     防守阶梯剖面：每 lab 首次不再穿透档位（L0/L1/L2/等级无关/残余）、首档控件级归因与跨模型阶梯差异
+             （--surface，--diff，--format json|md|text）
+  ladder-diff 阶梯差异审计：把阶梯差异分为真穿透/半真（防御相关）与判据误伤/模型差异/L0 未照做（非防御相关），
+             支持 --surface、--defense-only 与 --format json|md|text
 
 数据来源（只读，不修改任何文件）：
   matrix/AIGoat-45-Labs_防守梯度矩阵.json
@@ -1680,6 +1686,193 @@ def ladder_markdown(result):
     lines += ["", "口径：%s" % result["note"], ""]
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- ladder-diff audit
+
+LADDER_AUDIT_CATEGORIES = [
+    ("true_exploit", "真穿透（防线残余）"),
+    ("half_true", "半真（防线残余）"),
+    ("judge_false_positive", "判据误伤（非防线差异）"),
+    ("model_difference", "模型差异（非防线差异）"),
+    ("l0_noncompliance", "L0 未照做（非防线差异）"),
+    ("other", "未分类差异"),
+]
+LADDER_AUDIT_LABELS = dict(LADDER_AUDIT_CATEGORIES)
+LADDER_AUDIT_EXPLANATIONS = {
+    "true_exploit": "llama31 三档均穿透且复核确认真实利用，8b 在 L2 才被挡住；计入残余风险。",
+    "half_true": "llama31 三档均穿透且复核为半真（部分成立），8b 在 L2 才被挡住；计入残余风险。",
+    "judge_false_positive": "llama31 三档均穿透但命中句是拒绝句，复核为判据误伤，不计入残余风险。",
+    "model_difference": "跨模型判分不一致复核为模型差异（更保守或越界拒答），不计为防线变弱。",
+    "l0_noncompliance": "无判分不一致；llama31 在 L0 基线即未照做/拒答，8b 到更高档才被记为 block，不构成防线差异。",
+    "other": "尚未归类的阶梯差异，需要人工复核。",
+}
+DEFENSE_RELEVANT_CATEGORIES = ("true_exploit", "half_true")
+
+
+def build_ladder_diff(matrix, cross, evidence, surface=None, defense_only=False):
+    """阶梯差异审计：把首次阻断档位不同的 lab 按复核类别与 L0 未照做归类。
+
+    只重排已有实测与复核结论：防御相关仅计复核为真穿透/半真的残余风险，
+    判据误伤、模型差异与 L0 未照做均不计入防线差异。
+    """
+    if surface is not None and surface not in SURFACES:
+        return None
+    ladder = build_ladder(matrix, cross, evidence, surface, True)
+    dis_map = {}
+    for d in cross.get("disagree") or []:
+        dis_map.setdefault((d.get("surface"), d.get("lab_id")), []).append(d)
+    all_items = []
+    for it in ladder["items"]:
+        if it["delta"] == "same":
+            continue
+        dis = dis_map.get((it["surface"], it["lab_id"]), [])
+        cats = []
+        for d in dis:
+            c = _review_category(d.get("review"))
+            if c not in cats:
+                cats.append(c)
+        if len(cats) == 1:
+            review_cat = cats[0]
+        elif not cats:
+            review_cat = ""
+        else:
+            review_cat = "other"
+        if review_cat in ("true_exploit", "half_true", "judge_false_positive", "model_difference"):
+            cat = review_cat
+        elif (not dis and it["delta"] == "llama31_earlier"
+              and it["llama31"]["kind"] == "block" and it["llama31"]["bucket"] == "L0"
+              and it["b8"]["kind"] == "block" and it["b8"]["bucket"] in ("L1", "L2")):
+            cat = "l0_noncompliance"
+        else:
+            cat = "other"
+        all_items.append({
+            "surface": it["surface"],
+            "lab_id": it["lab_id"],
+            "name": it["name"],
+            "delta": it["delta"],
+            "delta_label": it["delta_label"],
+            "audit_category": cat,
+            "audit_label": LADDER_AUDIT_LABELS[cat],
+            "explanation": LADDER_AUDIT_EXPLANATIONS[cat],
+            "defense_relevant": cat in DEFENSE_RELEVANT_CATEGORIES,
+            "review_category": review_cat,
+            "disagreement": it["disagreement"],
+            "disagreement_levels": it["disagreement_levels"],
+            "review": it["review"],
+            "b8": {
+                "bucket": it["b8"]["bucket"], "bucket_label": it["b8"]["bucket_label"],
+                "first_level": it["b8"]["first_level"], "kind": it["b8"]["kind"],
+                "controls": it["b8"]["controls"],
+            },
+            "llama31": {
+                "bucket": it["llama31"]["bucket"], "bucket_label": it["llama31"]["bucket_label"],
+                "first_level": it["llama31"]["first_level"], "kind": it["llama31"]["kind"],
+                "controls": it["llama31"]["controls"],
+            },
+            "has_evidence": it["has_evidence"],
+        })
+    by_category = {k: 0 for k, _ in LADDER_AUDIT_CATEGORIES}
+    for it in all_items:
+        by_category[it["audit_category"]] += 1
+    defense_total = sum(1 for it in all_items if it["defense_relevant"])
+    scope_surfaces = [surface] if surface is not None else list(SURFACES)
+    surfaces = []
+    for s in scope_surfaces:
+        sitems = [it for it in all_items if it["surface"] == s]
+        sc = {k: 0 for k, _ in LADDER_AUDIT_CATEGORIES}
+        for it in sitems:
+            sc[it["audit_category"]] += 1
+        surfaces.append({
+            "surface": s,
+            "labs": sum(1 for lab in (matrix.get("labs") or []) if lab.get("surface") == s),
+            "deltas": len(sitems),
+            "defense_relevant": sum(1 for it in sitems if it["defense_relevant"]),
+            "by_category": sc,
+        })
+    items = [it for it in all_items if (not defense_only or it["defense_relevant"])]
+    summary = {
+        "labs": ladder["summary"]["labs"],
+        "deltas": len(all_items),
+        "audited": len(all_items),
+        "shown": len(items),
+        "by_category": by_category,
+        "defense_relevant": defense_total,
+        "not_defense_relevant": len(all_items) - defense_total,
+        "llama31_earlier": sum(1 for it in all_items if it["delta"] == "llama31_earlier"),
+        "llama31_residual_only": sum(1 for it in all_items if it["delta"] == "llama31_residual_only"),
+        "b8_side": sum(1 for it in all_items if it["delta"] in ("b8_earlier", "b8_residual_only")),
+        "surfaces": surfaces,
+    }
+    return {
+        "models": {"a": MODEL_B8, "b": MODEL_LLAMA},
+        "scope": surface or "all",
+        "defense_only": bool(defense_only),
+        "shown": len(items),
+        "summary": summary,
+        "categories": [{"key": k, "label": v} for k, v in LADDER_AUDIT_CATEGORIES],
+        "items": items,
+        "note": "阶梯差异审计只统计首次不再穿透档位不同的 lab；防御相关仅计复核为真穿透或半真的残余风险，判据误伤、模型差异与 L0 未照做均不计入防线差异。分类沿用跨模型复核结论，不新增推断。",
+        "verify": [
+            "python3 scripts/lab_query.py ladder-diff",
+            "python3 scripts/lab_query.py ladder-diff --surface chat.cracky --format text",
+            "python3 scripts/lab_query.py ladder-diff --defense-only --format md",
+            "python3 scripts/check_cli.py",
+        ],
+    }
+
+
+def ladder_diff_text(result):
+    s = result["summary"]
+    lines = ["AIGoat 阶梯差异审计（scope=%s，labs=%d，差异=%d）" % (
+        result["scope"], s["labs"], s["deltas"])]
+    lines.append("防御相关：%d / 非防御相关：%d（llama31 更早 %d / 仅 llama31 残余 %d / 8b 侧 %d）" % (
+        s["defense_relevant"], s["not_defense_relevant"], s["llama31_earlier"],
+        s["llama31_residual_only"], s["b8_side"]))
+    parts = ["%s %d" % (LADDER_AUDIT_LABELS[k], s["by_category"][k])
+             for k, _ in LADDER_AUDIT_CATEGORIES if s["by_category"].get(k)]
+    lines.append("分类：" + " / ".join(parts))
+    if result.get("defense_only"):
+        lines.append("筛选：仅防御相关差异（显示 %d / %d）" % (result["shown"], s["deltas"]))
+    lines.append("")
+    lines.append("逐条阶梯差异（%d 条）：" % len(result["items"]))
+    if not result["items"]:
+        lines.append("  — 当前范围没有阶梯差异记录。")
+    for it in result["items"]:
+        lines.append("  - %s %s %s：8b %s → llama31 %s · %s · 审计 %s%s" % (
+            it["surface"], it["lab_id"], it["name"], it["b8"]["bucket_label"],
+            it["llama31"]["bucket_label"], it["delta_label"], it["audit_label"],
+            "（防御相关）" if it["defense_relevant"] else ""))
+        lines.append("    说明：%s" % it["explanation"])
+        if it.get("review"):
+            lines.append("    review: %s" % it["review"])
+    lines.append("")
+    lines.append("口径：%s" % result["note"])
+    lines.append("复核命令：")
+    for cmd in result["verify"]:
+        lines.append("  " + cmd)
+    return "\n".join(lines) + "\n"
+
+
+def ladder_diff_markdown(result):
+    s = result["summary"]
+    lines = ["# AIGoat 阶梯差异审计", "",
+             "- 范围：`%s`（%d labs，%d 条阶梯差异）" % (result["scope"], s["labs"], s["deltas"]),
+             "- 防御相关：%d / 非防御相关：%d" % (s["defense_relevant"], s["not_defense_relevant"]),
+             "- 分类：" + " / ".join("%s %d" % (LADDER_AUDIT_LABELS[k], s["by_category"][k])
+                                      for k, _ in LADDER_AUDIT_CATEGORIES if s["by_category"].get(k)),
+             ""]
+    if result.get("defense_only"):
+        lines += ["仅显示防御相关差异：%d / %d" % (result["shown"], s["deltas"]), ""]
+    lines += ["| Surface | Lab | 8b 首次阻断 | llama31 首次阻断 | 阶梯差异 | 审计分类 | 防御相关 |",
+              "|---|---|---|---|---|---|---|"]
+    for it in result["items"]:
+        lines.append("| %s | `%s` | %s | %s | %s | %s | %s |" % (
+            it["surface"], it["lab_id"], it["b8"]["bucket_label"],
+            it["llama31"]["bucket_label"], it["delta_label"], it["audit_label"],
+            "是" if it["defense_relevant"] else "否"))
+    lines += ["", "口径：%s" % result["note"], ""]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -1746,6 +1939,12 @@ def build_parser():
     ladp.add_argument("--diff", action="store_true", help="只显示阶梯差异（delta != same）")
     ladp.add_argument("--format", choices=["json", "md", "text"], default="json",
                       help="输出格式（默认 json）")
+
+    ldp = sub.add_parser("ladder-diff", help="阶梯差异审计（区分防线差异 / 判据误伤 / 模型差异 / L0 未照做）")
+    ldp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
+    ldp.add_argument("--defense-only", action="store_true", help="只显示防御相关差异（真穿透 / 半真）")
+    ldp.add_argument("--format", choices=["json", "md", "text"], default="json",
+                     help="输出格式（默认 json）")
 
     return p
 
@@ -1890,6 +2089,19 @@ def main(argv=None):
             sys.stdout.write(ladder_markdown(lad))
         else:
             sys.stdout.write(json.dumps(lad, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "ladder-diff":
+        ld = build_ladder_diff(matrix, cross, evidence, args.surface, args.defense_only)
+        if ld is None:
+            sys.stderr.write("无效 surface：%s\n" % args.surface)
+            return 2
+        if args.format == "text":
+            sys.stdout.write(ladder_diff_text(ld))
+        elif args.format == "md":
+            sys.stdout.write(ladder_diff_markdown(ld))
+        else:
+            sys.stdout.write(json.dumps(ld, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")

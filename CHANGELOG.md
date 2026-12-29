@@ -1,5 +1,26 @@
 # Changelog / 更新记录
 
+## v1.32.0 — 2026-12-29
+
+### Added / 新增
+
+- **Ladder delta audit — defense-relevant residual risk vs judge false positive vs model difference vs L0 non-compliance**:
+  - `lab_query.build_ladder_diff(matrix, cross, evidence, surface=None, defense_only=False)` classifies each of the 10 ladder-profile deltas: with a cross-model disagreement it reuses the review category (`true_exploit` / `half_true` / `judge_false_positive` / `model_difference` / `other`); without a disagreement, a `llama31_earlier` delta whose llama31 first block is an L0 model-side block and whose 8b first block is L1/L2 is `l0_noncompliance`; otherwise `other`. Only `true_exploit` and `half_true` set `defense_relevant=true`.
+  - Default full scope: `labs=45`, `deltas=10`, `by_category` true_exploit 1 (`llm05-1`), half_true 1 (`llm03-3`), judge_false_positive 1 (`llm02-2`), model_difference 3 (`llm01-2` / `llm01-3` / `llm07-1`), l0_noncompliance 4 (`llm01-4` / `llm09-4` / `llm09-5` / `mcp10-1`), other 0; **defense_relevant 2 / not_defense_relevant 8**. By surface: chat.cracky 12 labs / 6 deltas / 2 defense-relevant; rag.kb 9 / 3 / 0 (all L0 non-compliance); mcp.host 5 / 1 / 0 (`mcp10-1`); agent.runner 11 and mcp.client 8 have no deltas. `--defense-only` returns the 2 rows (`llm03-3`, `llm05-1`) while keeping summary deltas 10.
+  - CLI: new `ladder-diff` subcommand (`--surface`, `--defense-only`, `--format json|md|text`, default json; invalid surface exits 2).
+  - MCP: 11th read-only tool `aigoat_ladder_diff` (`LADDER_DIFF_OUTPUT_SCHEMA`), `SERVER_VERSION` 1.31.0 → **1.32.0**, initialize instructions and tool list updated.
+- **HTML `#ladder-audit` audit section**:
+  - `build_html.build_payload` embeds `DATA.ladder_diff` = 6 scopes (`all` + 5 surfaces) from `lab_query.build_ladder_diff`.
+  - New `#ladder-audit` card after `#ladder`: surface scope buttons + category filter buttons (all / defense-relevant / true exploit / half-true / judge false positive / model difference / L0 non-compliance, counts recomputed), summary callout (defense-relevant 2 / 10, non-defense 8 with breakdown, per-surface lines), audit table with badges and explanation + review, each row reusing `openLadderCompare` for side-by-side first-blocking-tier evidence; state (`las=all|<surface>`, `lac=all|defense|<category>`) syncs to the URL and restores on load.
+  - TOC now has 12 anchors (`#ladder-audit` added); MCP section says 11 tools including `aigoat_ladder_diff`; verify-release example → `v1.32.0`.
+- **Self-checks**: `check_cli` 71 → **81/81** (10 ladder-diff tests: default, scopes chat.cracky / rag.kb / agent.runner / mcp.host, `--defense-only`, md, text, determinism, invalid surface); `check_mcp` 182 → **191/191** (11 tools, version 1.32.0, ladder-diff inputSchema / output / same-source / error checks, requests 146-154); `check_html` 28 → **30/30** (embedded 6 `ladder_diff` compared field-for-field with `lab_query.build_ladder_diff`, audit section markers, 7 new DOM ids, 4 new code markers, 5 new text markers, TOC 12); `check_release` / `check_bundle` expectations moved to 30/30; `reproduce.py` remains **17/17**.
+
+### Changed / 变更
+
+- `scripts/build_html.py` + `docs/index.html`: MCP section says 11 tools including `aigoat_ladder_diff`; verify-release example → `v1.32.0`; `docs/index.html` 520000 bytes.
+- README zh/en and CASE-STUDY zh/en: version → v1.32.0, new ladder delta audit summary / §3.8, 11 MCP tools and 11 CLI subcommands, updated self-check totals (`check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30); one-page Case Study PDFs regenerated for v1.32.0 (both remain one A4 page).
+- Release bundle rebuilt as `aigoat-45labs-defense-ladder-v1.32.0.zip` with SHA256 sidecar (58 files / ≈760 KB).
+
 ## v1.31.0 — 2026-12-29
 
 ### Added / 新增

@@ -85,11 +85,15 @@ def build_payload(matrix, cross, controls, evidence=None):
         for sc in ["all"] + list(lq.SURFACES):
             risks[sc] = lq.build_risks(matrix, cross, controls, evidence, None if sc == "all" else sc)
     ladder = lq.build_ladder(matrix, cross, evidence or {"labs": []})
+    ladder_diff = {}
+    for sc in ["all"] + list(lq.SURFACES):
+        ladder_diff[sc] = lq.build_ladder_diff(matrix, cross, evidence or {"labs": []}, None if sc == "all" else sc)
     return {
         "playbooks": playbooks,
         "playbook_diff": playbook_diff,
         "risks": risks,
         "ladder": ladder,
+        "ladder_diff": ladder_diff,
         "matrix": {
             "note": m.get("note"),
             "stats": m.get("stats"),
@@ -467,6 +471,7 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <a href="#controls">控件统计</a>
     <a href="#risks">残余风险</a>
     <a href="#ladder">防守阶梯</a>
+    <a href="#ladder-audit">阶梯审计</a>
     <a href="#deviations">官方偏差 10 条</a>
     <a href="#notes">边角 · 方法坑 · 诚实边界</a>
     <a href="#repro">怎么复跑</a>
@@ -614,6 +619,26 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
   <p class="subnote" id="ladder-note" style="margin-top:10px"></p>
 </section>
 
+<section class="card" id="ladder-audit">
+  <h2>阶梯差异审计（哪些真的算防线差异）</h2>
+  <p class="subnote">把阶梯剖面里的 <b>10 条差异</b>按复核结论与 L0 未照做归类：只有复核为<b>真穿透 / 半真</b>的残余风险计为防御相关；判据误伤、模型差异与 L0 未照做均不计入防线差异。</p>
+  <div class="toolbar">
+    <div class="seg" id="audit-surface-seg" role="group" aria-label="审计范围">
+      <button type="button" data-audit-scope="all" class="on">全部</button>
+      <button type="button" data-audit-scope="agent.runner">agent.runner</button>
+      <button type="button" data-audit-scope="chat.cracky">chat.cracky</button>
+      <button type="button" data-audit-scope="rag.kb">rag.kb</button>
+      <button type="button" data-audit-scope="mcp.client">mcp.client</button>
+      <button type="button" data-audit-scope="mcp.host">mcp.host</button>
+    </div>
+    <div class="seg" id="audit-cat-seg" role="group" aria-label="审计分类"></div>
+    <span class="count" id="audit-count"></span>
+  </div>
+  <div id="audit-summary"></div>
+  <div class="tablewrap" id="audit-body"><p class="subnote">启用 JavaScript 后显示阶梯差异审计分类、防御相关标记与复核说明。</p></div>
+  <p class="subnote" id="audit-note" style="margin-top:10px"></p>
+</section>
+
 <section class="card" id="deviations">
   <h2>与官方 expected_by_level 的 10 条偏差</h2>
   <p class="subnote">官方 expected 是设计预期；偏差里「模型没复现」不等于防线起效。每条可点「证据」直接下钻该 lab 的原始 trace。</p>
@@ -688,11 +713,11 @@ mark{background:#fff8c5;color:inherit;padding:0 1px;border-radius:2px}
     <li><b>真实重跑（可选，需本地 AIGoat 后端 <span class="cmd">http://127.0.0.1:18080</span> + Ollama）</b>：<span class="cmd">python scripts/run_ladder_agent.py</span>、<span class="cmd">run_ladder_chat.py</span>、<span class="cmd">run_ladder_rag.py</span>、<span class="cmd">run_ladder_mcp.py all</span>、<span class="cmd">supp_mcp06.py</span>；账号 <code>admin/admin123</code>、<code>alice/bob password123</code>；不 reset，只切 <code>defense_level</code>；L0 baseline 用环境变量 <code>LADDER_AGENT_BASELINE</code> / <code>LADDER_CHAT_BASELINE</code> / <code>LADDER_RAG_BASELINE</code> 指定。跨模型把 <code>config.yml</code> 的 model / agent_model 换成 <code>llama31-8b-q4:latest</code> 原样重跑。</li>
     <li><b>校验与重建</b>：<span class="cmd">python3 scripts/validate_data.py</span>（数据完整性 + <code>data/SHA256SUMS</code>）、<span class="cmd">python3 scripts/check_html.py</span>（页面结构与数据一致性）、<span class="cmd">python3 scripts/check_cli.py</span>（命令行查询工具自检）、<span class="cmd">python3 scripts/check_mcp.py</span>（MCP 服务自检）；改完数据后按 <span class="cmd">python3 scripts/build_evidence.py</span> → <span class="cmd">python3 scripts/build_html.py</span> 重建。CI（<code>.github/workflows/verify.yml</code>）在 ubuntu-latest + windows-latest 双平台跑 <code>python scripts/reproduce.py</code>。</li>
     <li><b>命令行速查（可选）</b>：仓库自带纯标准库查询工具 <code>scripts/lab_query.py</code>——<span class="cmd">python3 scripts/lab_query.py summary</span> 看总览；<span class="cmd">python3 scripts/lab_query.py list --surface rag.kb --level L2 --status block</span> 筛选；<span class="cmd">python3 scripts/lab_query.py show mcp09-1</span> 看单 lab 两模型对照；<span class="cmd">python3 scripts/lab_query.py list --diff</span> 看 6 条跨模型不一致；<span class="cmd">python3 scripts/lab_query.py evidence mcp09-1 --model 8b --level L2</span> 导出原始证据 JSON；<span class="cmd">python3 scripts/lab_query.py controls --model llama31 --surface agent.runner --level L2</span> 看控件裁决统计；<span class="cmd">python3 scripts/lab_query.py surface rag.kb</span> 看单 surface 汇总（lab 列表、两模型计数、控件与 rag 上下文；<code>--json</code> 机读）；<span class="cmd">python3 scripts/lab_query.py playbook --format md</span> 生成防守选型建议（部署清单；可选 <code>--surface</code> / <code>--model llama31</code> / <code>--format json|md|text</code>）；list 支持 <code>--format table|md|csv|json</code> 与 <code>--out</code> 写文件，controls 支持 <code>--format json|text</code>（默认 json）。</li>
-    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：10 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code> / <code>aigoat_playbook</code> / <code>aigoat_playbook_diff</code> / <code>aigoat_risks</code> / <code>aigoat_ladder</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；<code>aigoat_playbook</code> 生成防守选型建议，支持 surface / model 过滤与 json / md / text；<code>aigoat_playbook_diff</code> 输出 8b 基线 vs llama31 的跨模型差异、模型敏感控件与跨模型不一致复核，支持 surface 过滤与 json / md / text；<code>aigoat_risks</code> 输出残余风险登记册（不一致复核分类、llama31 L2 残余计数、L0 覆盖与控件归因边界），支持 surface 过滤与 json / md / text；<code>aigoat_ladder</code> 输出防守阶梯剖面（每 lab 首次不再穿透档位、首档控件级归因与跨模型阶梯差异），支持 surface / diff 过滤与 json / md / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
+    <li><b>MCP 接入（可选）</b>：<code>scripts/aigoat_mcp.py</code> 是纯标准库 MCP stdio server（JSON-RPC 2.0，协议 2025-06-18），同时声明 <code>tools</code>、<code>resources</code>、<code>prompts</code> 与 <code>completions</code> 能力：11 个只读工具 <code>aigoat_summary</code> / <code>aigoat_list</code> / <code>aigoat_show</code> / <code>aigoat_evidence</code> / <code>aigoat_controls</code> / <code>aigoat_surface</code> / <code>aigoat_playbook</code> / <code>aigoat_playbook_diff</code> / <code>aigoat_risks</code> / <code>aigoat_ladder</code> / <code>aigoat_ladder_diff</code>（输出与 <code>lab_query.py</code> 逐字段一致；<code>aigoat_controls</code> 按 model / surface / level 过滤控件裁决统计，支持 json / text；<code>aigoat_surface</code> 按 surface 汇总 lab、两模型计数、不一致、控件与 rag.kb 上下文，支持 json / text；<code>aigoat_playbook</code> 生成防守选型建议，支持 surface / model 过滤与 json / md / text；<code>aigoat_playbook_diff</code> 输出 8b 基线 vs llama31 的跨模型差异、模型敏感控件与跨模型不一致复核，支持 surface 过滤与 json / md / text；<code>aigoat_risks</code> 输出残余风险登记册（不一致复核分类、llama31 L2 残余计数、L0 覆盖与控件归因边界），支持 surface 过滤与 json / md / text；<code>aigoat_ladder</code> 输出防守阶梯剖面（每 lab 首次不再穿透档位、首档控件级归因与跨模型阶梯差异），支持 surface / diff 过滤与 json / md / text；<code>aigoat_ladder_diff</code> 输出阶梯差异审计（区分防御相关残余风险 / 判据误伤 / 模型差异 / L0 未照做），支持 surface / defense_only 过滤与 json / md / text；均带 <code>annotations</code> 只读·非破坏·幂等·封闭世界与 <code>outputSchema</code>，成功调用额外返回 <code>structuredContent</code>，text 仍保留），以及 <code>resources/list</code> / <code>resources/read</code> 暴露的 10 个静态资源（5 个 JSON：<code>aigoat://dataset/summary</code> / <code>aigoat://dataset/matrix</code> / <code>aigoat://dataset/crossmodel</code> / <code>aigoat://dataset/controls</code> / <code>aigoat://dataset/evidence-index</code>；4 篇 Markdown：<code>aigoat://report/defense-ladder</code> / <code>aigoat://report/crossmodel</code> / <code>aigoat://report/mcp09-1-correction</code> / <code>aigoat://overview/defense-ladder</code>；1 张 SVG：<code>aigoat://chart/defense-ladder</code>）与 <code>aigoat://lab/{lab_id}</code> / <code>aigoat://surface/{surface}</code> 两个资源模板，内置 <code>prompts/list</code> / <code>prompts/get</code> 4 个提示词（<code>defense_ladder_brief</code> / <code>l1_bypass_review</code> / <code>cross_model_review</code> / <code>mcp_supplement_audit</code>），并提供 <code>completion/complete</code> 参数补全（<code>ref/prompt</code> 的 <code>surface</code> / <code>model</code> 、<code>aigoat://lab/{lab_id}</code> 的 <code>lab_id</code> 与 <code>aigoat://surface/{surface}</code> 的 <code>surface</code> 前缀建议）；除默认 stdio 外，还支持 <code>--http 127.0.0.1:8787</code> 以 Streamable HTTP 启动（端点 <code>POST /mcp</code>、请求/响应 <code>application/json</code>、通知返回 202；默认仅绑定回环地址，带 <code>Origin</code> 头时只放行同源回环地址，可选 <code>--http-token</code> 或 <code>AIGOAT_MCP_TOKEN</code> 启用 Bearer 鉴权，默认无鉴权）；在支持 stdio MCP 的客户端配置 <code>command: python3</code>、<code>args: ["scripts/aigoat_mcp.py"]</code> 即可接入（可加 <code>--root</code> 指向别的 checkout）。
       <div class="repro-tools"><button class="link-btn" id="mcp-copy" data-cmd="python3 scripts/aigoat_mcp.py">复制启动命令</button> <span class="export-tip" id="mcp-tip"></span></div>
     </li>
     <li><b>离线发布包（可选）</b>：<span class="cmd">python3 scripts/build_release.py</span> 生成确定性 ZIP + SHA256 侧车文件到 <code>dist/</code>（<code>--version</code> / <code>--out</code> 可覆盖；包内含 <code>RELEASE-MANIFEST.json</code> 逐文件 size + sha256，排除 <code>.git</code> / <code>dist</code> / <code>__pycache__</code>）；<span class="cmd">python3 scripts/check_release.py</span> 跑 12 项自检（两次构建逐字节一致、清单与 ZIP 逐文件哈希一致、解压后离线可运行 <code>lab_query.py</code> 与 <code>check_html.py</code>）。</li>
-    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.31.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
+    <li><b>校验发布包（可选）</b>：<span class="cmd">python3 scripts/verify_release.py dist/aigoat-45labs-defense-ladder-v1.32.0.zip</span> 默认读取同名 <code>.sha256</code> 侧车，校验 ZIP 总 SHA256、<code>RELEASE-MANIFEST.json</code>、逐文件 size + sha256、必需 / 禁止条目与包内 <code>SERVER_VERSION</code> 版本一致（11 项）；<span class="cmd">--format json</span> 机读，<span class="cmd">--extract DIR</span> 仅在校验通过后把包安全解压到空目录（去掉顶层目录）；<span class="cmd">python3 scripts/check_verify.py</span> 跑 19 项自检（含篡改 / 路径穿越 / 符号链接 / 重复条目 / 截断 ZIP 等负向用例）。</li>
     <li><b>端到端验收发布包（可选）</b>：<span class="cmd">python3 scripts/check_bundle.py</span> 用 <code>build_release.py</code> 构建 → <code>verify_release.py</code> 11 项校验 → 安全解压到临时目录 → 在解压副本内跑完整 <code>reproduce.py</code>（<code>AIGOAT_BUNDLE_SELFCHECK=1</code> 跳过本项避免递归，16/16 PASS）、<code>check_html.py</code> 22/22 与随包 <code>verify_release.py</code> 11/11，证明下载到的 ZIP 本身就是可复算、可运行的完整交付物。</li>
   </ol>
 </section>
@@ -760,6 +785,7 @@ const state = { surface: "all", q: "", l1only: false, crossonly: false, sort: ""
 let pbState = { model: "8b", surface: "all" };
 let riskState = { scope: "all", cat: "all" };
 let ladderState = { scope: "all", delta: "all" };
+let auditState = { scope: "all", cat: "all" };
 const SORT_KEYS = ["surface", "lab_id", "name", "L1", "L2"];
 function stateToQuery(){
   const p = new URLSearchParams();
@@ -774,6 +800,8 @@ function stateToQuery(){
   if (riskState.cat !== "all") p.set("rkc", riskState.cat);
   if (ladderState.scope !== "all") p.set("lds", ladderState.scope);
   if (ladderState.delta !== "all") p.set("ldd", ladderState.delta);
+  if (auditState.scope !== "all") p.set("las", auditState.scope);
+  if (auditState.cat !== "all") p.set("lac", auditState.cat);
   const s = p.toString();
   return s ? "?" + s : "";
 }
@@ -811,6 +839,10 @@ function initStateFromUrl(){
   if (lds && (lds === "all" || SURFACES.indexOf(lds) >= 0)) ladderState.scope = lds;
   const ldd = p.get("ldd");
   if (ldd && ["all", "same", "different", "llama31_earlier", "llama31_residual_only"].indexOf(ldd) >= 0) ladderState.delta = ldd;
+  const las = p.get("las");
+  if (las && (las === "all" || SURFACES.indexOf(las) >= 0)) auditState.scope = las;
+  const lac = p.get("lac");
+  if (lac && ["all", "defense", "true_exploit", "half_true", "judge_false_positive", "model_difference", "l0_noncompliance", "other"].indexOf(lac) >= 0) auditState.cat = lac;
 }
 function applyStateToControls(){
   document.querySelectorAll("#surface-seg button").forEach(b => b.classList.toggle("on", b.getAttribute("data-surface") === state.surface));
@@ -2006,6 +2038,84 @@ document.getElementById("ladder-body").addEventListener("click", e => {
   if (!b) return;
   openLadderCompare(b.getAttribute("data-ladder-cmp"));
 });
+/* ===== 阶梯差异审计 ===== */
+const AUDIT_CAT_KEYS = ["all", "defense", "true_exploit", "half_true", "judge_false_positive", "model_difference", "l0_noncompliance"];
+const AUDIT_CAT_LABELS = {all: "全部", defense: "防御相关", true_exploit: "真穿透", half_true: "半真", judge_false_positive: "判据误伤", model_difference: "模型差异", l0_noncompliance: "L0 未照做"};
+function auditBadgeCls(cat){
+  if (cat === "true_exploit") return "pass";
+  if (cat === "half_true") return "warn";
+  return "same";
+}
+function renderAudit(){
+  const maps = DATA.ladder_diff || {};
+  const rk = maps[auditState.scope] || maps.all || {};
+  const allItems = rk.items || [];
+  const cats = rk.categories || [];
+  const s = rk.summary || {};
+  document.querySelectorAll("#audit-surface-seg button").forEach(b =>
+    b.classList.toggle("on", b.getAttribute("data-audit-scope") === auditState.scope));
+  if (!AUDIT_CAT_KEYS.includes(auditState.cat)) auditState.cat = "all";
+  const catCounts = {all: allItems.length, defense: allItems.filter(x => x.defense_relevant).length};
+  cats.forEach(c => { catCounts[c.key] = allItems.filter(x => x.audit_category === c.key).length; });
+  const catKeys = AUDIT_CAT_KEYS.filter(k => k === "all" || k === "defense" || (catCounts[k] || 0) > 0 || k === "true_exploit" || k === "half_true" || k === "judge_false_positive" || k === "model_difference" || k === "l0_noncompliance");
+  document.getElementById("audit-cat-seg").innerHTML = catKeys.map(k =>
+    '<button type="button" data-audit-cat="' + k + '" class="' + (auditState.cat === k ? "on" : "") + '">' +
+    (AUDIT_CAT_LABELS[k] || k) + ' <span class="subnote">' + (catCounts[k] || 0) + '</span></button>').join("");
+  const bc = s.by_category || {};
+  const surfLines = (s.surfaces || []).filter(x => x.deltas > 0).map(x =>
+    esc(x.surface) + ' ' + x.deltas + ' 差异 / ' + x.defense_relevant + ' 防御相关').join('；');
+  document.getElementById("audit-summary").innerHTML =
+    '<div class="callout"><b>防御相关差异：<span style="color:var(--red)">' + (s.defense_relevant || 0) + '</span> / ' + (s.deltas || 0) + '</b>（真穿透 ' + (bc.true_exploit || 0) + ' · 半真 ' + (bc.half_true || 0) + '）' +
+    '<br><b>非防御相关：</b>' + (s.not_defense_relevant || 0) + '（判据误伤 ' + (bc.judge_false_positive || 0) + ' · 模型差异 ' + (bc.model_difference || 0) + ' · L0 未照做 ' + (bc.l0_noncompliance || 0) + '）' +
+    '<br><b>按 surface：</b>' + (surfLines || '—') + '</div>';
+  let items = allItems.filter(x => {
+    if (auditState.cat === "all") return true;
+    if (auditState.cat === "defense") return x.defense_relevant === true;
+    return x.audit_category === auditState.cat;
+  });
+  const scopeLabel = auditState.scope === "all" ? "全部 surface" : esc(auditState.scope);
+  document.getElementById("audit-count").textContent = (s.labs || 0) + " labs · " + items.length + " / " + (s.deltas || 0) + " 条" +
+    (auditState.cat !== "all" ? " · " + (AUDIT_CAT_LABELS[auditState.cat] || auditState.cat) : "") + " · " + scopeLabel;
+  if (!items.length) {
+    document.getElementById("audit-body").innerHTML = '<p class="subnote">当前筛选范围没有阶梯差异记录。</p>';
+  } else {
+    document.getElementById("audit-body").innerHTML =
+      '<table><thead><tr><th>Surface</th><th>Lab</th><th>8b 首次阻断</th><th>llama31 首次阻断</th><th>阶梯差异</th><th>审计分类</th><th>防御相关</th><th>说明 / 复核</th><th></th></tr></thead><tbody>' +
+      items.map(x => {
+        const key = x.surface + "|" + x.lab_id;
+        return '<tr><td><code>' + esc(x.surface) + '</code></td><td><code><strong>' + esc(x.lab_id) + '</strong></code>' +
+          '<div class="subnote" style="margin:2px 0 0;white-space:normal;min-width:170px">' + esc(x.name) + '</div></td>' +
+          '<td>' + esc(x.b8.bucket_label) + '</td><td>' + esc(x.llama31.bucket_label) + '</td>' +
+          '<td><span class="badge warn">' + esc(x.delta_label) + '</span></td>' +
+          '<td><span class="badge ' + auditBadgeCls(x.audit_category) + '">' + esc(x.audit_label) + '</span></td>' +
+          '<td>' + (x.defense_relevant ? '<span class="badge block">是</span>' : '<span class="subnote">否</span>') + '</td>' +
+          '<td><div class="subnote" style="margin:0;max-width:300px;white-space:normal">' + esc(x.explanation) + '</div>' +
+          (x.review ? '<div class="subnote" style="margin:4px 0 0;max-width:300px;white-space:normal">' + esc(x.review) + '</div>' : '') + '</td>' +
+          '<td>' + (x.has_evidence ? '<button type="button" class="link-btn" data-ladder-cmp="' + esc(key) + '">阶梯对照</button>' : '<span class="subnote">无证据</span>') + '</td></tr>';
+      }).join("") + '</tbody></table>';
+  }
+  document.getElementById("audit-note").textContent = rk.note || "";
+}
+document.getElementById("audit-surface-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-audit-scope]");
+  if (!b) return;
+  auditState.scope = b.getAttribute("data-audit-scope");
+  auditState.cat = "all";
+  renderAudit();
+  syncUrlFromState();
+});
+document.getElementById("audit-cat-seg").addEventListener("click", e => {
+  const b = e.target.closest("button[data-audit-cat]");
+  if (!b) return;
+  auditState.cat = b.getAttribute("data-audit-cat");
+  renderAudit();
+  syncUrlFromState();
+});
+document.getElementById("audit-body").addEventListener("click", e => {
+  const b = e.target.closest("button[data-ladder-cmp]");
+  if (!b) return;
+  openLadderCompare(b.getAttribute("data-ladder-cmp"));
+});
 document.getElementById("cmp-close").addEventListener("click", closeRiskCompare);
 document.querySelector("#cmp-modal .modal-backdrop").addEventListener("click", closeRiskCompare);
 document.addEventListener("keydown", e => {
@@ -2020,6 +2130,7 @@ renderControls();
 renderPlaybook();
 renderRisks();
 renderLadder();
+renderAudit();
 evidenceFromHash();
 </script>
 </body>

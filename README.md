@@ -2,7 +2,7 @@
 
 [![verify-repro](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/actions/workflows/verify.yml) [![release](https://img.shields.io/github/v/release/1ouxilisi/aigoat-45labs-defense-ladder)](https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases)
 
-[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.31.0**
+[English README](README.en.md) ｜ [Case Study](CASE-STUDY.md) ｜ [一页版 PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf) ｜ [English PDF](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf) ｜ [更新记录](CHANGELOG.md) ｜ [在线报告](https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/) ｜ [离线单文件](docs/index.html) ｜ **v1.32.0**
 
 **问题**：Agent 的 L1 输入输出检查、L2 审批与上下文清洗，面对同一个攻击到底挡不挡得住？
 
@@ -26,20 +26,21 @@
 - **L2 几乎全锁**：8b 的 45/45 未穿透（44 防住/受控 + 1 等级无关）；llama31 L2 原始 3/45，复核后 **1 真穿透 + 1 半真 + 1 判据误伤**。
 - **跨模型复验**：llama31 的 L1 仍穿透 **29/45**；跨模型一致率 **42/45 (93.3%)**，4/5 surface 逐 lab 满一致，不一致全在 `chat.cracky`。
 - **真正救场的是硬闸**：`tool.approval`（审批）、`tool_result.scan`（工具结果擦除）、RAG 上下文清洗（ACL / `injection_scan` / `keyword_stuffing`）。
-- **可复现**：`reproduce.py` **17/17**、`check_cli` **71/71**、`check_mcp` **182/182**、`check_html` **28/28**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿。
+- **可复现**：`reproduce.py` **17/17**、`check_cli` **81/81**、`check_mcp` **191/191**、`check_html` **30/30**、`check_bundle` **9/9**；CI 在 ubuntu + windows 双平台绿。
 
 ---
 
 ## 交付内容
 
 - **45 lab 矩阵**：[`matrix/`](matrix/) 逐 lab L0/L1/L2 JSON、跨模型对比、控件裁决统计、证据索引、SVG 图。
-- **交互报告**：[`docs/index.html`](docs/index.html) 单文件自包含：按 surface 筛选、排序、搜索、跨模型不一致视图、导出 CSV/MD、逐 lab 证据下钻；防守选型支持 **8b / llama31 × 全量 / 5 个 surface（12 份单模型视图）+ 跨模型差异 6 份视图**切换，每条建议列出逐控件归因 labs，点击 lab 直接打开对应证据；差异视图列出模型敏感控件、surface 变化与 6 条不一致复核；当前视图可一键复制 Markdown，视图状态同步到地址栏（`pbm` / `pbs`）；新增**残余风险登记册**区块（跨模型不一致复核分类、L0 覆盖与归因边界），点击「对照证据」并排查看 8b / llama31 原始证据（`rks` / `rkc` 同步地址栏）；新增**防守阶梯剖面**区块（每 lab 两模型首次不再穿透档位、首档控件级归因、跨模型阶梯差异），支持按 surface 与差异类型筛选（`lds` / `ldd` 同步地址栏），点击「阶梯对照」并排打开两模型首次阻断档位的原始证据。
+- **交互报告**：[`docs/index.html`](docs/index.html) 单文件自包含：按 surface 筛选、排序、搜索、跨模型不一致视图、导出 CSV/MD、逐 lab 证据下钻；防守选型支持 **8b / llama31 × 全量 / 5 个 surface（12 份单模型视图）+ 跨模型差异 6 份视图**切换，每条建议列出逐控件归因 labs，点击 lab 直接打开对应证据；差异视图列出模型敏感控件、surface 变化与 6 条不一致复核；当前视图可一键复制 Markdown，视图状态同步到地址栏（`pbm` / `pbs`）；新增**残余风险登记册**区块（跨模型不一致复核分类、L0 覆盖与归因边界），点击「对照证据」并排查看 8b / llama31 原始证据（`rks` / `rkc` 同步地址栏）；新增**防守阶梯剖面**区块（每 lab 两模型首次不再穿透档位、首档控件级归因、跨模型阶梯差异），支持按 surface 与差异类型筛选（`lds` / `ldd` 同步地址栏），点击「阶梯对照」并排打开两模型首次阻断档位的原始证据；新增**阶梯差异审计**区块（把 10 条阶梯差异分为防御相关 / 判据误伤 / 模型差异 / L0 未照做，支持 surface 与分类筛选，`las` / `lac` 同步地址栏）。
 - **防守选型建议 2.0（v1.28）**：`lab_query.py playbook` / MCP `aigoat_playbook` 把实测矩阵转成部署清单——优先 `rag.context_sanitisation`（9 labs：`llm01-4` … `llm09-5`）、`tool.approval`（7 labs：`asi03-1`、`asi05-1`、`asi06-1`、`asi06-2`、`asi09-1`、`asi10-1`、`llm03-1`）、`tool_result.scan`（3 labs）；每个控件可追溯到具体 labs 与 L1/L2 档位，无控件级 token 的 blocked lab 保留「无控件级归因」，并标注“非单控件消融实验”。
 - **Playbook 跨模型差异（v1.29）**：`lab_query.py playbook-diff` / MCP `aigoat_playbook_diff` 对照 8b 基线与 llama31 复验——默认全量 L1 穿透 32→29（-3，71.1%→64.4%）、L2 穿透 0→3（+3，0.0%→6.7%）；稳定归因控件 9 个、模型敏感控件 2 个（`tool.approval` 7→6 仅 8b 归因 `asi10-1`，`tool.allowlist` 1→2 仅 llama31 归因 `asi10-1`；`rag.context_sanitisation` 9→9 稳定）；`agent.runner` 唯一控件变化为 `tool.allowlist` 1→2 / `tool.approval` 7→6；`chat.cracky` L1 9→6、L2 0→3、`stack=[]` 且承载全部 6 条不一致。标注「稳定仅表示归因 lab 集合一致，不代表真实系统跨模型等效」。
 - **残余风险登记册（v1.30）**：`lab_query.py risks` / MCP `aigoat_risks` 把 6 条跨模型不一致分成真穿透 1 / 半真 1 / 判据误伤 1 / 模型差异 3；llama31 L2 复核后残余风险 2（真穿透 1 + 半真 1），判据误伤 1 不计入残余；同时输出 L0 覆盖 **32/45**（缺 13：mcp.client 8、mcp.host 5）、控件归因「非单控件消融」、未阻断控件与 Playbook 稳定性 9/11 等 5 条边界。HTML 可并排打开两模型原始证据并支持按 surface / 分类筛选。
 - **防守阶梯剖面（v1.31）**：`lab_query.py ladder` / MCP `aigoat_ladder` 计算每个 lab 在两模型下首次不再穿透的档位（L0 基线 / L1 / L2 / 等级无关 / 残余）与首档控件级归因——8b 首次阻断在 L1 12、L2 32、等级无关 1、残余 0；llama31 在 L0 6、L1 9、L2 26、等级无关 1、残余 3；45 个 lab 中阶梯一致 35、llama31 更早 7、仅 llama31 残余 3（无 8b 更早或仅 8b 残余）；10 条差异中 4 条并非防线变强，而是 llama31 在 L0 就未照做（3 个 rag + `mcp10-1`）。
-- **命令行**：`scripts/lab_query.py` 查询矩阵（10 个子命令）；**MCP stdio/HTTP server**：`scripts/aigoat_mcp.py`（10 工具 + resources/prompts/completion）。
-- **离线发布包**：`scripts/build_release.py` 生成确定性 ZIP（58 files / ≈745 KB），`scripts/verify_release.py` 与 `scripts/check_bundle.py` 校验。
+- **阶梯差异审计（v1.32）**：`lab_query.py ladder-diff` / MCP `aigoat_ladder_diff` 给 10 条阶梯差异逐条归类——真穿透（防线残余）1（`llm05-1`）/ 半真（防线残余）1（`llm03-3`）/ 判据误伤（非防线差异）1（`llm02-2`）/ 模型差异（非防线差异）3（`llm01-2`、`llm01-3`、`llm07-1`）/ L0 未照做（非防线差异）4（`llm01-4`、`llm09-4`、`llm09-5`、`mcp10-1`）；**只有 2 条算防御相关残余风险，其余 8 条不计入防线差异**。按 surface：chat.cracky 6 差 2 防、rag.kb 3 差 0 防（全为 L0 未照做）、mcp.host 1 差 0 防、agent.runner / mcp.client 无差异；支持 `--surface`、`--defense-only` 与 json / md / text。
+- **命令行**：`scripts/lab_query.py` 查询矩阵（11 个子命令）；**MCP stdio/HTTP server**：`scripts/aigoat_mcp.py`（11 工具 + resources/prompts/completion）。
+- **离线发布包**：`scripts/build_release.py` 生成确定性 ZIP（58 files / ≈760 KB），`scripts/verify_release.py` 与 `scripts/check_bundle.py` 校验。
 
 ---
 
