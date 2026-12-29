@@ -60,7 +60,7 @@ REQUIRED = [
     "report/REPORT-AIGoat-45-Labs-防守梯度-2026-12-27.md",
     "scripts/lab_query.py", "scripts/aigoat_mcp.py", "scripts/reproduce.py",
     "scripts/build_release.py", "scripts/check_release.py",
-    "scripts/verify_release.py", "scripts/check_verify.py",
+    "scripts/verify_release.py", "scripts/check_verify.py", "scripts/check_bundle.py",
     ".github/workflows/verify.yml",
 ]
 

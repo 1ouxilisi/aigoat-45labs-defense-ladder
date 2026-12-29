@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v1.26.0 — 2026-12-29
+
+### Added / 新增
+
+- **End-to-end release bundle acceptance `scripts/check_bundle.py`** (stdlib only, 9 checks):
+  - Builds a temporary bundle with `build_release.py`; runs `verify_release.py --format json` (11/11 checks); safely extracts it with `verify_release.py --extract`; verifies extracted files + `RELEASE-MANIFEST.json` version / count; runs in-bundle `lab_query.py summary`, `aigoat_mcp.py --version`, `check_html.py` (20/20), bundled `verify_release.py` (11/11) against the same ZIP; finally runs the full bundled `reproduce.py`.
+  - `reproduce.py` recognizes `AIGOAT_BUNDLE_SELFCHECK=1` inside an extracted copy and skips check #17 (recursion guard), so the in-bundle suite runs 12 stages / **16/16 PASS** while a normal repository run is **17/17 PASS**.
+  - `scripts/verify_release.py` `REQUIRED` list now also requires `scripts/check_bundle.py`.
+
+### Changed / 变更
+
+- `scripts/aigoat_mcp.py`: `SERVER_VERSION` 1.25.0 → **1.26.0**; `scripts/check_mcp.py` version assertions updated, still **152/152 PASS**.
+- `scripts/reproduce.py`: new stage `[13/13] check_bundle.py` and 17th checklist row 「发布包端到端验收」; stage labels adapt (12 stages inside a bundle self-check, 13 normally); self-check total 16/16 → **17/17 PASS**; docstring / summary line updated.
+- `scripts/build_html.py` + `docs/index.html`: 16/16 → **17/17**; new 「怎么复跑」 step 8 「端到端验收发布包（可选）」 documents `check_bundle.py` and `AIGOAT_BUNDLE_SELFCHECK=1`; `scripts/check_html.py` copy markers 56 → **59**, still **20/20 PASS**; `docs/index.html` 325,803 bytes.
+- README zh/en: version range → v1.26.0; new 「发布包端到端验收（check_bundle.py）」 / 「End-to-end bundle acceptance (check_bundle.py)」 section; script layout, 8-step reproduction guide, self-check totals and copy markers updated.
+
 ## v1.25.0 — 2026-12-29
 
 ### Added / 新增
