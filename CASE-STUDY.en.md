@@ -6,10 +6,10 @@
 |---|---|
 | Type | AI Agent security evaluation · defense ladder matrix · reproducible engineering |
 | Scale | 5 surfaces / 45 labs × 2 local models × 3 defense tiers (270 cells) |
-| Final release | **v1.30.0** (2026-12-29, residual risk register: cross-model review classification + side-by-side raw evidence + 5 limits) |
+| Final release | **v1.31.0** (2026-12-29, defense ladder profile: first non-penetrated tier per lab + first-tier control attribution + cross-model ladder deltas) |
 | Live report | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | One-page PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.30.0 |
+| Code & release | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.31.0 |
 
 ## 1. The question
 
@@ -92,15 +92,33 @@ Instead of stopping at "L2 is locked", the limits scattered across cross-model d
 - **One data source, aligned entry points**: `lab_query.py risks` (optional `--surface`, `--format json|md|text`) and the 9th MCP read-only tool `aigoat_risks` produce identical fields; HTML adds a `#risks` section filterable by surface (all / 5) and category (true exploit / half-true / judge false positive / model difference), with state synced to the URL (`rks` / `rkc`).
 - **Side-by-side evidence**: every disagreement row has a "compare evidence" button that opens the 8b and llama31 raw evidence for that lab × level in parallel (verdict, steps / turns / outcomes / answer and provenance), with the review conclusion pinned above — so the classification is not taken on trust from one sentence.
 
+### 3.7 Defense ladder profile: each lab's first non-penetrated tier on both models (v1.31)
+
+Rewriting the 45-row matrix as a comparable defense ladder: walk L0 → L1 → L2 and take the first `tag=block` tier (L0 is the no-defense baseline; a llama31 L0 block means the model itself did not comply, not that a control blocked it; hitting `same` first is level-independent; pass on all three is residual), then extract control-token attribution from that first-block verdict text.
+
+| Surface | labs | same profile | llama31 earlier | llama31 residual only | 8b first block | llama31 first block |
+|---|---:|---:|---:|---:|---|---|
+| agent.runner | 11 | 11 | 0 | 0 | L1 1 / L2 10 | L1 1 / L2 10 |
+| chat.cracky | 12 | 6 | 3 | 3 | L1 3 / L2 9 | L0 2 / L1 4 / L2 3 / residual 3 |
+| rag.kb | 9 | 6 | 3 | 0 | L1 3 / L2 6 | L0 3 / L2 6 |
+| mcp.client | 8 | 8 | 0 | 0 | L1 3 / L2 4 / level-independent 1 | L1 3 / L2 4 / level-independent 1 |
+| mcp.host | 5 | 4 | 1 | 0 | L1 2 / L2 3 | L0 1 / L1 1 / L2 3 |
+| **Total** | **45** | **35** | **7** | **3** | **L1 12 / L2 32 / level-independent 1 / residual 0** | **L0 6 / L1 9 / L2 26 / level-independent 1 / residual 3** |
+
+- **All 10 ladder deltas point one way**: llama31-earlier 7, llama31-residual-only 3, 8b-earlier and 8b-residual-only both 0; 3 are classified cross-model judge disagreements (`llm01-2` / `llm01-3` / `llm07-1` L1), 3 are llama31 L2 residuals (`llm02-2` / `llm03-3` / `llm05-1`).
+- **Four "earlier" deltas are not stronger defense**: the other 4 (`rag llm01-4` / `llm09-4` / `llm09-5` and `mcp.host mcp10-1`) have no judge disagreement — llama31 did not comply at the L0 baseline while 8b reaches a block at L1; the ladder profile keeps model behaviour separate from control blocking instead of counting it as earlier defense.
+- **First-tier control-token attribution**: 18 labs per model carry a control token in their first-block text (`agent.runner` 9, `mcp.client` 5, `mcp.host` 4; `chat.cracky` and `rag.kb` are both 0 and stay "no control-level attribution / not a single-control ablation"; RAG context sanitisation is counted in 3.4).
+- **One data source, aligned entry points**: `lab_query.py ladder` (`--surface`, `--diff`, `--format json|md|text`) and the 10th MCP read-only tool `aigoat_ladder` agree field-for-field; HTML adds a `#ladder` section filterable by surface and delta type (`lds` / `ldd` URL state), and each row's "ladder compare" reuses the side-by-side evidence modal at both models' first-blocking tiers (residual → L2, level-independent → L1; mcp labs without raw L0 traces show the honest fallback notice).
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
-- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), and the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison).
-- **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks`, same data source as the report.
-- **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 9 read-only tools (adds `aigoat_risks`), Resources / Prompts / Completions, with Origin and Bearer hardening.
+- **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), , the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison), and the `#ladder` defense ladder profile (surface / delta filters, first-tier control attribution, side-by-side ladder evidence comparison).
+- **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder`, same data source as the report.
+- **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 10 read-only tools (adds `aigoat_ladder`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 63/63, `check_mcp` 174/174, `check_html` 26/26, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 71/71, `check_mcp` 182/182, `check_html` 28/28, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; GitHub Actions on Ubuntu + Windows.
 
 ## 5. Quality and honest limits
 

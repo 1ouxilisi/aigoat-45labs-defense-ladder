@@ -8,8 +8,8 @@
 
 校验：
   - JSON-RPC 握手：initialize 协议版本回显与回退、notifications/initialized 不响应、ping
-  - tools/list：9 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface / aigoat_playbook / aigoat_playbook_diff / aigoat_risks）与 inputSchema
-  - 工具注解与结构化输出：9 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
+  - tools/list：10 个工具（aigoat_summary / aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface / aigoat_playbook / aigoat_playbook_diff / aigoat_risks / aigoat_ladder）与 inputSchema
+  - 工具注解与结构化输出：10 个工具均带 annotations（title / readOnlyHint=true / destructiveHint=false /
     idempotentHint=true / openWorldHint=false）与 outputSchema（object + required ⊂ properties）；
     成功 tools/call 返回 structuredContent（summary / list rows·diff / show / evidence / controls / surface / playbook 与 text 同源，
     且通过轻量 JSON Schema 校验），isError 结果不带 structuredContent
@@ -27,7 +27,7 @@
   - HTTP hardening：Origin 白名单（evil / null 403，127.0.0.1 / localhost 同源放行，无 Origin 放行）、
     --http-token 与 AIGOAT_MCP_TOKEN 两种 Bearer 鉴权（缺失/错误 401 + WWW-Authenticate: Bearer + -32001，
     正确 200；启动日志不回显 token）
-  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks）
+  - 工具输出与 scripts/lab_query.py 逐字符 / 逐字段一致（summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder）
   - 过滤组合（surface / level / status / model / q / diff）与导出格式（json / table / md / csv）
   - 错误路径：未知 lab / mcp L0 缺失 / 未知工具 / 非法枚举 / diff+status / 缺参 / 未知参数 / 错误类型
   - JSON-RPC 错误：-32601 未知方法、-32602 非法 params、-32700 非法 JSON、-32600 非法请求
@@ -151,6 +151,14 @@ def main():
     id_rk_text = tool("aigoat_risks", {"surface": "agent.runner", "format": "text"}, rid=135)
     id_err_rk_surf = tool("aigoat_risks", {"surface": "bogus"}, rid=136)
     id_err_rk_arg = tool("aigoat_risks", {"bogus": 1}, rid=137)
+    id_lad_default = tool("aigoat_ladder", {}, rid=138)
+    id_lad_chat = tool("aigoat_ladder", {"surface": "chat.cracky"}, rid=139)
+    id_lad_diff = tool("aigoat_ladder", {"diff": True}, rid=140)
+    id_lad_md = tool("aigoat_ladder", {"format": "md"}, rid=141)
+    id_lad_text = tool("aigoat_ladder", {"surface": "agent.runner", "format": "text"}, rid=142)
+    id_err_lad_surf = tool("aigoat_ladder", {"surface": "bogus"}, rid=143)
+    id_err_lad_arg = tool("aigoat_ladder", {"bogus": 1}, rid=144)
+    id_err_lad_type = tool("aigoat_ladder", {"diff": "yes"}, rid=145)
     id_unknown_method = add("tools/resources", {}, rid=37)
     id_bad_params = add("tools/call", {"arguments": {}}, rid=38)
     # resources
@@ -345,7 +353,7 @@ def main():
     check(
         init.get("protocolVersion") == "2025-06-18"
         and (init.get("serverInfo") or {}).get("name") == "aigoat-defense-ladder"
-        and (init.get("serverInfo") or {}).get("version") == "1.30.0"
+        and (init.get("serverInfo") or {}).get("version") == "1.31.0"
         and isinstance((init.get("capabilities") or {}).get("tools"), dict),
         "initialize 回显协议版本 2025-06-18 + serverInfo + tools capability", init,
     )
@@ -355,8 +363,8 @@ def main():
           "notifications/initialized 不产生响应；ping 返回 {}", res(2))
     tools = result(4).get("tools") or []
     names = [t.get("name") for t in tools]
-    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface", "aigoat_playbook", "aigoat_playbook_diff", "aigoat_risks"],
-          "tools/list 返回 9 个工具且顺序正确", names)
+    check(names == ["aigoat_summary", "aigoat_list", "aigoat_show", "aigoat_evidence", "aigoat_controls", "aigoat_surface", "aigoat_playbook", "aigoat_playbook_diff", "aigoat_risks", "aigoat_ladder"],
+          "tools/list 返回 10 个工具且顺序正确", names)
     by_name = {t.get("name"): t for t in tools}
     sch_sum = ((by_name.get("aigoat_summary") or {}).get("inputSchema") or {})
     sch_list = ((by_name.get("aigoat_list") or {}).get("inputSchema") or {})
@@ -432,6 +440,18 @@ def main():
         rk_sch,
     )
 
+    lad_sch = ((by_name.get("aigoat_ladder") or {}).get("inputSchema") or {})
+    lad_props = lad_sch.get("properties") or {}
+    check(
+        lad_sch.get("type") == "object" and lad_sch.get("additionalProperties") is False
+        and lad_props.get("surface", {}).get("enum") == ["agent.runner", "chat.cracky", "rag.kb", "mcp.client", "mcp.host"]
+        and lad_props.get("diff", {}).get("type") == "boolean" and lad_props.get("diff", {}).get("default") is False
+        and lad_props.get("format", {}).get("enum") == ["json", "md", "text"]
+        and lad_props.get("format", {}).get("default") == "json",
+        "aigoat_ladder inputSchema：surface 枚举 / diff boolean 默认 false / format json|md|text 默认 json",
+        lad_sch,
+    )
+
     def validates(tool_name, structured):
         sch = (by_name.get(tool_name) or {}).get("outputSchema")
         return _validate(sch, structured)
@@ -439,16 +459,16 @@ def main():
     anns = {n: (by_name.get(n) or {}).get("annotations") or {} for n in names}
     check(all(a.get("readOnlyHint") is True and a.get("destructiveHint") is False
               and a.get("idempotentHint") is True and a.get("openWorldHint") is False for a in anns.values()),
-          "tools/list annotations：9 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
+          "tools/list annotations：10 个工具均为只读 / 非破坏 / 幂等 / 封闭世界（hints）", anns)
     titles = [anns[n].get("title") for n in names]
-    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 9,
-          "tools/list annotations.title：9 个工具均有唯一中文标题", titles)
+    check(all(isinstance(t, str) and t.strip() for t in titles) and len(set(titles)) == 10,
+          "tools/list annotations.title：10 个工具均有唯一中文标题", titles)
     out_schemas = {n: (by_name.get(n) or {}).get("outputSchema") or {} for n in names}
     check(all(s.get("type") == "object" and isinstance(s.get("properties"), dict)
               and isinstance(s.get("required"), list)
               and all(r in (s.get("properties") or {}) for r in (s.get("required") or []))
               for s in out_schemas.values()),
-          "tools/list outputSchema：9 个工具均声明 object schema 且 required ⊂ properties",
+          "tools/list outputSchema：10 个工具均声明 object schema 且 required ⊂ properties",
           {k: list(v.keys()) for k, v in out_schemas.items()})
 
     # ---- summary
@@ -869,6 +889,68 @@ def main():
           "aigoat_risks 错误路径：非法 surface / 未知参数 → isError",
           [text_of(136)[:40], text_of(137)[:40]])
 
+    # ---- ladder
+    sc138 = result(138).get("structuredContent") or {}
+    cp = cli("ladder")
+    ls = sc138.get("summary") or {}
+    check(text_of(138) == cp.stdout and sc138 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc138.get("scope") == "all" and sc138.get("diff_only") is False and sc138.get("shown") == 45
+          and ls.get("labs") == 45 and ls.get("profile_same") == 35 and ls.get("profile_different") == 10
+          and ls.get("llama31_earlier") == 7 and ls.get("llama31_residual_only") == 3
+          and ls.get("b8") == {"L0": 0, "L1": 12, "L2": 32, "level_independent": 1, "residual": 0}
+          and ls.get("llama31") == {"L0": 6, "L1": 9, "L2": 26, "level_independent": 1, "residual": 3}
+          and ls.get("control_attributed") == {"b8": 18, "llama31": 18}
+          and len(sc138.get("items") or []) == 45
+          and (sc138.get("items") or [{}])[0].get("lab_id") == "llm03-1"
+          and (sc138.get("items") or [{}])[0].get("b8", {}).get("controls") == ["tool.approval"],
+          "aigoat_ladder 默认（json）：与 CLI 逐字符一致，8b 12/32/1/0，llama31 6/9/26/1/3，阶梯 35 一致 / 7 更早 / 3 残余",
+          (ls, (sc138.get("items") or [{}])[0].get("lab_id")))
+    sc139 = result(139).get("structuredContent") or {}
+    cp = cli("ladder", "--surface", "chat.cracky")
+    check(sc139 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc139.get("scope") == "chat.cracky"
+          and (sc139.get("summary") or {}).get("profile_same") == 6
+          and (sc139.get("summary") or {}).get("llama31_earlier") == 3
+          and (sc139.get("summary") or {}).get("llama31_residual_only") == 3
+          and len(sc139.get("items") or []) == 12,
+          "aigoat_ladder surface=chat.cracky：12 labs / 6 一致 / 3 更早 / 3 残余",
+          ((sc139.get("summary") or {}), len(sc139.get("items") or [])))
+    sc140 = result(140).get("structuredContent") or {}
+    cp = cli("ladder", "--diff")
+    check(sc140 == (json.loads(cp.stdout) if cp.returncode == 0 else None)
+          and sc140.get("diff_only") is True and sc140.get("shown") == 10
+          and len(sc140.get("items") or []) == 10
+          and all(x.get("delta") != "same" for x in sc140.get("items") or [])
+          and (sc140.get("summary") or {}).get("labs") == 45,
+          "aigoat_ladder diff=true：显示 10 条阶梯差异（summary 保留全量 45）",
+          (sc140.get("shown"), [x.get("lab_id") for x in sc140.get("items") or []]))
+    sc141 = result(141).get("structuredContent") or {}
+    cp = cli("ladder", "--format", "md")
+    check(sc141 == sc138 and text_of(141) == cp.stdout
+          and text_of(141).startswith("# AIGoat 防守阶梯剖面")
+          and "| chat.cracky | `llm05-1` | L2 首次阻断 | — | 三档均穿透（残余） | — | 仅 llama31 残余 | L2 |" in text_of(141),
+          "aigoat_ladder format=md：文本与 CLI 一致，structuredContent 与默认 JSON 同源",
+          text_of(141)[:100])
+    sc142 = result(142).get("structuredContent") or {}
+    cp = cli("ladder", "--surface", "agent.runner", "--format", "text")
+    cp_json = cli("ladder", "--surface", "agent.runner")
+    check(text_of(142) == cp.stdout and sc142 == (json.loads(cp_json.stdout) if cp_json.returncode == 0 else None)
+          and sc142.get("scope") == "agent.runner" and (sc142.get("summary") or {}).get("labs") == 11
+          and (sc142.get("summary") or {}).get("profile_same") == 11
+          and text_of(142).startswith("AIGoat 防守阶梯剖面（scope=agent.runner，labs=11）"),
+          "aigoat_ladder surface=agent.runner + format=text：与 CLI 逐字符一致，11 labs 全一致",
+          text_of(142)[:100])
+    errs_lad = (validates("aigoat_ladder", sc138) + validates("aigoat_ladder", sc139)
+                + validates("aigoat_ladder", sc140) + validates("aigoat_ladder", sc141)
+                + validates("aigoat_ladder", sc142))
+    check(not errs_lad,
+          "aigoat_ladder structuredContent（默认 / chat.cracky / diff / md / agent.runner text）符合 outputSchema",
+          errs_lad[:5])
+    check(is_err(143) and "surface" in text_of(143) and is_err(144) and "未知参数" in text_of(144)
+          and is_err(145) and "布尔值" in text_of(145),
+          "aigoat_ladder 错误路径：非法 surface / 未知参数 / diff 非布尔 → isError",
+          [text_of(143)[:40], text_of(144)[:40], text_of(145)[:40]])
+
     # ---- tool errors
     check(is_err(30) and "未知工具" in text_of(30), "未知工具 → isError", text_of(30))
     check(is_err(31) and "status" in text_of(31), "aigoat_list diff=true + status → isError", text_of(31))
@@ -877,9 +959,9 @@ def main():
     check(is_err(34) and "未知参数" in text_of(34), "aigoat_summary 未知参数 → isError", text_of(34))
     check(is_err(35) and "布尔值" in text_of(35), "aigoat_list diff 非布尔 → isError", text_of(35))
     check(is_err(36) and "level" in text_of(36), "aigoat_evidence 非法 level → isError", text_of(36))
-    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65, 69, 86, 87, 123, 124, 125, 130, 131, 136, 137)
+    err_ids = (26, 29, 30, 31, 32, 33, 34, 35, 36, 44, 64, 65, 69, 86, 87, 123, 124, 125, 130, 131, 136, 137, 143, 144, 145)
     check(all(is_err(rid) and "structuredContent" not in result(rid) for rid in err_ids),
-          "isError 工具结果不携带 structuredContent（仅成功结果返回，含 playbook / playbook-diff / risks 错误）",
+          "isError 工具结果不携带 structuredContent（仅成功结果返回，含 playbook / playbook-diff / risks / ladder 错误）",
           [rid for rid in err_ids if "structuredContent" in result(rid)])
 
     # ---- resources
@@ -1341,7 +1423,7 @@ def main():
         caps_h = r.get("capabilities") or {}
         check(st == 200 and hd.get("content-type", "").startswith("application/json")
               and j.get("id") == 1 and r.get("protocolVersion") == "2025-06-18"
-              and (r.get("serverInfo") or {}).get("version") == "1.30.0"
+              and (r.get("serverInfo") or {}).get("version") == "1.31.0"
               and caps_h.get("tools") == {"listChanged": False}
               and caps_h.get("resources") == {"subscribe": False, "listChanged": False}
               and caps_h.get("prompts") == {"listChanged": False}

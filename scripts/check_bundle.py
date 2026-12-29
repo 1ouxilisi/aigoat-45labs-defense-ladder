@@ -13,7 +13,7 @@
   4. 解压副本文件齐全：RELEASE-MANIFEST.json / scripts/reproduce.py / check_bundle.py 等；
   5. 解压副本内离线 `lab_query.py summary` 正常（45 lab）；
   6. 解压副本内 `aigoat_mcp.py --version` 等于 manifest.version；
-  7. 解压副本内 `check_html.py` 26/26 PASS；
+  7. 解压副本内 `check_html.py` 28/28 PASS；
   8. 解压副本内 `verify_release.py` 对同一 ZIP 仍 11 项 PASS（随包校验器可独立使用）；
   9. 解压副本内跑完整 `reproduce.py`：设置 AIGOAT_BUNDLE_SELFCHECK=1 跳过本项（避免递归），
      期望 16/16 PASS、退出码 0。
@@ -149,8 +149,8 @@ def main():
 
         # 7. check_html
         hp = run([sys.executable, ext_py("scripts/check_html.py"), "--root", ext], ext)
-        check(hp.returncode == 0 and "26/26 html checks passed" in hp.stdout,
-              "解压副本 check_html.py 26/26 PASS",
+        check(hp.returncode == 0 and "28/28 html checks passed" in hp.stdout,
+              "解压副本 check_html.py 28/28 PASS",
               (hp.returncode, last_line(hp.stdout)))
 
         # 8. 副本内校验器仍能校验原 zip

@@ -11,12 +11,12 @@
   2. 内联 DATA JSON 可解析，且与 matrix/ 下的矩阵 / 跨模型 / 控件统计 / 证据索引 JSON 一致
      （45 lab 集合、cross 45 行、disagree 6 条、evidence 45 lab、L0 覆盖 32 lab、provenance 5 surface）
   3. 页面必备 DOM id、交互函数与文案（筛选 / 表头排序 / 跨模型不一致 / 搜索高亮 / CSV·MD 导出 /
-     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 9 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议 / 残余风险登记册与双模型证据对照）
-  4. 报告正文卡片：页内目录 10 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
+     URL 筛选排序同步与重置 / 打印样式 / 证据弹窗与复制证据 JSON / 溯源与复现 / MCP 10 工具 + 10 静态资源（控件统计 / 报告 / 总览 / SVG）+ 注解与结构化输出 + Prompts + Completions + Streamable HTTP（Origin / Bearer）与复制启动命令 / 防守选型建议 / 残余风险登记册与双模型证据对照）
+  4. 报告正文卡片：页内目录 11 锚点、官方偏差 10 行、边角 5 行、meta description + Open Graph 标签、@media print
   5. 无未替换占位符（__DATA__ / __SVG__ / __PLAYBOOK__），内联 SVG 存在；防守选型区块含 8b 基线关键内容、
      模型/surface 切换器与逐 lab 证据按钮；内联 12 份 playbook 与 lab_query.build_playbook 同源、6 份 playbook_diff 与 lab_query.build_playbook_diff 同源、
-     6 份 risks 与 lab_query.build_risks 同源；跨模型差异视图 / 复制 Markdown / URL 参数；残余风险区块与双模型证据对照弹窗；
-     溯源元数据指向的 data/ 文件真实存在
+     6 份 risks 与 lab_query.build_risks 同源；内联 ladder 与 lab_query.build_ladder 同源；跨模型差异视图 / 复制 Markdown / URL 参数；残余风险区块与双模型证据对照弹窗；
+     防守阶梯区块含两模型首次不再穿透档位 / 控件级归因 / 阶梯差异筛选与阶梯证据对照；溯源元数据指向的 data/ 文件真实存在
 
 作为 reproduce.py 第 12 项运行：全部 PASS 退出码 0，否则打印 [FAIL] 行并退出码 1。
 """
@@ -50,6 +50,7 @@ REQUIRED_IDS = [
     "ev-link", "ev-copy-json", "ev-copy-tip", "ev-body", "ev-copy-cmd", "ev-cmd-tip",
     "pb-model-seg", "pb-surface-seg", "pb-count", "pb-body", "pb-copy-md", "pb-tip",
     "risks", "risk-scope-seg", "risk-cat-seg", "risk-count", "risk-summary", "risk-body", "risk-limits",
+    "ladder", "ladder-surface-seg", "ladder-delta-seg", "ladder-count", "ladder-summary", "ladder-body", "ladder-note",
     "cmp-modal", "cmp-title", "cmp-sub", "cmp-body", "cmp-close",
 ]
 
@@ -80,9 +81,13 @@ REQUIRED_CODE = [
     "DATA.playbooks",
     "DATA.playbook_diff",
     "DATA.risks",
+    "DATA.ladder",
     "data-pb-lab",
     "function renderRisks(",
     "function openRiskCompare(",
+    "function renderLadder(",
+    "function openLadderCompare(",
+    "function ladderProfileCell(",
     "function renderEvidencePane(",
     "function closeRiskCompare(",
     'pbState.model !== "8b"',
@@ -90,6 +95,8 @@ REQUIRED_CODE = [
     'pbs',
     'p.set("rks"',
     'p.set("rkc"',
+    'p.set("lds"',
+    'p.set("ldd"',
 ]
 
 REQUIRED_TEXT = [
@@ -162,10 +169,16 @@ REQUIRED_TEXT = [
     "llama31-8b-q4",
     "跨模型差异",
     "复制当前视图 Markdown",
-    "9 个只读工具",
+    "10 个只读工具",
     "aigoat_playbook_diff",
     "aigoat_risks",
+    "aigoat_ladder",
     "残余风险登记册",
+    "防守阶梯剖面",
+    "首次不再穿透",
+    "阶梯对照",
+    "无控件级归因",
+    "llama31 更早",
     "对照证据",
     "真穿透",
     "判据误伤",
@@ -306,6 +319,18 @@ def main():
                         and exr["summary"]["l0_covered"] == 32
                         and len(exr["items"]) == 6 and len(exr["limits"]) == 5)
             check(risks_ok, "内联 6 份 risks 与 lab_query.build_risks 同源（6 条不一致 / L2 残余 2 / L0 32/45 / 5 条边界）")
+            ladder = data.get("ladder") or {}
+            exl = lq.build_ladder(matrix, cross, index)
+            ladder_ok = (ladder == exl
+                         and ladder.get("summary", {}).get("labs") == 45
+                         and ladder.get("summary", {}).get("profile_same") == 35
+                         and ladder.get("summary", {}).get("profile_different") == 10
+                         and ladder.get("summary", {}).get("llama31_earlier") == 7
+                         and ladder.get("summary", {}).get("llama31_residual_only") == 3
+                         and ladder.get("summary", {}).get("b8", {}).get("L0") == 0 and ladder.get("summary", {}).get("b8", {}).get("L2") == 32
+                         and ladder.get("summary", {}).get("llama31", {}).get("L0") == 6 and ladder.get("summary", {}).get("llama31", {}).get("residual") == 3
+                         and len(ladder.get("items", [])) == 45)
+            check(ladder_ok, "内联 ladder 与 lab_query.build_ladder 同源（45 lab / 阶梯一致 35 / llama31 更早 7 / 仅残余 3）")
         except Exception as e:  # noqa
             check(False, "内联 12 份 playbook 与 lab_query.build_playbook 同源", repr(e))
 
@@ -318,9 +343,9 @@ def main():
     check(not missing_text, "功能文案标记（%d 项）" % len(REQUIRED_TEXT), ", ".join(missing_text))
 
     # ---- 3b. 页内目录 / 报告正文卡片 / 分享元信息
-    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "risks", "deviations", "notes", "repro"]
+    toc_targets = ["chart", "takeaways", "playbook", "matrix", "cross", "controls", "risks", "ladder", "deviations", "notes", "repro"]
     missing_toc = [t for t in toc_targets if ('href="#%s"' % t) not in html]
-    check(not missing_toc, "页内目录 10 个锚点齐全", ", ".join(missing_toc))
+    check(not missing_toc, "页内目录 11 个锚点齐全", ", ".join(missing_toc))
     pb_start = html.find('<section class="card" id="playbook">')
     pb_end = html.find("</section>", pb_start)
     pb_html = html[pb_start:pb_end] if pb_start >= 0 and pb_end > pb_start else ""
@@ -337,6 +362,13 @@ def main():
           and 'id="cmp-title"' in html and 'id="cmp-close"' in html
           and 'data-risk-cmp' in html and 'cmp-pane' in html,
           "残余风险区块含范围/分类筛选 + 边界卡片 + 双模型证据对照弹窗标记")
+    ld_start = html.find('<section class="card" id="ladder">')
+    ld_end = html.find("</section>", ld_start)
+    ld_html = html[ld_start:ld_end] if ld_start >= 0 and ld_end > ld_start else ""
+    check(ld_start >= 0 and all(k in ld_html for k in ["防守阶梯剖面", "ladder-surface-seg", "ladder-delta-seg", "ladder-summary", "ladder-body", "ladder-note", "首次不再穿透"])
+          and 'data-ladder-scope="chat.cracky"' in ld_html and 'data-ladder-scope="mcp.host"' in ld_html
+          and 'data-ladder-cmp' in html and 'function ladderLevel(' in html and '阶梯对照' in html,
+          "防守阶梯区块含范围/差异筛选 + 两模型首次阻断档位 + 阶梯证据对照弹窗标记")
     check(all(k in html for k in ['data-pb-model="diff"', 'id="pb-copy-md"', "function renderPlaybookDiff(",
                                      "function currentPlaybookMarkdown(", "DATA.playbook_diff", 'p.set("pbm"', 'p.set("pbs"'])
           and "跨模型不一致明细" in html and "仅 llama31" in html and "已复制当前视图 Markdown" in html,

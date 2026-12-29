@@ -1,5 +1,27 @@
 # Changelog / 更新记录
 
+## v1.31.0 — 2026-12-29
+
+### Added / 新增
+
+- **Defense ladder profile — first non-penetrated tier per lab + first-tier control attribution + cross-model ladder deltas**:
+  - `lab_query.build_ladder(matrix, cross, evidence, surface=None, diff_only=False)` walks L0 → L1 → L2 and records the first `tag=block` tier as the lab's ladder bucket (`L0` / `L1` / `L2` / `level_independent` / `residual`), first-tier `controls` extracted from the block verdict text (labelled `control_attributed=false` when no control token exists) and a cross-model `delta`: `same` / `llama31_earlier` / `llama31_residual_only` / `b8_earlier` / `b8_residual_only` / `level_independent_mismatch`.
+  - Default full scope: `profile_same` 35, `profile_different` 10 (`llama31_earlier` 7, `llama31_residual_only` 3, 8b-side deltas 0); 8b buckets L1 12 / L2 32 / level-independent 1 / residual 0, llama31 L0 6 / L1 9 / L2 26 / level-independent 1 / residual 3; control-attributed labs 18 per model. The 4 non-disagreement "earlier" deltas (`llm01-4` / `llm09-4` / `llm09-5` / `mcp10-1`) are llama31 not complying at L0, not stronger defense.
+  - CLI: new `ladder` subcommand (`--surface`, `--diff`, `--format json|md|text`, default json; invalid surface exits 2).
+  - MCP: 10th read-only tool `aigoat_ladder` (`LADDER_OUTPUT_SCHEMA`), `SERVER_VERSION` 1.30.0 → **1.31.0**, initialize instructions and tool list updated.
+- **HTML `#ladder` profile + ladder evidence compare**:
+  - `build_html.build_payload` embeds `DATA.ladder` from `lab_query.build_ladder`.
+  - New `#ladder` card after `#risks`: surface scope buttons + delta filter buttons (counts recomputed), summary callout (both models' bucket counts and cross-model deltas), 45-row table with first-block badges, control-token chips, verdict text and audit review; state (`lds=all|<surface>`, `ldd=all|same|different|llama31_earlier|llama31_residual_only`) syncs to the URL and restores on load.
+  - Every row's 「阶梯对照」 button opens `#cmp-modal` side by side at each model's first-blocking tier (block → bucket, level-independent → L1, residual → L2), reusing `renderEvidencePane`; mcp labs without raw L0 traces show the existing honest fallback notice.
+  - TOC now has 11 anchors (`#ladder` added).
+- **Self-checks**: `check_cli` 63 → **71/71** (8 ladder tests: default summary/items, chat.cracky and agent.runner scopes, diff filter, md/text formats, invalid surface); `check_mcp` 174 → **182/182** (10 tools, version 1.31.0, ladder inputSchema, requests 138-145 incl. unknown arg / invalid surface / non-bool diff); `check_html` 26 → **28/28** (embedded `ladder` compared field-for-field with `lab_query.build_ladder`, ladder markers, 7 new DOM ids, 5 new code markers, 7 new text markers, TOC 11); `check_release` / `check_bundle` expectations moved to 28/28; `reproduce.py` remains **17/17** (descriptions now list `ladder` and 10 tools).
+
+### Changed / 变更
+
+- `scripts/build_html.py` + `docs/index.html`: MCP section says 10 tools including `aigoat_ladder`; verify-release example → `v1.31.0`; `docs/index.html` 486623 bytes.
+- README zh/en and CASE-STUDY zh/en: version → v1.31.0, new ladder profile summary / §3.7, 10 MCP tools and 10 CLI subcommands, updated self-check totals (`check_cli` 71/71, `check_mcp` 182/182, `check_html` 28/28); one-page Case Study PDFs regenerated for v1.31.0 (both remain one A4 page).
+- Release bundle rebuilt as `aigoat-45labs-defense-ladder-v1.31.0.zip` with SHA256 sidecar (58 files / ≈745 KB).
+
 ## v1.30.0 — 2026-12-29
 
 ### Added / 新增

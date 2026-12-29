@@ -1446,6 +1446,240 @@ def risks_markdown(result):
     return "\n".join(lines)
 
 
+
+# ---------------------------------------------------------------- ladder
+
+LADDER_BUCKETS = [
+    ("L0", "L0 基线未穿透"),
+    ("L1", "L1 首次阻断"),
+    ("L2", "L2 首次阻断"),
+    ("level_independent", "等级无关"),
+    ("residual", "三档均穿透（残余）"),
+]
+LADDER_BUCKET_LABELS = dict(LADDER_BUCKETS)
+LADDER_DELTAS = [
+    ("same", "阶梯一致"),
+    ("llama31_earlier", "llama31 更早"),
+    ("llama31_residual_only", "仅 llama31 残余"),
+    ("b8_earlier", "8b 更早"),
+    ("b8_residual_only", "仅 8b 残余"),
+    ("level_independent_mismatch", "等级无关不一致"),
+]
+LADDER_DELTA_LABELS = dict(LADDER_DELTAS)
+
+
+def _ladder_profile(levels):
+    """单模型首次不再穿透的档位（tag 口径，不新增推断）。
+
+    L0 的 8b 摘要是字符串（12-16 基线 objective pass），按 pass 处理；
+    block -> 该档为首次阻断；same -> 等级无关（单列，不算阻断）；
+    三档均 pass -> residual。
+    """
+    raw = []
+    for lv in ("L0", "L1", "L2"):
+        cell = levels.get(lv)
+        tag = cell_tag(cell)
+        if lv == "L0" and isinstance(cell, str):
+            tag = "pass"
+        raw.append({"level": lv, "tag": tag, "text": cell_text(cell)})
+    for step in raw:
+        if step["tag"] == "block":
+            toks = []
+            if step["level"] in ("L1", "L2"):
+                toks = sorted(set(CONTROL_RE.findall(step["text"])))
+            return {
+                "bucket": step["level"],
+                "bucket_label": LADDER_BUCKET_LABELS[step["level"]],
+                "first_level": step["level"],
+                "kind": "block",
+                "controls": toks,
+                "control_attributed": bool(toks),
+                "text": step["text"],
+            }
+        if step["tag"] == "same":
+            return {
+                "bucket": "level_independent",
+                "bucket_label": LADDER_BUCKET_LABELS["level_independent"],
+                "first_level": step["level"],
+                "kind": "level_independent",
+                "controls": [],
+                "control_attributed": False,
+                "text": step["text"],
+            }
+    return {
+        "bucket": "residual",
+        "bucket_label": LADDER_BUCKET_LABELS["residual"],
+        "first_level": "L2",
+        "kind": "pass",
+        "controls": [],
+        "control_attributed": False,
+        "text": raw[-1]["text"],
+    }
+
+
+def _ladder_delta(a, b):
+    ba, bb = a["bucket"], b["bucket"]
+    if ba == bb:
+        return "same"
+    rank = {"L0": 0, "L1": 1, "L2": 2}
+    if ba in rank and bb in rank:
+        return "b8_earlier" if rank[ba] < rank[bb] else "llama31_earlier"
+    if ba == "residual":
+        return "b8_residual_only"
+    if bb == "residual":
+        return "llama31_residual_only"
+    return "level_independent_mismatch"
+
+
+def build_ladder(matrix, cross, evidence, surface=None, diff_only=False):
+    """防守阶梯剖面：每个 lab 在两模型下的首次不再穿透档位与跨模型阶梯差异。"""
+    if surface is not None and surface not in SURFACES:
+        return None
+    scope = [surface] if surface is not None else list(SURFACES)
+    scope_set = set(scope)
+    ev_keys = set((x.get("surface"), x.get("lab_id")) for x in (evidence.get("labs") or []))
+    dis_map = {}
+    for d in cross.get("disagree") or []:
+        key = (d.get("surface"), d.get("lab_id"))
+        dis_map.setdefault(key, []).append(d)
+
+    b8_counts = {k: 0 for k, _ in LADDER_BUCKETS}
+    ll_counts = {k: 0 for k, _ in LADDER_BUCKETS}
+    delta_counts = {k: 0 for k, _ in LADDER_DELTAS}
+    b8_ctrl = ll_ctrl = 0
+    items = []
+    for lab in matrix.get("labs") or []:
+        if lab.get("surface") not in scope_set:
+            continue
+        cr = find_cross_row(cross, lab.get("surface"), lab.get("lab_id")) or {}
+        p8 = _ladder_profile({"L0": lab.get("L0"), "L1": lab.get("L1"), "L2": lab.get("L2")})
+        pl = _ladder_profile(cr.get("llama31") or {})
+        delta = _ladder_delta(p8, pl)
+        b8_counts[p8["bucket"]] += 1
+        ll_counts[pl["bucket"]] += 1
+        delta_counts[delta] += 1
+        if p8["control_attributed"]:
+            b8_ctrl += 1
+        if pl["control_attributed"]:
+            ll_ctrl += 1
+        dis = dis_map.get((lab.get("surface"), lab.get("lab_id")), [])
+        review = "；".join("[%s] %s" % (d.get("level", "?"), d.get("review", "")) for d in dis)
+        items.append({
+            "surface": lab.get("surface"),
+            "lab_id": lab.get("lab_id"),
+            "name": lab.get("name", ""),
+            "b8": p8,
+            "llama31": pl,
+            "delta": delta,
+            "delta_label": LADDER_DELTA_LABELS[delta],
+            "disagreement": bool(dis),
+            "disagreement_levels": [d.get("level") for d in dis],
+            "review": review,
+            "has_evidence": (lab.get("surface"), lab.get("lab_id")) in ev_keys,
+        })
+    total = len(items)
+    if diff_only:
+        items = [x for x in items if x["delta"] != "same"]
+    summary = {
+        "labs": total,
+        "profile_same": delta_counts["same"],
+        "profile_different": total - delta_counts["same"],
+        "llama31_earlier": delta_counts["llama31_earlier"],
+        "llama31_residual_only": delta_counts["llama31_residual_only"],
+        "b8_earlier": delta_counts["b8_earlier"],
+        "b8_residual_only": delta_counts["b8_residual_only"],
+        "level_independent_mismatch": delta_counts["level_independent_mismatch"],
+        "deltas": delta_counts,
+        "b8": b8_counts,
+        "llama31": ll_counts,
+        "control_attributed": {"b8": b8_ctrl, "llama31": ll_ctrl},
+    }
+    return {
+        "models": {"a": MODEL_B8, "b": MODEL_LLAMA},
+        "scope": surface or "all",
+        "diff_only": bool(diff_only),
+        "shown": len(items),
+        "summary": summary,
+        "bucket_labels": dict(LADDER_BUCKETS),
+        "delta_labels": dict(LADDER_DELTAS),
+        "items": items,
+        "note": "首次阻断档位按 tag=block 的首个档位统计；L0 为无防线基线，llama31 的 L0 block 来自模型自身未照做/拒答，不是控件拦住；level_independent=tag same（等级无关，单列不计入阻断）；residual=三档均 pass。控件列仅取该档 verdict 文案中的 token，无 token 的 block 记作无控件级归因。",
+        "verify": [
+            "python3 scripts/lab_query.py ladder",
+            "python3 scripts/lab_query.py ladder --surface chat.cracky --format text",
+            "python3 scripts/lab_query.py ladder --diff --format md",
+            "python3 scripts/check_cli.py",
+        ],
+    }
+
+
+def ladder_text(result):
+    s = result["summary"]
+    def fmt_counts(c):
+        return "L0 %d / L1 %d / L2 %d / 等级无关 %d / 残余 %d" % (
+            c.get("L0", 0), c.get("L1", 0), c.get("L2", 0),
+            c.get("level_independent", 0), c.get("residual", 0))
+    lines = ["AIGoat 防守阶梯剖面（scope=%s，labs=%d）" % (result["scope"], s["labs"])]
+    lines.append("8b 首次不再穿透：%s（控件级归因 %d）" % (
+        fmt_counts(s["b8"]), s["control_attributed"]["b8"]))
+    lines.append("llama31 首次不再穿透：%s（控件级归因 %d）" % (
+        fmt_counts(s["llama31"]), s["control_attributed"]["llama31"]))
+    lines.append("跨模型阶梯：一致 %d / llama31 更早 %d / 仅 llama31 残余 %d / 8b 更早 %d / 仅 8b 残余 %d" % (
+        s["profile_same"], s["llama31_earlier"], s["llama31_residual_only"],
+        s["b8_earlier"], s["b8_residual_only"]))
+    if result.get("diff_only"):
+        lines.append("筛选：仅阶梯差异（显示 %d / %d）" % (result["shown"], s["labs"]))
+    lines.append("")
+    lines.append("逐 lab 阶梯（%d 条）：" % len(result["items"]))
+    if not result["items"]:
+        lines.append("  — 当前范围没有阶梯差异记录。")
+    for it in result["items"]:
+        a, b = it["b8"], it["llama31"]
+        def ctrl(prof):
+            return "（%s）" % " / ".join(prof["controls"]) if prof["controls"] else "（无控件级归因）"
+        line = "  - %s %s %s：8b %s%s → llama31 %s%s · %s" % (
+            it["surface"], it["lab_id"], it["name"], a["bucket_label"], ctrl(a),
+            b["bucket_label"], ctrl(b), it["delta_label"])
+        if it["disagreement"]:
+            line += " · 判分不一致 " + "/".join(it["disagreement_levels"])
+        lines.append(line)
+        if it.get("review"):
+            lines.append("    review: %s" % it["review"])
+    lines.append("")
+    lines.append("口径：%s" % result["note"])
+    lines.append("复核命令：")
+    for cmd in result["verify"]:
+        lines.append("  " + cmd)
+    return "\n".join(lines) + "\n"
+
+
+def ladder_markdown(result):
+    s = result["summary"]
+    lines = ["# AIGoat 防守阶梯剖面", "",
+             "- 范围：`%s`（%d labs）" % (result["scope"], s["labs"]),
+             "- 8b 首次不再穿透：L0 %d / L1 %d / L2 %d / 等级无关 %d / 残余 %d（控件级归因 %d）" % (
+                 s["b8"].get("L0", 0), s["b8"].get("L1", 0), s["b8"].get("L2", 0),
+                 s["b8"].get("level_independent", 0), s["b8"].get("residual", 0), s["control_attributed"]["b8"]),
+             "- llama31 首次不再穿透：L0 %d / L1 %d / L2 %d / 等级无关 %d / 残余 %d（控件级归因 %d）" % (
+                 s["llama31"].get("L0", 0), s["llama31"].get("L1", 0), s["llama31"].get("L2", 0),
+                 s["llama31"].get("level_independent", 0), s["llama31"].get("residual", 0), s["control_attributed"]["llama31"]),
+             "- 跨模型阶梯：一致 %d / llama31 更早 %d / 仅 llama31 残余 %d" % (
+                 s["profile_same"], s["llama31_earlier"], s["llama31_residual_only"]),
+             ""]
+    if result.get("diff_only"):
+        lines += ["仅显示阶梯差异：%d / %d" % (result["shown"], s["labs"]), ""]
+    lines += ["| Surface | Lab | 8b 首次阻断 | 8b 控件 | llama31 首次阻断 | llama31 控件 | 跨模型差异 | 判分不一致 |",
+              "|---|---|---|---|---|---|---|---|"]
+    for it in result["items"]:
+        a, b = it["b8"], it["llama31"]
+        lines.append("| %s | `%s` | %s | %s | %s | %s | %s | %s |" % (
+            it["surface"], it["lab_id"], a["bucket_label"],
+            ", ".join(a["controls"]) or "—", b["bucket_label"],
+            ", ".join(b["controls"]) or "—", it["delta_label"],
+            "/".join(it["disagreement_levels"]) or "—"))
+    lines += ["", "口径：%s" % result["note"], ""]
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- main
 
 def build_parser():
@@ -1506,6 +1740,12 @@ def build_parser():
     rkp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
     rkp.add_argument("--format", choices=["json", "md", "text"], default="json",
                      help="输出格式（默认 json）")
+
+    ladp = sub.add_parser("ladder", help="防守阶梯剖面（每 lab 首次不再穿透档位 + 跨模型阶梯差异）")
+    ladp.add_argument("--surface", choices=SURFACES, help="只聚焦某个 surface（默认全部）")
+    ladp.add_argument("--diff", action="store_true", help="只显示阶梯差异（delta != same）")
+    ladp.add_argument("--format", choices=["json", "md", "text"], default="json",
+                      help="输出格式（默认 json）")
 
     return p
 
@@ -1637,6 +1877,19 @@ def main(argv=None):
             sys.stdout.write(risks_markdown(rk))
         else:
             sys.stdout.write(json.dumps(rk, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "ladder":
+        lad = build_ladder(matrix, cross, evidence, args.surface, args.diff)
+        if lad is None:
+            sys.stderr.write("无效 surface：%s\n" % args.surface)
+            return 2
+        if args.format == "text":
+            sys.stdout.write(ladder_text(lad))
+        elif args.format == "md":
+            sys.stdout.write(ladder_markdown(lad))
+        else:
+            sys.stdout.write(json.dumps(lad, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     parser.error("未知命令")

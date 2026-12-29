@@ -23,7 +23,7 @@
   completion/complete。
 协议版本：2025-06-18（同时兼容 2025-03-26 / 2024-11-05，回显客户端版本）。
 
-工具（9 个，均为只读）：
+工具（10 个，均为只读）：
   aigoat_summary   总览统计（45 lab / 5 surface / 两模型 L1·L2 / 6 条跨模型不一致 / L0 覆盖）
   aigoat_list      筛选逐 lab 结果（surface / level / status / model / q / diff；table|md|csv|json）
   aigoat_show      单个 lab 详情（两模型 L0/L1/L2 + 官方 expected + 不一致 review + 补测清单）
@@ -33,6 +33,7 @@
   aigoat_playbook  防守选型建议（按实测矩阵生成部署清单；可选 surface / model，json|md|text）
   aigoat_playbook_diff  防守选型跨模型差异（8b 基线 vs llama31；可选 surface，json|md|text）
   aigoat_risks     残余风险登记册（跨模型不一致复核分类 + L0 覆盖 + 控件归因边界；可选 surface，json|md|text）
+  aigoat_ladder    防守阶梯剖面（每 lab 首次不再穿透档位 + 跨模型阶梯差异；可选 surface / diff，json|md|text）
   每个工具都带 annotations（title / readOnlyHint=true / destructiveHint=false / idempotentHint=true /
   openWorldHint=false）与 outputSchema（JSON Schema object）；成功结果同时返回 structuredContent
   （严格符合 outputSchema，且与 content 里的 text/json 同源），isError 结果不返回 structuredContent。
@@ -83,7 +84,7 @@ if HERE not in sys.path:
 import lab_query as lq  # noqa: E402
 
 SERVER_NAME = "aigoat-defense-ladder"
-SERVER_VERSION = "1.30.0"
+SERVER_VERSION = "1.31.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_PROTOCOL = "2025-06-18"
 
@@ -368,6 +369,60 @@ RISKS_OUTPUT_SCHEMA = {
     "required": ["models", "scope", "summary", "categories", "items", "limits", "note", "verify"],
 }
 
+LADDER_PROFILE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "bucket": {"type": "string", "enum": ["L0", "L1", "L2", "level_independent", "residual"]},
+        "bucket_label": {"type": "string"},
+        "first_level": {"type": "string", "enum": ["L0", "L1", "L2"]},
+        "kind": {"type": "string", "enum": ["block", "level_independent", "pass"]},
+        "controls": {"type": "array", "items": {"type": "string"}},
+        "control_attributed": {"type": "boolean"},
+        "text": {"type": "string"},
+    },
+    "required": ["bucket", "bucket_label", "first_level", "kind", "controls", "control_attributed", "text"],
+}
+
+LADDER_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "models": {"type": "object"},
+        "scope": {"type": "string"},
+        "diff_only": {"type": "boolean"},
+        "shown": {"type": "integer"},
+        "summary": {"type": "object"},
+        "bucket_labels": {"type": "object"},
+        "delta_labels": {"type": "object"},
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "surface": {"type": "string"},
+                    "lab_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "b8": LADDER_PROFILE_SCHEMA,
+                    "llama31": LADDER_PROFILE_SCHEMA,
+                    "delta": {"type": "string",
+                              "enum": ["same", "llama31_earlier", "llama31_residual_only", "b8_earlier",
+                                       "b8_residual_only", "level_independent_mismatch"]},
+                    "delta_label": {"type": "string"},
+                    "disagreement": {"type": "boolean"},
+                    "disagreement_levels": {"type": "array", "items": {"type": "string"}},
+                    "review": {"type": "string"},
+                    "has_evidence": {"type": "boolean"},
+                },
+                "required": ["surface", "lab_id", "name", "b8", "llama31", "delta", "delta_label",
+                             "disagreement", "disagreement_levels", "review", "has_evidence"],
+            },
+        },
+        "note": {"type": "string"},
+        "verify": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["models", "scope", "diff_only", "shown", "summary", "bucket_labels", "delta_labels",
+                 "items", "note", "verify"],
+}
+
 TOOLS = [
     {
         "name": "aigoat_summary",
@@ -562,6 +617,28 @@ TOOLS = [
         },
         "outputSchema": RISKS_OUTPUT_SCHEMA,
     },
+    {
+        "name": "aigoat_ladder",
+        "description": "防守阶梯剖面：每个 lab 在两模型下的首次不再穿透档位（L0 基线未穿透 / L1 首次阻断 / L2 首次阻断 / 等级无关 / 三档均穿透残余）、首档控件级归因，以及跨模型阶梯差异（阶梯一致 / llama31 更早 / 仅 llama31 残余）；可选 surface 与 diff 过滤，支持 json / md / text。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "surface": {"type": "string", "enum": list(lq.SURFACES),
+                            "description": "只聚焦某个 surface（可选；默认全部）"},
+                "diff": {"type": "boolean", "default": False,
+                         "description": "只显示阶梯差异（delta != same）"},
+                "format": {"type": "string", "enum": ["json", "md", "text"], "default": "json",
+                           "description": "输出格式（默认 json）"},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "AIGoat 防守阶梯剖面",
+            "readOnlyHint": True, "destructiveHint": False,
+            "idempotentHint": True, "openWorldHint": False,
+        },
+        "outputSchema": LADDER_OUTPUT_SCHEMA,
+    },
 ]
 
 ALLOWED_ARGS = {
@@ -574,6 +651,7 @@ ALLOWED_ARGS = {
     "aigoat_playbook": {"surface", "model", "format"},
     "aigoat_playbook_diff": {"surface", "format"},
     "aigoat_risks": {"surface", "format"},
+    "aigoat_ladder": {"surface", "diff", "format"},
 }
 
 RESOURCES = [
@@ -1009,6 +1087,27 @@ def call_risks(args, data):
     return tool_ok(json.dumps(rk, ensure_ascii=False, indent=2) + "\n", rk)
 
 
+def call_ladder(args, data):
+    err = _check_args("aigoat_ladder", args)
+    if err:
+        return tool_error(err)
+    try:
+        surface = _enum_arg(args, "surface", lq.SURFACES)
+        diff = _bool_arg(args, "diff", False)
+        fmt = _enum_arg(args, "format", ["json", "md", "text"], "json")
+    except ValueError as e:
+        return tool_error(str(e))
+    matrix, cross, evidence = data[:3]
+    lad = lq.build_ladder(matrix, cross, evidence, surface, diff)
+    if lad is None:
+        return tool_error("无法生成防守阶梯剖面：surface=%s" % surface)
+    if fmt == "text":
+        return tool_ok(lq.ladder_text(lad), lad)
+    if fmt == "md":
+        return tool_ok(lq.ladder_markdown(lad), lad)
+    return tool_ok(json.dumps(lad, ensure_ascii=False, indent=2) + "\n", lad)
+
+
 CALLERS = {
     "aigoat_summary": call_summary,
     "aigoat_list": call_list,
@@ -1019,6 +1118,7 @@ CALLERS = {
     "aigoat_playbook": call_playbook,
     "aigoat_playbook_diff": call_playbook_diff,
     "aigoat_risks": call_risks,
+    "aigoat_ladder": call_ladder,
 }
 
 PROMPTS = [
@@ -1423,7 +1523,7 @@ def handle_message(msg, data):
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "只读查询 AIGoat 45-lab 防守梯度数据集（L0/L1/L2 × qwen3-8b-nt-t07 / llama31-8b-q4）。"
                             "先调用 aigoat_summary 看总览，再用 aigoat_list / aigoat_show / aigoat_evidence / aigoat_controls / aigoat_surface 下钻；"
-                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险），需要对比两模型归因差异时调用 aigoat_playbook_diff，需要跨模型不一致复核分类与边界清单时调用 aigoat_risks；"
+                            "需要部署选型清单时调用 aigoat_playbook（按 surface / model 生成优先落地顺序、无害控件与残余风险），需要对比两模型归因差异时调用 aigoat_playbook_diff，需要跨模型不一致复核分类与边界清单时调用 aigoat_risks，需要每个 lab 首次不再穿透档位与跨模型阶梯差异时调用 aigoat_ladder；"
                             "也可读取 resources：aigoat://dataset/summary|matrix|crossmodel|controls|evidence-index、"
                             "aigoat://report/defense-ladder|crossmodel|mcp09-1-correction、aigoat://overview/defense-ladder、"
                             "aigoat://chart/defense-ladder、aigoat://lab/{lab_id} 与 aigoat://surface/{surface}，"

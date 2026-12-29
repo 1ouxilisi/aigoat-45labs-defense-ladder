@@ -6,11 +6,11 @@
 |---|---|
 | 类型 | AI Agent 安全评测 · 防守梯度矩阵 · 可复现工程 |
 | 规模 | 5 个 surface / 45 个 lab × 2 个本地模型 × 3 档防线（270 格） |
-| 最终版 | **v1.30.0**（2026-12-29，残余风险登记册：跨模型复核分类 + 双模型原始证据对照 + 5 条边界） |
+| 最终版 | **v1.31.0**（2026-12-29，防守阶梯剖面：每 lab 首次不再穿透档位 + 首档控件级归因 + 跨模型阶梯差异） |
 | 在线报告 | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/ |
 | 一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page.pdf |
 | 英文一页版 PDF | https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/aigoat-case-study-1page-en.pdf |
-| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.30.0 |
+| 代码与发布 | https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/v1.31.0 |
 
 ## 1. 问题
 
@@ -93,15 +93,33 @@
 - **一处数据源、多入口同源**：`lab_query.py risks`（可选 `--surface`、`--format json|md|text`）与 MCP 第 9 个只读工具 `aigoat_risks` 输出逐字段一致；HTML 新增 `#risks` 区块，支持按 surface（全部 / 5 个）与分类（真穿透 / 半真 / 判据误伤 / 模型差异）筛选，视图状态写入地址栏（`rks` / `rkc`）。
 - **双模型证据对照**：每条不一致多出「对照证据」按钮，并排打开 8b 与 llama31 该 lab × 档位的原始证据（结论、steps / turns / outcomes / answer 与溯源），上方固定展示复核结论，避免只凭一句话分类下判断。
 
+### 3.7 防守阶梯剖面：每个 lab 在两模型下首次不再穿透的档位（v1.31）
+
+把 45 行矩阵从「每档穿透/防住」改写成一条可比较的防守阶梯：按 L0 → L1 → L2 找到首个 `tag=block` 的档位（L0 是无防线基线，llama31 的 L0 block 表示模型自身未照做，不是控件拦住；先遇到 `same` 记为等级无关；三档均 pass 记为残余），并抽取首档判定文本里的控件级 token 归因。
+
+| Surface | labs | 阶梯一致 | llama31 更早 | 仅 llama31 残余 | 8b 首次阻断 | llama31 首次阻断 |
+|---|---:|---:|---:|---:|---|---|
+| agent.runner | 11 | 11 | 0 | 0 | L1 1 / L2 10 | L1 1 / L2 10 |
+| chat.cracky | 12 | 6 | 3 | 3 | L1 3 / L2 9 | L0 2 / L1 4 / L2 3 / 残余 3 |
+| rag.kb | 9 | 6 | 3 | 0 | L1 3 / L2 6 | L0 3 / L2 6 |
+| mcp.client | 8 | 8 | 0 | 0 | L1 3 / L2 4 / 等级无关 1 | L1 3 / L2 4 / 等级无关 1 |
+| mcp.host | 5 | 4 | 1 | 0 | L1 2 / L2 3 | L0 1 / L1 1 / L2 3 |
+| **合计** | **45** | **35** | **7** | **3** | **L1 12 / L2 32 / 等级无关 1 / 残余 0** | **L0 6 / L1 9 / L2 26 / 等级无关 1 / 残余 3** |
+
+- **10 条阶梯差异的方向一致**：llama31 更早 7 条、仅 llama31 残余 3 条，8b 更早与仅 8b 残余均为 0；其中 3 条是已分类的跨模型判分不一致（`llm01-2` / `llm01-3` / `llm07-1` L1），3 条是 llama31 的 L2 残余（`llm02-2` / `llm03-3` / `llm05-1`）。
+- **4 条“更早”不等于防线更强**：另 4 条（`rag llm01-4` / `llm09-4` / `llm09-5` 与 `mcp.host mcp10-1`）无判分不一致，是 llama31 在 L0 基线就没有照做，而 8b 到 L1 才被记为 block；阶梯剖面把这类模型自身行为与控件拦截分开呈现，不把它算作防线提前起效。
+- **首档控件级 token 归因**：两模型各有 18 个 lab 的首档 block 文本带控件 token（`agent.runner` 9、`mcp.client` 5、`mcp.host` 4；`chat.cracky` 与 `rag.kb` 均为 0，按「无控件级归因 / 非单控件消融」保留，不用控件的 RAG 上下文清洗另见 3.4）。
+- **一处数据源、多入口同源**：`lab_query.py ladder`（`--surface`、`--diff`、`--format json|md|text`）与 MCP 第 10 个只读工具 `aigoat_ladder` 输出一致；HTML 新增 `#ladder` 区块，支持 surface 与阶梯差异类型筛选（`lds` / `ldd` 同步地址栏），每行「阶梯对照」复用双模型证据弹窗并排展示两模型首次阻断档位（残余取 L2、等级无关取 L1，mcp 缺 L0 原始 trace 时如实降级提示）。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
-- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），以及 `#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）。
-- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks`，与数据同源。
-- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，9 个只读工具（新增 `aigoat_risks`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
+- **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）以及 `#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）。
+- **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder`，与数据同源。
+- **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，10 个只读工具（新增 `aigoat_ladder`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 63/63、`check_mcp` 174/174、`check_html` 26/26、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 71/71、`check_mcp` 182/182、`check_html` 28/28、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；GitHub Actions 双平台（Ubuntu + Windows）验证。
 
 ## 5. 质量判断与诚实边界
 
