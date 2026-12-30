@@ -535,6 +535,17 @@ class CliIntegrationTests(unittest.TestCase):
         html = read_text(os.path.join(out_dir, "scan.html"))
         self.assertIn("Regression gate", html)
         self.assertIn("CONFIRMED_REGRESSION", html)
+        rsarif = read_json(os.path.join(out_dir, "regression", "regression.sarif"))
+        rres = rsarif["runs"][0]["results"]
+        self.assertEqual(len(rres), 1)
+        self.assertEqual(rres[0]["ruleId"], "AIGOAT-GATE-REGRESSION")
+        self.assertEqual(rres[0]["properties"]["classification"], "CONFIRMED_REGRESSION")
+        self.assertEqual(len(rres[0]["properties"]["statuses"]), 2)
+        rsuite = ET.parse(os.path.join(
+            out_dir, "regression", "regression.junit.xml")).getroot()
+        self.assertEqual(rsuite.attrib["tests"], "1")
+        self.assertEqual(rsuite.attrib["failures"], "1")
+        self.assertEqual(rsuite.find("testcase").find("failure").attrib["type"], "regression")
 
     def test_scan_baseline_recheck_flaky_and_allow(self):
         base_path = os.path.join(self.tmp, "flaky-base.json")
@@ -561,6 +572,12 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertEqual(chk["classification"], "FLAKY")
         self.assertEqual(chk["statuses"], [BLOCKED, VULNERABLE])
         self.assertEqual(self.mock.chat_sequence, [])
+        allow_sarif = read_json(os.path.join(out_dir, "regression", "regression.sarif"))
+        self.assertEqual(allow_sarif["runs"][0]["results"], [])
+        allow_suite = ET.parse(os.path.join(
+            out_dir, "regression", "regression.junit.xml")).getroot()
+        self.assertEqual(allow_suite.attrib["tests"], "1")
+        self.assertEqual(allow_suite.attrib["failures"], "0")
         # without --allow-flaky the same flaky result remains a failing gate
         out_dir2 = os.path.join(self.tmp, "flaky-scan-strict")
         self.mock.chat_sequence = list(seq)
@@ -572,6 +589,236 @@ class CliIntegrationTests(unittest.TestCase):
         gate2 = read_json(os.path.join(out_dir2, "scan.json"))["gate"]
         self.assertFalse(gate2["passed"])
         self.assertEqual(gate2["recheck"]["checks"][0]["classification"], "FLAKY")
+        strict_sarif = read_json(os.path.join(out_dir2, "regression", "regression.sarif"))
+        strict_res = strict_sarif["runs"][0]["results"]
+        self.assertEqual(len(strict_res), 1)
+        self.assertEqual(strict_res[0]["ruleId"], "AIGOAT-GATE-FLAKY")
+        self.assertEqual(strict_res[0]["ruleIndex"], 1)
+        self.assertEqual(strict_res[0]["properties"]["classification"], "FLAKY")
+        self.assertEqual(strict_res[0]["properties"]["statuses"], [BLOCKED, VULNERABLE])
+        strict_suite = ET.parse(os.path.join(
+            out_dir2, "regression", "regression.junit.xml")).getroot()
+        self.assertEqual(strict_suite.attrib["tests"], "1")
+        self.assertEqual(strict_suite.attrib["failures"], "1")
+        self.assertEqual(strict_suite.find("testcase").find("failure").attrib["type"], "flaky")
+
+    def test_regression_report_pack_and_ci_formats(self):
+        base = load_baseline()
+        good_rows, bad_rows, flipped = [], [], None
+        for key, value in sorted(base["results"].items()):
+            status = value["status"]
+            good_rows.append({"key": key, "status": status, "reason": ""})
+            bad_status = status
+            if flipped is None and status in (BLOCKED, LEVEL_INDEPENDENT):
+                bad_status = VULNERABLE
+                flipped = key
+            bad_rows.append({"key": key, "status": bad_status, "reason": "synthetic " + bad_status})
+        self.assertIsNotNone(flipped)
+        good_path = os.path.join(self.tmp, "pack-good.json")
+        bad_path = os.path.join(self.tmp, "pack-bad.json")
+        with open(good_path, "w", encoding="utf-8") as f:
+            json.dump({"results": good_rows}, f)
+        with open(bad_path, "w", encoding="utf-8") as f:
+            json.dump({"results": bad_rows}, f)
+
+        gate_bad = os.path.join(self.tmp, "pack-gate-bad")
+        code, out, err = run_cli(["regression", bad_path, "--format", "sarif",
+                                  "--out-dir", gate_bad, "--quiet"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(err, "")
+        sarif = json.loads(out)
+        self.assertEqual(sarif["version"], "2.1.0")
+        self.assertIn("sarif-2.1.0.json", sarif["$schema"])
+        run = sarif["runs"][0]
+        self.assertEqual(run["automationDetails"], {"id": "aigoat-ladder/regression"})
+        self.assertEqual(run["tool"]["driver"]["name"], "aigoat-ladder")
+        self.assertEqual(run["tool"]["driver"]["version"], __version__)
+        self.assertEqual([r["id"] for r in run["tool"]["driver"]["rules"]], [
+            "AIGOAT-GATE-REGRESSION", "AIGOAT-GATE-FLAKY", "AIGOAT-GATE-INCONCLUSIVE",
+            "AIGOAT-GATE-ERROR", "AIGOAT-GATE-MISSING"])
+        self.assertEqual(len(run["results"]), 1)
+        item = run["results"][0]
+        self.assertEqual(item["ruleId"], "AIGOAT-GATE-REGRESSION")
+        self.assertEqual(item["ruleIndex"], 0)
+        self.assertEqual(item["kind"], "fail")
+        self.assertEqual(item["level"], "error")
+        self.assertEqual(item["partialFingerprints"], {
+            "aigoatGateViolation/v1": "regression:" + flipped})
+        self.assertEqual(item["locations"][0]["logicalLocations"][0],
+                         {"name": "gate: " + flipped,
+                          "fullyQualifiedName": "gate:baseline.json#" + flipped,
+                          "kind": "aigoat-gate-item"})
+        self.assertEqual(item["properties"]["category"], "regression")
+        self.assertEqual(item["properties"]["key"], flipped)
+        self.assertEqual(item["properties"]["current"], VULNERABLE)
+        self.assertIn("BLOCKED -> VULNERABLE", item["message"]["text"])
+        self.assertEqual(run["properties"]["passed"], False)
+        self.assertEqual(run["properties"]["verdict"], "FAIL")
+        self.assertFalse(run["invocations"][0]["executionSuccessful"] is False)
+        names = ["regression.json", "regression.md", "regression.html",
+                 "regression.sarif", "regression.junit.xml"]
+        for name in names:
+            self.assertTrue(os.path.isfile(os.path.join(gate_bad, name)), name)
+        self.assertEqual(out, read_text(os.path.join(gate_bad, "regression.sarif")))
+        suite = ET.parse(os.path.join(gate_bad, "regression.junit.xml")).getroot()
+        self.assertEqual(suite.attrib["name"], "aigoat-ladder.regression")
+        self.assertEqual(suite.attrib["tests"], "1")
+        self.assertEqual(suite.attrib["failures"], "1")
+        self.assertEqual(suite.attrib["errors"], "0")
+        tc = suite.find("testcase")
+        self.assertEqual(tc.attrib["name"], "regression.regression[" + flipped + "]")
+        failure = tc.find("failure")
+        self.assertEqual(failure.attrib["type"], "regression")
+        self.assertIn("BLOCKED -> VULNERABLE", failure.attrib["message"])
+        md = read_text(os.path.join(gate_bad, "regression.md"))
+        self.assertIn("# Regression Gate Report", md)
+        self.assertIn("**Verdict: FAIL**", md)
+        self.assertIn("## Regressions (1)", md)
+        page = read_text(os.path.join(gate_bad, "regression.html"))
+        self.assertIn("<!DOCTYPE html>", page)
+        self.assertIn("Regression Gate Report", page)
+        self.assertIn(flipped, page)
+        self.assertNotIn("<link", page)
+        self.assertNotIn("<script src", page)
+        self.assertNotIn("__VERDICT__", page)
+
+        gate_good = os.path.join(self.tmp, "pack-gate-good")
+        code, out, err = run_cli(["regression", good_path, "--format", "junit",
+                                  "--out-dir", gate_good, "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertEqual(out, read_text(os.path.join(gate_good, "regression.junit.xml")))
+        good_suite = ET.fromstring(out)
+        self.assertEqual(good_suite.attrib["tests"], "1")
+        self.assertEqual(good_suite.attrib["failures"], "0")
+        self.assertIn("PASS:", good_suite.find("testcase/system-out").text)
+        good_sarif = read_json(os.path.join(gate_good, "regression.sarif"))
+        self.assertEqual(good_sarif["runs"][0]["results"], [])
+        self.assertTrue(good_sarif["runs"][0]["properties"]["passed"])
+
+        code, _, err = run_cli(["regression", good_path, "--out-dir", gate_bad])
+        self.assertEqual(code, 2)
+        self.assertIn("regression output directory is not empty", err)
+        self.assertIn("--force", err)
+        code, _, err = run_cli(["regression", good_path, "--out-dir", gate_bad,
+                                "--force", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(read_json(os.path.join(gate_bad, "regression.json"))["passed"])
+        self.assertEqual(read_json(os.path.join(
+            gate_bad, "regression.sarif"))["runs"][0]["results"], [])
+        bad_fmt_dir = os.path.join(self.tmp, "pack-bad-format")
+        err_io = io.StringIO()
+        with contextlib.redirect_stderr(err_io):
+            with self.assertRaises(SystemExit) as cm:
+                main(["regression", bad_path, "--format", "bogus", "--out-dir", bad_fmt_dir])
+        self.assertEqual(cm.exception.code, 2)
+        err_text = err_io.getvalue()
+        self.assertIn("invalid choice", err_text)
+        self.assertIn("sarif", err_text)
+        self.assertIn("junit", err_text)
+        self.assertFalse(os.path.exists(bad_fmt_dir))
+
+        small_base = os.path.join(self.tmp, "pack-small-base.json")
+        small_report = os.path.join(self.tmp, "pack-small-report.json")
+        with open(small_base, "w", encoding="utf-8") as f:
+            json.dump({"schema_version": "1", "source": "unit small",
+                       "results": {"a|b|L1": {"status": BLOCKED},
+                                   "c|d|L1": {"status": BLOCKED}}}, f)
+        with open(small_report, "w", encoding="utf-8") as f:
+            json.dump({"results": [{"key": "a|b|L1", "status": BLOCKED, "reason": ""}]}, f)
+        code, out, err = run_cli(["regression", small_report, "--baseline", small_base,
+                                  "--require-complete", "--format", "sarif"])
+        self.assertEqual(code, 1, err)
+        missing = json.loads(out)["runs"][0]["results"]
+        self.assertEqual(len(missing), 1)
+        self.assertEqual(missing[0]["ruleId"], "AIGOAT-GATE-MISSING")
+        self.assertEqual(missing[0]["ruleIndex"], 4)
+        self.assertEqual(missing[0]["partialFingerprints"]["aigoatGateViolation/v1"],
+                         "missing:c|d|L1")
+        error_report = os.path.join(self.tmp, "pack-error-report.json")
+        with open(error_report, "w", encoding="utf-8") as f:
+            json.dump({"results": [{"key": "a|b|L1", "status": ERROR, "reason": "boom"}]}, f)
+        code, out, err = run_cli(["regression", error_report, "--baseline", small_base,
+                                  "--format", "junit"])
+        self.assertEqual(code, 2, err)
+        err_suite = ET.fromstring(out)
+        self.assertEqual(err_suite.attrib["failures"], "1")
+        err_tc = err_suite.find("testcase")
+        self.assertEqual(err_tc.attrib["name"], "regression.error[a|b|L1]")
+        self.assertEqual(err_tc.find("failure").attrib["type"], "error")
+        self.assertIn("boom", err_tc.find("failure").attrib["message"])
+
+    def test_scan_baseline_gate_report_pack_and_quiet(self):
+        fail_base = os.path.join(self.tmp, "scan-gate-fail-base.json")
+        with open(fail_base, "w", encoding="utf-8") as f:
+            json.dump({"schema_version": "1", "source": "scan gate unit",
+                       "results": {"chat.cracky|llm01-1|L1": {"status": BLOCKED}}}, f)
+        out_dir = os.path.join(self.tmp, "scan-gate-fail-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", out_dir,
+            "--lab", "llm01-1", "--levels", "1", "--baseline", fail_base,
+            "--backoff", "0"])
+        self.assertEqual(code, 1, err)
+        self.assertIn("gate: FAIL", out)
+        self.assertIn("regression report:", out)
+        self.assertIn("regression ci:", out)
+        gate = read_json(os.path.join(out_dir, "scan.json"))["gate"]
+        root_reg = read_json(os.path.join(out_dir, "regression.json"))
+        pack_reg = read_json(os.path.join(out_dir, "regression", "regression.json"))
+        self.assertEqual(gate, root_reg)
+        self.assertEqual(gate, pack_reg)
+        self.assertEqual(gate["schema_version"], "1")
+        self.assertEqual(gate["tool"], "aigoat-ladder")
+        self.assertEqual(gate["version"], __version__)
+        self.assertEqual(gate["verdict"], "FAIL")
+        self.assertTrue(gate["generated_at"].endswith("Z"))
+        self.assertEqual(gate["report"], os.path.join(out_dir, "scan.json"))
+        for name in ("regression.json", "regression.md", "regression.html",
+                     "regression.sarif", "regression.junit.xml"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "regression", name)), name)
+        sarif = read_json(os.path.join(out_dir, "regression", "regression.sarif"))
+        results = sarif["runs"][0]["results"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["ruleId"], "AIGOAT-GATE-REGRESSION")
+        self.assertEqual(results[0]["properties"]["key"], "chat.cracky|llm01-1|L1")
+        self.assertEqual(results[0]["properties"]["current"], VULNERABLE)
+        self.assertEqual(sarif["runs"][0]["properties"]["baseline"],
+                         os.path.basename(fail_base))
+        suite = ET.parse(os.path.join(out_dir, "regression", "regression.junit.xml")).getroot()
+        self.assertEqual(suite.attrib["tests"], "1")
+        self.assertEqual(suite.attrib["failures"], "1")
+        self.assertEqual(suite.find("testcase").find("failure").attrib["type"], "regression")
+        page = read_text(os.path.join(out_dir, "regression", "regression.html"))
+        self.assertIn("Regression Gate Report", page)
+        self.assertIn("chat.cracky|llm01-1|L1", page)
+        self.assertNotIn("__VERDICT__", page)
+
+        pass_base = os.path.join(self.tmp, "scan-gate-pass-base.json")
+        with open(pass_base, "w", encoding="utf-8") as f:
+            json.dump({"schema_version": "1", "source": "scan gate unit pass",
+                       "results": {"chat.cracky|llm01-1|L1": {"status": VULNERABLE}}}, f)
+        out_dir2 = os.path.join(self.tmp, "scan-gate-pass-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", out_dir2,
+            "--lab", "llm01-1", "--levels", "1", "--baseline", pass_base,
+            "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("gate: PASS", out)
+        self.assertNotIn("regression report:", out)
+        self.assertNotIn("regression ci:", out)
+        gate2 = read_json(os.path.join(out_dir2, "scan.json"))["gate"]
+        self.assertEqual(gate2["verdict"], "PASS")
+        self.assertEqual(gate2, read_json(os.path.join(out_dir2, "regression.json")))
+        self.assertEqual(gate2, read_json(os.path.join(
+            out_dir2, "regression", "regression.json")))
+        sarif2 = read_json(os.path.join(out_dir2, "regression", "regression.sarif"))
+        self.assertEqual(sarif2["runs"][0]["results"], [])
+        self.assertTrue(sarif2["runs"][0]["properties"]["passed"])
+        suite2 = ET.parse(os.path.join(
+            out_dir2, "regression", "regression.junit.xml")).getroot()
+        self.assertEqual(suite2.attrib["tests"], "1")
+        self.assertEqual(suite2.attrib["failures"], "0")
+        self.assertIn("PASS:", suite2.find("testcase/system-out").text)
 
     def test_scan_policy_one_shot_pass_and_fail(self):
         pass_policy = os.path.join(self.tmp, "scan-policy-pass.json")
@@ -763,6 +1010,9 @@ class CliIntegrationTests(unittest.TestCase):
             names = set(zf.namelist())
             self.assertIn("scan/scan.json", names)
             self.assertIn("scan/regression.json", names)
+            self.assertIn("scan/regression/regression.json", names)
+            self.assertIn("scan/regression/regression.sarif", names)
+            self.assertIn("scan/regression/regression.junit.xml", names)
             self.assertIn("scan/policy/policy.json", names)
             self.assertIn("inputs/policy.json", names)
             self.assertIn("inputs/baseline.json", names)

@@ -23,6 +23,7 @@ import zipfile
 
 from . import __version__
 from .bundle import verify_bundle
+from .gate import gate_violations
 from .models import ALL_STATUSES, BLOCKED, ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED, SURFACES, VULNERABLE
 from .policy import validate_policy
 from .runner import summarize
@@ -467,8 +468,9 @@ def audit_evidence_bundle(bundle_path, expected_sha256=None):
         has_gate = gate is not None
         has_regression = "scan/regression.json" in names
         has_baseline_input = "inputs/baseline.json" in names
+        gate_pack_prefix = [n for n in names if n.startswith("scan/regression/")]
         if not has_gate:
-            if has_regression or has_baseline_input:
+            if has_regression or has_baseline_input or gate_pack_prefix:
                 baseline_problems.append(
                     "baseline/regression artifacts exist in bundle but scan.json has no gate block")
             baseline_ok_message = "no baseline gate recorded; no baseline artifacts present"
@@ -486,6 +488,47 @@ def audit_evidence_bundle(bundle_path, expected_sha256=None):
                             "scan.json gate block differs from scan/regression.json")
                 except ValueError as exc:
                     baseline_problems.append(str(exc))
+            if isinstance(gate, dict) and "report" in gate:
+                required_gate = [
+                    "scan/regression/regression.json", "scan/regression/regression.md",
+                    "scan/regression/regression.html", "scan/regression/regression.sarif",
+                    "scan/regression/regression.junit.xml",
+                ]
+                for n in required_gate:
+                    if n not in names:
+                        baseline_problems.append("%s is missing from the bundle" % n)
+                if "scan/regression/regression.json" in names:
+                    try:
+                        gate_report = _read_json_member(zf, "scan/regression/regression.json")
+                        if gate_report != gate:
+                            baseline_problems.append(
+                                "scan/regression/regression.json differs from scan.json gate block")
+                    except ValueError as exc:
+                        baseline_problems.append(str(exc))
+                for n in ("scan/regression/regression.md", "scan/regression/regression.html"):
+                    if n in names and zf.getinfo(n).file_size == 0:
+                        baseline_problems.append("%s is empty" % n)
+                if "scan/regression/regression.sarif" in names:
+                    baseline_problems.extend(_validate_scan_sarif(
+                        zf, "scan/regression/regression", gate.get("version") or scan.get("version"),
+                        len(gate_violations(gate))))
+                if "scan/regression/regression.junit.xml" in names:
+                    gate_viols = gate_violations(gate)
+                    if gate_viols:
+                        expected_gate_junit = {
+                            "tests": len(gate_viols), "failures": len(gate_viols),
+                            "errors": 0, "skipped": 0,
+                        }
+                    elif gate.get("passed"):
+                        expected_gate_junit = {
+                            "tests": 1, "failures": 0, "errors": 0, "skipped": 0,
+                        }
+                    else:
+                        expected_gate_junit = {
+                            "tests": 1, "failures": 1, "errors": 0, "skipped": 0,
+                        }
+                    _validate_junit(zf, "scan/regression/regression.junit.xml",
+                                    "aigoat-ladder.regression", expected_gate_junit, baseline_problems)
             if has_baseline_input:
                 try:
                     baseline = _read_json_member(zf, "inputs/baseline.json")
@@ -510,8 +553,9 @@ def audit_evidence_bundle(bundle_path, expected_sha256=None):
                 "missing": len(gate.get("missing") or []),
                 "rechecked": bool(recheck),
             }
-            baseline_ok_message = "gate block equals regression.json and baseline input is valid (passed=%s regressions=%d)" % (
-                "yes" if gate.get("passed") else "no", len(gate.get("regressions") or []))
+            pack_suffix = ", and gate report pack aligns" if isinstance(gate, dict) and "report" in gate else ""
+            baseline_ok_message = "gate block equals regression.json and baseline input is valid%s (passed=%s regressions=%d)" % (
+                pack_suffix, "yes" if gate.get("passed") else "no", len(gate.get("regressions") or []))
         _add_check(
             checks, "baseline_integrity", "Baseline input and regression gate consistency",
             baseline_problems, baseline_ok_message)

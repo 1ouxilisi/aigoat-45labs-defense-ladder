@@ -23,7 +23,8 @@ from .policy import (evaluate_policy, load_policy, policy_exit_code, policy_from
                      render_policy, write_policy, write_policy_snapshot)
 from .policy_diff import (compare_policy_files, policy_diff_exit_code, render_policy_diff,
                           write_policy_diff)
-from .gate import baseline_from_report, compare, load_baseline, write_baseline
+from .gate import (baseline_from_report, compare, default_baseline_path, load_baseline,
+                   prepare_gate_result, render_gate, write_baseline, write_gate)
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
                      SURFACES, VULNERABLE)
@@ -315,6 +316,7 @@ def cmd_scan(args):
     policy_result = None
     policy_paths = None
     regression_path = None
+    gate_paths = None
     bundle_result = None
     bundle_error = None
     bundle_audit_result = None
@@ -336,6 +338,9 @@ def cmd_scan(args):
                                             allow_flaky=bool(args.allow_flaky))
             else:
                 gate_result["initial_passed"] = bool(gate_result["passed"])
+            gate_result = prepare_gate_result(
+                gate_result, report_path=os.path.join(out_dir, "scan.json"),
+                baseline_path=args.baseline)
             report["gate"] = gate_result
             regression_path = os.path.join(out_dir, "regression.json")
         paths = write_reports(report, out_dir)
@@ -343,6 +348,8 @@ def cmd_scan(args):
             with open(regression_path, "w", encoding="utf-8") as f:
                 json.dump(gate_result, f, ensure_ascii=False, indent=2)
                 f.write("\n")
+            gate_paths = write_gate(
+                gate_result, os.path.join(out_dir, "regression"), force=True)
         if args.policy:
             policy_result = evaluate_policy(paths["json"], args.policy)
             policy_paths = write_policy(
@@ -406,6 +413,9 @@ def cmd_scan(args):
         for item in gate_result.get("regressions") or []:
             print("[REGRESSION] %s: %s -> %s — %s" % (
                 item["key"], item["baseline"], item["current"], item["reason"]))
+        if not args.quiet and gate_paths:
+            print("regression report: %s" % gate_paths["html"])
+            print("regression ci: %s, %s" % (gate_paths["sarif"], gate_paths["junit"]))
 
     if policy_result is not None:
         ps = policy_result["summary"]
@@ -712,35 +722,23 @@ def cmd_regression(args):
         baseline = load_baseline(args.baseline)
         result = compare(report, baseline, max_regressions=args.max_regressions,
                          max_errors=args.max_errors, require_complete=args.require_complete)
+        result = prepare_gate_result(
+            result, report_path=args.report,
+            baseline_path=args.baseline or default_baseline_path())
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+        gate_paths = (write_gate(result, args.out_dir, force=bool(args.force))
+                      if args.out_dir else None)
+        text = render_gate(result, args.format)
     except Exception as exc:
         print("error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
-    result["tool"] = "aigoat-ladder"
-    result["version"] = __version__
-    result["report"] = args.report
-    if args.out:
-        try:
-            with open(args.out, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=2)
-        except OSError as exc:
-            print("error: cannot write regression output: %s" % exc, file=sys.stderr)
-            return EXIT_ERROR
-    if args.format == "json":
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        cc = result["counts"]
-        print("regression gate: %s" % ("PASS" if result["passed"] else "FAIL"))
-        print("compared=%d regressions=%d improvements=%d errors=%d skipped=%d missing=%d new=%d" % (
-            cc["compared"], cc["regressions"], cc["improvements"], cc["errors"], cc["skipped"],
-            cc["missing"], cc["new"]))
-        for item in result["regressions"]:
-            print("[REGRESSION] %s: %s -> %s — %s" % (
-                item["key"], item["baseline"], item["current"], item["reason"]))
-        for item in result["errors"]:
-            print("[ERROR] %s — %s" % (item["key"], item["reason"]))
-        if result["missing"]:
-            print("[MISSING] %d baseline task(s) not present in this report%s" % (
-                len(result["missing"]), "" if args.require_complete else " (allowed)"))
+    sys.stdout.write(text)
+    if gate_paths and not args.quiet:
+        print("regression: %s" % gate_paths["html"], file=sys.stderr)
+        print("regression ci: %s, %s" % (gate_paths["sarif"], gate_paths["junit"]), file=sys.stderr)
     if result["counts"]["errors"] > int(args.max_errors):
         return EXIT_ERROR
     return EXIT_OK if result["passed"] else EXIT_GATE_FAILED
@@ -995,8 +993,13 @@ def build_parser():
     gp.add_argument("--max-regressions", type=int, default=0, help="Allowed BLOCKED->VULNERABLE regressions (default 0)")
     gp.add_argument("--max-errors", type=int, default=0, help="Allowed ERROR tasks (default 0)")
     gp.add_argument("--require-complete", action="store_true", help="Fail if any baseline task is missing from the report")
-    gp.add_argument("--format", choices=["text", "json"], default="text")
+    gp.add_argument("--format", choices=["text", "json", "md", "html", "sarif", "junit"],
+                    default="text")
     gp.add_argument("--out", default=None, help="Write regression result JSON to this path")
+    gp.add_argument("--out-dir", default=None,
+                    help="Write five-file regression report pack (JSON/MD/HTML/SARIF/JUnit) to this directory")
+    gp.add_argument("--force", action="store_true", help="Overwrite a non-empty --out-dir")
+    gp.add_argument("--quiet", action="store_true", help="Suppress report path lines on stderr")
     gp.set_defaults(func=cmd_regression)
     return p
 
