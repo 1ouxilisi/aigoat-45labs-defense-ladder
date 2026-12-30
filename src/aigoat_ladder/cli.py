@@ -389,6 +389,7 @@ def cmd_policy(args):
     sys.stdout.write(text)
     if not args.quiet:
         print("policy: %s" % paths["html"], file=sys.stderr)
+        print("policy ci: %s, %s" % (paths["sarif"], paths["junit"]), file=sys.stderr)
     return policy_exit_code(result)
 
 
@@ -718,7 +719,7 @@ def build_parser():
     pp.add_argument("report", help="Live scan.json or report directory")
     pp.add_argument("--policy", required=True, help="JSON acceptance policy file (version 1)")
     pp.add_argument("--out", default=None, help="Output directory (default reports/policy-<UTC>)")
-    pp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    pp.add_argument("--format", choices=["text", "json", "md", "html", "sarif", "junit"], default="text")
     pp.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
     pp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
     pp.set_defaults(func=cmd_policy)

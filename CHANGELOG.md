@@ -1,5 +1,24 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.11.0 — 2026-12-30
+
+### Added / 新增
+
+- **`policy` 门禁原生 SARIF 2.1.0 输出**：`policy` 在 `policy.json` / `policy.md` / 自包含 `policy.html` 之外固定写出 `policy.sarif`。SARIF 结构：`version=2.1.0`、`$schema` 指向 SARIF 2.1.0；`runs[0].tool.driver.name=aigoat-ladder`、`version/semanticVersion=1.11.0`、`informationUri` 指向仓库、`helpUri` 指向 `PRODUCTION.md`；固定 11 条 `AIGOAT-POLICY-*` 规则按序输出（`MAX-UNALLOWED-VULNERABLE`、`EXPIRED-WAIVER`、`MAX-VULNERABLE`、`MAX-VULNERABLE-L1`、`MAX-VULNERABLE-L2`、`MAX-VULNERABLE-BY-SURFACE`、`MAX-ERRORS`、`MAX-SKIPPED`、`MAX-MISSING`、`MAX-UNKNOWN`、`REQUIRED-TASKS`），均为 `error` 级别并带 `properties.tags=[security,aigoat,policy,<rule>]`。`results` 只逐条输出 `violations`（PASS 时 `results=[]`）：每条含 `ruleId`、对齐的 `ruleIndex`、`kind=fail`、`level=error`、`message='policy <name>: <message> (actual=..., limit=..., scope=...)'`（无 scope 时省略 scope）、`locations[0].logicalLocations[0]`（`name='<name>: <rule>[<scope>]'` / `fullyQualifiedName='policy:<name>#<rule>[<scope>]'` / `kind=aigoat-policy-rule`）、`partialFingerprints.aigoatPolicyViolation/v1=<rule 或 rule[scope]>` 与 `properties{rule,scope,actual,limit,tasks}`。`invocations[0].executionSuccessful=true`，invocation/run properties 均带 `passed` / `verdict` / `policy` / `policySha256` / `summary` / `counts` 等；run 另带 `target` / `generatedAt` 与 `automationDetails.id=aigoat-ladder/policy`。
+- **`policy` 原生 JUnit XML 输出**：写出 `policy.junit.xml`（`<testsuite name="aigoat-ladder.policy">`，UTF-8 XML 声明、2 空格缩进）。FAIL 时 `tests=failures=违规数`、`errors=0` `skipped=0`，每个 violation 一个 `<testcase classname="aigoat-ladder.policy" name="policy.<rule>[<scope>]">`（无 scope 时 `policy.<rule>`），内含 `<failure type="<rule>" message="<message>">actual=... limit=... scope=... tasks=逗号连接</failure>`；PASS 时 `tests=1 failures=0`，单测例 `policy.<name>` 带 `<system-out>PASS: verdict=PASS tasks=... vulnerable=... accepted=... unallowed=... errors=... skipped=...</system-out>`。suite properties 含 `tool/version/policy/policy_sha256/verdict/passed/report/target`。
+- **CI 格式直出**：`policy --format` 从 `text|json|md|html` 扩展为 `text|json|md|html|sarif|junit`；`--format sarif` / `--format junit` 把对应文档输出到 stdout，与落盘 `policy.sarif` / `policy.junit.xml` 逐字节一致。非 quiet 模式 stderr 额外打印 `policy ci: <policy.sarif>, <policy.junit.xml>`（保留 `policy: <policy.html>`）；退出码仍为 0 PASS / 1 策略违规 / 2 输入或参数错误。
+
+### Changed / 变更
+
+- 版本 `1.10.0` → **`1.11.0`**；`policy.py` 新增 `_POLICY_SARIF_RULES` / `_POLICY_SARIF_RULE_MAP`、`_policy_violation_label`、`render_policy_sarif`、`_policy_junit_case_name`、`render_policy_junit`，`render_policy` / `write_policy` 接入 `sarif` 与 `junit`（输出目录固定 5 文件）；`cli.py` 扩展 `policy --format` 并打印 `policy ci`；`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步。
+- 单测 71 → **72 项**：`PolicyTests.test_policy_sarif_and_junit_ci_outputs` 覆盖 7 违规失败策略的 5 文件输出、SARIF 2.1.0 结构 / 11 规则 / ruleIndex / scope `rag.kb` / tasks / fingerprint / `--format sarif`、JUnit `tests=7 failures=7` / failure type / XML 转义 `ci <gate>`、PASS 策略 `--format junit` stdout 与文件一致 / `tests=1 failures=0` / `system-out` PASS，以及 PASS SARIF `results=[]` / invocation `passed=true`。
+
+### Verified / 验证
+
+- VM 干净虚拟环境（Python 3.9.23 与 3.12.11）安装最终 wheel `aigoat_ladder-1.11.0-py3-none-any.whl`（141,948 bytes，SHA256 `dd21d0a6774e9bfad1949dc9e5fa029503d55dc9fe0a51305f029350d0997f8a`）：`--version` 为 `aigoat-ladder 1.11.0`，两版均 **72 tests OK**，dry-run 均 `total=90 skipped=90 errors=0 requests=0`；合成 policy 冒烟中两版 CLI 均退出码 1、输出 5 文件，SARIF 2 results（首条 `AIGOAT-POLICY-MAX-UNALLOWED-VULNERABLE`）、JUnit `tests=2 failures=2`。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.14 + 发布 wheel）对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR，SHA256 `834b66e7…8c3914`）与 v1.8.0 真实策略四场景：`strict` FAIL（1 违规，SARIF 1 result `AIGOAT-POLICY-MAX-UNALLOWED-VULNERABLE`，JUnit 1/1，退出码 1）；`run4-allowlist` PASS（0 违规，SARIF `results=[]` / `passed=true`，JUnit 1/0 + PASS `system-out`，退出码 0）；`run4-cap-and-required` FAIL（4 违规：`max_vulnerable` 29>28、`max_vulnerable_l1` 29>28、`max_vulnerable_by_surface` chat.cracky 7>6、`required_tasks` 缺 `chat.cracky|llm99-*`，SARIF 4 results 与 JUnit 4/4，退出码 1）；`run4-snapshot-expired` FAIL（2 违规含 `expired_waiver`，SARIF 2 results 含 `AIGOAT-POLICY-EXPIRED-WAIVER`，JUnit 2/2，退出码 1）。`--format sarif`（allowlist）与 `--format junit`（caps）stdout 与落盘文件逐字节一致（换行归一）；非空目录无 `--force` 退出 2、`--force` 覆写后仍返回 1 且 5 文件完整，缺失报告与未知策略字段 `max_vulnerabilty` 均退出 2 且不创建目录。离线 `verify_evidence.py` 17 项自检 PASS。
+- 证据包 `aigoat-ladder-v1.11.0-policy-ci-windows.zip`（215,502 bytes，SHA256 `da5ef810cd383b46429f797c5fcea3bdd2a5a6b78cfe51d33e35cebe6f2636f6`，52 entries，testzip None）随 v1.11.0 Release 发布，含最终 wheel 与校验、四场景 5 文件输出、stdout/stderr/退出码日志、覆盖与错误路径日志、README、`SHA256SUMS.txt` 与 `verify_evidence.py/json`。
+
 ## aigoat-ladder v1.10.0 — 2026-12-30
 
 ### Added / 新增

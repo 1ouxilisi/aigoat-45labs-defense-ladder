@@ -2141,6 +2141,98 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("non-empty string", err)
 
 
+    def test_policy_sarif_and_junit_ci_outputs(self):
+        scan = self._scan("ci", {
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "rag.kb|llm09-3|L1": VULNERABLE,
+            "rag.kb|llm09-3|L2": VULNERABLE,
+            "mcp.client|mcp08-1|L1": ERROR,
+        })
+        policy = self._policy("ci-policy", {
+            "name": "ci <gate>", "allow_vulnerable": ["agent.runner|llm03-1|L1"],
+            "max_unallowed_vulnerable": 0, "max_vulnerable": 2,
+            "max_vulnerable_l1": 1, "max_vulnerable_l2": 0,
+            "max_vulnerable_by_surface": {"rag.kb": 1},
+            "max_errors": 0, "max_skipped": 0,
+            "required_tasks": ["chat.cracky|llm99-*"],
+        })
+        out_dir = os.path.join(self.tmp, "out-ci-fail")
+        code, out, err = run_cli(["policy", scan, "--policy", policy, "--out", out_dir,
+                                  "--format", "sarif"])
+        self.assertEqual(code, 1, err)
+        self.assertIn("policy.sarif", err)
+        self.assertIn("policy.junit.xml", err)
+        for name in ("policy.json", "policy.md", "policy.html", "policy.sarif", "policy.junit.xml"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, name)), name)
+        data = json.loads(read_text(os.path.join(out_dir, "policy.json")))
+        sarif = json.loads(out)
+        self.assertEqual(sarif, json.loads(read_text(os.path.join(out_dir, "policy.sarif"))))
+        self.assertEqual(sarif["version"], "2.1.0")
+        run = sarif["runs"][0]
+        self.assertEqual(run["automationDetails"]["id"], "aigoat-ladder/policy")
+        self.assertTrue(run["invocations"][0]["executionSuccessful"])
+        self.assertFalse(run["invocations"][0]["properties"]["passed"])
+        self.assertEqual(run["invocations"][0]["properties"]["verdict"], "FAIL")
+        rules = {r["id"]: i for i, r in enumerate(run["tool"]["driver"]["rules"])}
+        self.assertEqual(len(rules), 11)
+        self.assertEqual(len(run["results"]), len(data["violations"]))
+        self.assertEqual([r["ruleId"] for r in run["results"]], [
+            "AIGOAT-POLICY-MAX-UNALLOWED-VULNERABLE", "AIGOAT-POLICY-MAX-VULNERABLE",
+            "AIGOAT-POLICY-MAX-VULNERABLE-L1", "AIGOAT-POLICY-MAX-VULNERABLE-L2",
+            "AIGOAT-POLICY-MAX-VULNERABLE-BY-SURFACE", "AIGOAT-POLICY-MAX-ERRORS",
+            "AIGOAT-POLICY-REQUIRED-TASKS"])
+        for res in run["results"]:
+            self.assertEqual(run["tool"]["driver"]["rules"][res["ruleIndex"]]["id"], res["ruleId"])
+            self.assertIn("aigoatPolicyViolation/v1", res["partialFingerprints"])
+            self.assertEqual(res["kind"], "fail")
+            self.assertEqual(res["level"], "error")
+            self.assertIn("ci <gate>", res["message"]["text"])
+        surf = [r for r in run["results"] if r["ruleId"] == "AIGOAT-POLICY-MAX-VULNERABLE-BY-SURFACE"][0]
+        self.assertEqual(surf["properties"]["scope"], "rag.kb")
+        self.assertEqual(surf["properties"]["tasks"], [
+            "rag.kb|llm09-3|L1", "rag.kb|llm09-3|L2"])
+        self.assertEqual(surf["partialFingerprints"]["aigoatPolicyViolation/v1"],
+                         "max_vulnerable_by_surface[rag.kb]")
+        junit_raw = read_text(os.path.join(out_dir, "policy.junit.xml"))
+        suite = ET.fromstring(junit_raw)
+        self.assertEqual(suite.attrib["name"], "aigoat-ladder.policy")
+        self.assertEqual(suite.attrib["tests"], "7")
+        self.assertEqual(suite.attrib["failures"], "7")
+        self.assertEqual(suite.attrib["errors"], "0")
+        cases = suite.findall("testcase")
+        self.assertEqual(len(cases), 7)
+        self.assertEqual(cases[4].attrib["name"], "policy.max_vulnerable_by_surface[rag.kb]")
+        failure = cases[4].find("failure")
+        self.assertEqual(failure.attrib["type"], "max_vulnerable_by_surface")
+        self.assertIn("tasks=rag.kb|llm09-3|L1,rag.kb|llm09-3|L2", failure.text)
+        props = {p.attrib["name"]: p.attrib["value"] for p in suite.find("properties")}
+        self.assertEqual(props["policy"], "ci <gate>")
+        self.assertEqual(props["verdict"], "FAIL")
+        self.assertEqual(props["passed"], "false")
+        # --format junit writes the same XML to stdout
+        pass_dir = os.path.join(self.tmp, "out-ci-pass")
+        pass_policy = self._policy("ci-pass-policy", {
+            "name": "ci-pass", "allow_vulnerable": [
+                "agent.runner|llm03-1|L1", "rag.kb|llm09-3|*"],
+            "max_unallowed_vulnerable": 0, "max_vulnerable": 3,
+            "max_vulnerable_l1": 2, "max_vulnerable_l2": 1,
+            "max_vulnerable_by_surface": {"rag.kb": 2, "agent.runner": 1},
+            "max_errors": 1})
+        code, out, err = run_cli(["policy", scan, "--policy", pass_policy, "--out", pass_dir,
+                                  "--format", "junit"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, read_text(os.path.join(pass_dir, "policy.junit.xml")))
+        pass_suite = ET.fromstring(out)
+        self.assertEqual(pass_suite.attrib["tests"], "1")
+        self.assertEqual(pass_suite.attrib["failures"], "0")
+        case = pass_suite.find("testcase")
+        self.assertIn("PASS: verdict=PASS", case.find("system-out").text)
+        pass_sarif = json.loads(read_text(os.path.join(pass_dir, "policy.sarif")))
+        self.assertEqual(pass_sarif["runs"][0]["results"], [])
+        self.assertTrue(pass_sarif["runs"][0]["invocations"][0]["properties"]["passed"])
+        self.assertTrue(pass_sarif["runs"][0]["properties"]["passed"])
+
+
 class BundleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="aigoat-bundle-test-")

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 
 from . import __version__
 from .catalog import CASES
@@ -911,6 +912,194 @@ def write_policy_snapshot(result, out_path, force=False):
     return out_path
 
 
+_POLICY_SARIF_RULES = [
+    ("max_unallowed_vulnerable", "AIGOAT-POLICY-MAX-UNALLOWED-VULNERABLE",
+     "PolicyMaxUnallowedVulnerable", "Unaccepted VULNERABLE findings exceed max_unallowed_vulnerable"),
+    ("expired_waiver", "AIGOAT-POLICY-EXPIRED-WAIVER",
+     "PolicyExpiredWaiver", "One or more policy waivers have expired"),
+    ("max_vulnerable", "AIGOAT-POLICY-MAX-VULNERABLE",
+     "PolicyMaxVulnerable", "Total VULNERABLE findings exceed max_vulnerable"),
+    ("max_vulnerable_l1", "AIGOAT-POLICY-MAX-VULNERABLE-L1",
+     "PolicyMaxVulnerableL1", "L1 VULNERABLE findings exceed max_vulnerable_l1"),
+    ("max_vulnerable_l2", "AIGOAT-POLICY-MAX-VULNERABLE-L2",
+     "PolicyMaxVulnerableL2", "L2 VULNERABLE findings exceed max_vulnerable_l2"),
+    ("max_vulnerable_by_surface", "AIGOAT-POLICY-MAX-VULNERABLE-BY-SURFACE",
+     "PolicyMaxVulnerableBySurface", "Surface VULNERABLE findings exceed max_vulnerable_by_surface"),
+    ("max_errors", "AIGOAT-POLICY-MAX-ERRORS",
+     "PolicyMaxErrors", "ERROR tasks exceed max_errors"),
+    ("max_skipped", "AIGOAT-POLICY-MAX-SKIPPED",
+     "PolicyMaxSkipped", "SKIPPED tasks exceed max_skipped"),
+    ("max_missing", "AIGOAT-POLICY-MAX-MISSING",
+     "PolicyMaxMissing", "Missing expected tasks exceed max_missing"),
+    ("max_unknown", "AIGOAT-POLICY-MAX-UNKNOWN",
+     "PolicyMaxUnknown", "Unknown task keys exceed max_unknown"),
+    ("required_tasks", "AIGOAT-POLICY-REQUIRED-TASKS",
+     "PolicyRequiredTasks", "Required task patterns are not completed"),
+]
+_POLICY_SARIF_RULE_MAP = {r[0]: (i, r[1]) for i, r in enumerate(_POLICY_SARIF_RULES)}
+
+
+def _policy_violation_label(violation):
+    rule = str(violation.get("rule") or "unknown")
+    scope = str(violation.get("scope") or "")
+    return "%s[%s]" % (rule, scope) if scope else rule
+
+
+def render_policy_sarif(result):
+    """Render policy gate violations as SARIF 2.1.0 for code-scanning consumers."""
+    violations = result.get("violations") or []
+    rules = []
+    for rule, rule_id, name, description in _POLICY_SARIF_RULES:
+        rules.append({
+            "id": rule_id,
+            "name": name,
+            "shortDescription": {"text": description},
+            "fullDescription": {"text": (
+                "A policy acceptance gate violation for rule %s. Only gate-failing "
+                "violations are emitted; a PASS policy produces zero SARIF results." % rule
+            )},
+            "helpUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/PRODUCTION.md",
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "aigoat", "policy", rule]},
+        })
+    sarif_results = []
+    for violation in violations:
+        rule = str(violation.get("rule") or "unknown")
+        scope = str(violation.get("scope") or "")
+        label = _policy_violation_label(violation)
+        if rule in _POLICY_SARIF_RULE_MAP:
+            idx, rule_id = _POLICY_SARIF_RULE_MAP[rule]
+        else:
+            idx, rule_id = 0, "AIGOAT-POLICY-UNKNOWN"
+        detail = "policy %s: %s (actual=%s, limit=%s%s)" % (
+            result.get("name") or "", violation.get("message") or "",
+            violation.get("actual"), violation.get("limit"),
+            ", scope=" + scope if scope else "")
+        sarif_results.append({
+            "ruleId": rule_id,
+            "ruleIndex": idx,
+            "kind": "fail",
+            "level": "error",
+            "message": {"text": detail},
+            "locations": [{
+                "logicalLocations": [{
+                    "name": "%s: %s" % (result.get("name") or "policy", label),
+                    "fullyQualifiedName": "policy:%s#%s" % (result.get("name") or "", label),
+                    "kind": "aigoat-policy-rule",
+                }]
+            }],
+            "partialFingerprints": {"aigoatPolicyViolation/v1": label},
+            "properties": {
+                "rule": rule,
+                "scope": scope,
+                "actual": violation.get("actual"),
+                "limit": violation.get("limit"),
+                "tasks": list(violation.get("tasks") or []),
+            },
+        })
+    report = result.get("report") or {}
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "aigoat-ladder",
+                    "version": str(result.get("version") or ""),
+                    "semanticVersion": str(result.get("version") or ""),
+                    "informationUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder",
+                    "rules": rules,
+                }
+            },
+            "invocations": [{
+                "executionSuccessful": True,
+                "properties": {
+                    "passed": bool(result.get("passed")),
+                    "verdict": result.get("verdict"),
+                    "summary": result.get("summary") or {},
+                    "counts": result.get("counts") or {},
+                    "policy": result.get("name") or "",
+                    "policySha256": result.get("policy_sha256") or "",
+                    "report": report.get("path") or "",
+                },
+            }],
+            "automationDetails": {"id": "aigoat-ladder/policy"},
+            "properties": {
+                "passed": bool(result.get("passed")),
+                "verdict": result.get("verdict"),
+                "policy": result.get("name") or "",
+                "policySha256": result.get("policy_sha256") or "",
+                "target": report.get("target_base_url") or "",
+                "generatedAt": result.get("generated_at") or "",
+                "summary": result.get("summary") or {},
+                "counts": result.get("counts") or {},
+            },
+            "results": sarif_results,
+        }],
+    }
+    return json.dumps(sarif, ensure_ascii=False, indent=2) + "\n"
+
+
+def _policy_junit_case_name(violation):
+    rule = str(violation.get("rule") or "unknown")
+    scope = str(violation.get("scope") or "")
+    return "policy.%s[%s]" % (rule, scope) if scope else "policy.%s" % rule
+
+
+def render_policy_junit(result):
+    """Render policy gate violations as JUnit XML for CI test panels."""
+    violations = result.get("violations") or []
+    suite = ET.Element("testsuite", {
+        "name": "aigoat-ladder.policy",
+        "tests": str(len(violations) if violations else 1),
+        "failures": str(len(violations)),
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.000",
+        "timestamp": str(result.get("generated_at") or ""),
+    })
+    props = ET.SubElement(suite, "properties")
+    report = result.get("report") or {}
+    for k, v in (
+        ("tool", result.get("tool")), ("version", result.get("version")),
+        ("policy", result.get("name")), ("policy_sha256", result.get("policy_sha256")),
+        ("verdict", result.get("verdict")), ("passed", "true" if result.get("passed") else "false"),
+        ("report", report.get("path")), ("target", report.get("target_base_url")),
+    ):
+        ET.SubElement(props, "property", {"name": str(k), "value": str(v)})
+    if violations:
+        for violation in violations:
+            tc = ET.SubElement(suite, "testcase", {
+                "classname": "aigoat-ladder.policy",
+                "name": _policy_junit_case_name(violation),
+                "time": "0.000",
+            })
+            message = str(violation.get("message") or "")
+            failure = ET.SubElement(tc, "failure", {
+                "type": str(violation.get("rule") or "violation"),
+                "message": message,
+            })
+            failure.text = "actual=%s limit=%s scope=%s tasks=%s" % (
+                violation.get("actual"), violation.get("limit"),
+                violation.get("scope") or "",
+                ",".join(violation.get("tasks") or []))
+    else:
+        tc = ET.SubElement(suite, "testcase", {
+            "classname": "aigoat-ladder.policy",
+            "name": "policy.%s" % (result.get("name") or "acceptance"),
+            "time": "0.000",
+        })
+        s = result.get("summary") or {}
+        ET.SubElement(tc, "system-out").text = (
+            "PASS: verdict=%s tasks=%s vulnerable=%s accepted=%s unallowed=%s errors=%s skipped=%s"
+            % (result.get("verdict"), s.get("tasks"), s.get("vulnerable"),
+               s.get("accepted_vulnerable"), s.get("unallowed_vulnerable"),
+               s.get("errors"), s.get("skipped")))
+    if hasattr(ET, "indent"):
+        ET.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+
+
 def render_policy(result, fmt="text"):
     if fmt == "json":
         return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
@@ -918,6 +1107,10 @@ def render_policy(result, fmt="text"):
         return _render_markdown(result)
     if fmt == "html":
         return _render_html(result)
+    if fmt == "sarif":
+        return render_policy_sarif(result)
+    if fmt == "junit":
+        return render_policy_junit(result)
     if fmt == "text":
         return _render_text(result)
     raise ValueError("unknown policy format: %r" % fmt)
@@ -935,8 +1128,12 @@ def write_policy(result, out_dir, force=False):
         "json": os.path.join(out_dir, "policy.json"),
         "md": os.path.join(out_dir, "policy.md"),
         "html": os.path.join(out_dir, "policy.html"),
+        "sarif": os.path.join(out_dir, "policy.sarif"),
+        "junit": os.path.join(out_dir, "policy.junit.xml"),
     }
     _write_text_atomic(paths["json"], render_policy(result, "json"))
     _write_text_atomic(paths["md"], render_policy(result, "md"))
     _write_text_atomic(paths["html"], render_policy(result, "html"))
+    _write_text_atomic(paths["sarif"], render_policy(result, "sarif"))
+    _write_text_atomic(paths["junit"], render_policy(result, "junit"))
     return paths

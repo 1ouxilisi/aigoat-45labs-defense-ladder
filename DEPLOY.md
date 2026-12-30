@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.10.0/aigoat_ladder-1.10.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.10.0/aigoat_ladder-1.10.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.10.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.10.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.11.0/aigoat_ladder-1.11.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.11.0/aigoat_ladder-1.11.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.11.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.11.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.10.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.11.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -118,9 +118,10 @@ aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
   --recheck-regressions 3 --workers 2 --rate-limit 4 --timeout 30 --retries 2
 
 # 4) 按声明式策略验收（0 通过 / 1 违规 / 2 输入错误）；可与基线门禁同时使用
+#    同时写出 policy.json / policy.md / policy.html / policy.sarif / policy.junit.xml（v1.11.0）
 aigoat-ladder policy "$OUT/scan.json" --policy policies/strict.json --out "$OUT/policy"
 
-# 5) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/ / policy/
+# 5) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/ / policy/（含 policy.sarif 与 policy.junit.xml）
 ```
 
 门禁失败排查顺序（LLM 防线采样波动）：
@@ -209,7 +210,8 @@ EOF
 aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out reports/policy-prod
 ```
 
-- 产物：`policy.json` / `policy.md` / 自包含 `policy.html`（Unaccepted / Accepted / ERROR / SKIPPED / Missing 卡片、违规明细、配置规则、By surface、Vulnerable findings 与筛选）；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 需 `--force`。
+- 产物（固定 5 个文件）：`policy.json` / `policy.md` / 自包含 `policy.html`（Unaccepted / Accepted / ERROR / SKIPPED / Missing 卡片、违规明细、配置规则、By surface、Vulnerable findings 与筛选）/ `policy.sarif` / `policy.junit.xml`；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 需 `--force`。
+- CI 原生输出（v1.11.0）：`policy.sarif` 为 SARIF 2.1.0（工具 `aigoat-ladder` 1.11.0，固定 11 条 `AIGOAT-POLICY-*` 规则；仅违规进入 `results`，每条带对齐的 `ruleIndex`、`partialFingerprints`、`logicalLocations` 与 actual/limit/scope/tasks，PASS 时 `results=[]`，invocation/run 带 `passed` / `verdict` / `policySha256` / `summary` / `counts`），可直接上传 GitHub code scanning 等 SARIF 消费方；`policy.junit.xml` 在 FAIL 时 `tests=failures=违规数`、逐违规一个 `<failure type="<rule>">` 测例，PASS 时单测例带 `PASS: verdict=PASS ...` 的 `system-out`。`--format sarif|junit` 将对应文档直接写到 stdout，与落盘文件逐字节一致；非 quiet 模式 stderr 额外打印 `policy ci: <sarif>, <junit>`；退出码仍为 0 通过 / 1 违规 / 2 输入错误。
 - 策略字段详见 [PRODUCTION.md](PRODUCTION.md) 的 `policy` 小节；`max_vulnerable` 总数含已 accepted 项；`max_missing` 相对 `required_surfaces`（默认全部 5 surface = 90 任务）计算；`required_tasks` 只认完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`），`ERROR` / `SKIPPED` 不算完成。
 - 审计豁免（v1.7.0）：`allow_vulnerable` 可写对象 `{pattern, reason, owner, expires}`（`expires` 为 UTC 日期、含当天）；过期后不再接受并报 `expired_waiver` 违规；旧字符串条目保持兼容，示例见 `policies/waivers-example.json`。
 - 快照生成（v1.7.0）：`aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --reason 'reviewed baseline' --expires 2027-01-31` 会把当前报告的 VULNERABLE 任务固化为显式豁免并写入匹配的上限；已存在文件需 `--force`。
