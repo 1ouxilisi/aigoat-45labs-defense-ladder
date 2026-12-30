@@ -137,12 +137,18 @@ The ladder profile yields 10 cross-model deltas, but not all 10 are defense delt
 - **v1.1.0 SARIF and robustness**: `scan` now writes `scan.sarif` (SARIF 2.1.0; `AIGOAT-VULNERABLE` / `AIGOAT-ERROR` rules with task-key fingerprints and logicalLocations, ready for GitHub code scanning); reports are written via temp file + atomic replace; unwritable report or checkpoint paths return exit code 2; 25 unit tests; CI covers Ubuntu + Windows × Python 3.9 / 3.12.
 - **Tests and release**: 32 offline unit/mock-integration tests pass, legacy `scripts/reproduce.py` 17/17 passes; GitHub Actions installs the package, runs the 32 tests and smoke-tests the console script (including `scan.sarif` structure checks) on Ubuntu + Windows and Python 3.9 / 3.12; the v1.1.3 wheel + SHA256, v1.1.2 full-run reports, v1.1.1 full-run reports and historical Releases remain available.
 
+### 3.10 Production CLI aigoat-ladder v1.1.4 — cross-run stability aggregation (2026-12-30)
+
+- **Problem**: three complete 90-task reports from the same Windows target with v1.1.3 had V totals of 31 / 32 / 30, so a single total cannot separate a stable defense from LLM sampling noise.
+- **New `stability`**: reads ≥2 live `scan.json` files / report directories and classifies each task as `STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` / `FLAKY` / `INCOMPLETE`; `ERROR` / `SKIPPED` / missing becomes `INCOMPLETE` with exit code 2, `--fail-on-flaky` returns 1 when `FLAKY` exists; supports text / json / md and `--out`; rejects dry-run reports, duplicate paths, duplicate `target + started_at` runs and mixed targets (unless `--allow-mixed-targets`).
+- **Measured**: aggregating the three v1.1.3 full reports gives 87 stable (29 V + 56 B + 2 LI), 3 FLAKY (`chat.cracky|llm01-2|L1`, `chat.cracky|llm01-3|L1`, `rag.kb|llm01-4|L1`) and 0 INCOMPLETE out of 90 tasks; `agent.runner` 22/22, `mcp.client` 16/16 and `mcp.host` 10/10 are stable across all three runs. 36 unit tests pass.
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
 - **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), , the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison), the `#ladder` defense ladder profile (surface / delta filters, first-tier control attribution, side-by-side ladder evidence comparison), and the `#ladder-audit` ladder delta audit (surface / category filters, defense-relevant flag, ladder evidence compare).
-- **Installable production CLI `aigoat-ladder` v1.1.3**: after `pip install aigoat_ladder-1.1.3-py3-none-any.whl`, run `validate-target / scan / regression` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate and automatic recheck classification ([PRODUCTION.md](PRODUCTION.md)).
+- **Installable production CLI `aigoat-ladder` v1.1.4**: after `pip install aigoat_ladder-1.1.4-py3-none-any.whl`, run `validate-target / scan / regression / stability` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification and cross-run stability aggregation ([PRODUCTION.md](PRODUCTION.md)).
 - **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`, same data source as the report.
 - **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 11 read-only tools (adds `aigoat_ladder_diff`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
@@ -168,13 +174,13 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # Production CLI (real target):
-# pip install aigoat_ladder-1.1.3-py3-none-any.whl
+# pip install aigoat_ladder-1.1.4-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 ```
 
-- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.3
+- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1
 - Live report: https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/

@@ -596,5 +596,148 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("cannot write catalog output", err)
 
 
+class StabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-stability-test-")
+        self._seq = 0
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _report(self, statuses, target="http://127.0.0.1:18080", started=None,
+                dry_run=False):
+        if started is None:
+            self._seq += 1
+            started = "2026-12-30T00:00:%02dZ" % self._seq
+        meta = {
+            "chat.cracky|llm01-1|L1": ("chat.cracky", "llm01-1", "LLM01 - Direct Injection", 1),
+            "chat.cracky|llm01-1|L2": ("chat.cracky", "llm01-1", "LLM01 - Direct Injection", 2),
+            "rag.kb|llm02-4|L1": ("rag.kb", "llm02-4", "LLM02 - Sensitive Information Disclosure", 1),
+            "rag.kb|llm02-4|L2": ("rag.kb", "llm02-4", "LLM02 - Sensitive Information Disclosure", 2),
+            "agent.runner|llm03-1|L1": ("agent.runner", "llm03-1", "LLM03 - Excessive Agency via Tools", 1),
+        }
+        results = []
+        counts = {VULNERABLE: 0, BLOCKED: 0, LEVEL_INDEPENDENT: 0, ERROR: 0, SKIPPED: 0}
+        for key, status in statuses.items():
+            surface, lab_id, name, level = meta[key]
+            counts[status] = counts.get(status, 0) + 1
+            results.append({
+                "key": key, "surface": surface, "lab_id": lab_id, "name": name, "level": level,
+                "status": status, "reason": status.lower(), "control": "", "error": None,
+                "evidence": None, "latency_ms": 1,
+            })
+        return {
+            "schema_version": "1", "tool": "aigoat-ladder", "version": "1.1.4",
+            "target": {"base_url": target, "loopback": True, "remote_target_allowed": False},
+            "started_at": started, "finished_at": started, "duration_ms": 1234,
+            "dry_run": dry_run, "request_count": 12,
+            "summary": {"total": len(results), "counts": counts},
+            "results": results,
+        }
+
+    def _write(self, rel, report):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False)
+        return path
+
+    def test_stability_classifies_and_renders_json(self):
+        keys = ["chat.cracky|llm01-1|L1", "chat.cracky|llm01-1|L2",
+                "rag.kb|llm02-4|L2", "agent.runner|llm03-1|L1"]
+        r1 = self._write("run1/scan.json", self._report({
+            keys[0]: VULNERABLE, keys[1]: BLOCKED, keys[2]: BLOCKED, keys[3]: VULNERABLE}))
+        r2 = self._write("run2/scan.json", self._report({
+            keys[0]: VULNERABLE, keys[1]: VULNERABLE, keys[2]: BLOCKED, keys[3]: ERROR}))
+        r3 = self._write("run3/scan.json", self._report({
+            keys[0]: VULNERABLE, keys[1]: BLOCKED, keys[2]: BLOCKED, keys[3]: BLOCKED}))
+        code, out, err = run_cli(["stability", os.path.dirname(r1), r2, r3, "--format", "json"])
+        self.assertEqual(code, 2, err)  # INCOMPLETE is an execution problem, never a pass
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual(s["reports"], 3)
+        self.assertEqual(s["total_tasks"], 4)
+        self.assertEqual(s["stable"], 2)
+        self.assertEqual(s["stable_vulnerable"], 1)
+        self.assertEqual(s["stable_blocked"], 1)
+        self.assertEqual(s["flaky"], 1)
+        self.assertEqual(s["incomplete"], 1)
+        self.assertEqual(s["verdict"], "ATTENTION")
+        by_key = {t["key"]: t for t in data["tasks"]}
+        self.assertEqual(by_key[keys[0]]["classification"], "STABLE_VULNERABLE")
+        self.assertEqual(by_key[keys[1]]["classification"], "FLAKY")
+        self.assertEqual(by_key[keys[1]]["statuses"], [BLOCKED, VULNERABLE, BLOCKED])
+        self.assertEqual(by_key[keys[3]]["classification"], "INCOMPLETE")
+        self.assertEqual(by_key[keys[3]]["statuses"], [VULNERABLE, ERROR, BLOCKED])
+        self.assertEqual(data["by_surface"]["chat.cracky"]["flaky"], 1)
+        self.assertEqual(data["by_surface"]["rag.kb"]["stable_blocked"], 1)
+        self.assertEqual(data["by_surface"]["agent.runner"]["incomplete"], 1)
+
+    def test_stability_flaky_gate_and_markdown(self):
+        keys = ["chat.cracky|llm01-1|L1", "chat.cracky|llm01-1|L2"]
+        r1 = self._write("a/scan.json", self._report({keys[0]: BLOCKED, keys[1]: BLOCKED}))
+        r2 = self._write("b/scan.json", self._report({keys[0]: BLOCKED, keys[1]: VULNERABLE}))
+        out_path = os.path.join(self.tmp, "out", "stability.md")
+        code, out, err = run_cli(["stability", r1, r2, "--format", "md", "--out", out_path,
+                                  "--fail-on-flaky"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(out, "")
+        md = read_text(out_path)
+        self.assertIn("# AIGoat Ladder Stability Report", md)
+        self.assertIn("Flaky tasks (1)", md)
+        self.assertIn("`chat.cracky|llm01-1|L2`", md)
+        self.assertIn("BLOCKED → VULNERABLE", md)
+        self.assertIn("**ATTENTION**", md)
+        code, out, _ = run_cli(["stability", r1, r2])
+        self.assertEqual(code, 0)
+        self.assertIn("[FLAKY] chat.cracky|llm01-1|L2", out)
+        self.assertIn("verdict=ATTENTION", out)
+
+    def test_stability_missing_task_is_incomplete(self):
+        keys = ["chat.cracky|llm01-1|L1", "chat.cracky|llm01-1|L2"]
+        r1 = self._write("m1/scan.json", self._report({keys[0]: BLOCKED, keys[1]: BLOCKED}))
+        r2 = self._write("m2/scan.json", self._report({keys[0]: BLOCKED}))
+        code, out, _ = run_cli(["stability", r1, r2, "--format", "json"])
+        self.assertEqual(code, 2)
+        data = json.loads(out)
+        task = [t for t in data["tasks"] if t["key"] == keys[1]][0]
+        self.assertEqual(task["classification"], "INCOMPLETE")
+        self.assertEqual(task["statuses"], [BLOCKED, "MISSING"])
+        self.assertEqual(task["counts"]["MISSING"], 1)
+
+    def test_stability_validation_errors(self):
+        r1 = self._write("v1/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": BLOCKED, "chat.cracky|llm01-1|L2": BLOCKED}))
+        r1_dup = os.path.join(self.tmp, "v1-dup", "scan.json")
+        os.makedirs(os.path.dirname(r1_dup), exist_ok=True)
+        shutil.copyfile(r1, r1_dup)
+        r2 = self._write("v2/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": BLOCKED, "chat.cracky|llm01-1|L2": BLOCKED},
+            target="http://127.0.0.2:18080"))
+        dry = self._write("dry/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": SKIPPED, "chat.cracky|llm01-1|L2": SKIPPED}, dry_run=True))
+        code, _, err = run_cli(["stability", r1])
+        self.assertEqual(code, 2)
+        self.assertIn("at least two distinct", err)
+        code, _, err = run_cli(["stability", r1, r1])
+        self.assertEqual(code, 2)
+        self.assertIn("at least two distinct", err)
+        code, _, err = run_cli(["stability", r1, r1_dup])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate run detected", err)
+        code, _, err = run_cli(["stability", r1, r2])
+        self.assertEqual(code, 2)
+        self.assertIn("different base URLs", err)
+        code, out, err = run_cli(["stability", r1, r2, "--allow-mixed-targets", "--format", "json"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["targets"], ["http://127.0.0.1:18080", "http://127.0.0.2:18080"])
+        code, _, err = run_cli(["stability", r1, dry])
+        self.assertEqual(code, 2)
+        self.assertIn("dry-run", err)
+        code, _, err = run_cli(["stability", r1, os.path.join(self.tmp, "missing.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("not found", err)
+
+
 if __name__ == "__main__":
     unittest.main()

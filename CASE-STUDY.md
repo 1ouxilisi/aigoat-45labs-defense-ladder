@@ -138,12 +138,18 @@
 - **v1.1.0 SARIF 与健壮性**：`scan` 新增 `scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule，带 task key 指纹与 logicalLocations，可直接接入 GitHub code scanning）；报告改为临时文件 + 原子替换，报告或 checkpoint 输出路径不可写统一退出码 2；25 项单测（当前 32 项），CI 覆盖 Ubuntu + Windows × Python 3.9 / 3.12。
 - **测试与发布**：32 项离线单元/mock 集成测试通过，旧 `scripts/reproduce.py` 17/17 通过；GitHub Actions 在 Ubuntu + Windows、Python 3.9 / 3.12 上安装包、运行 32 项单测并冒烟 console script（含 `scan.sarif` 结构校验）；v1.1.3 wheel + SHA256、v1.1.2 全量实测报告、v1.1.1 全量实测报告与历史 Release 均保留。
 
+### 3.10 生产工具 aigoat-ladder v1.1.4 — 跨轮次稳定性聚合（2026-12-30）
+
+- **问题**：v1.1.3 同一 Windows 靶场的三份完整 90 任务报告总 V 数分别为 31 / 32 / 30，说明单次总数无法区分“稳定防线”与“LLM 采样翻转”。
+- **新增 `stability`**：读取 ≥2 份 live `scan.json` / 报告目录，逐任务分为 `STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` / `FLAKY` / `INCOMPLETE`；`ERROR` / `SKIPPED` / 缺失归 `INCOMPLETE` 并返回退出码 2，`--fail-on-flaky` 有 `FLAKY` 返回 1；支持 text / json / md 与 `--out`，拒绝 dry-run、重复路径、同一 `target + started_at` 副本与混合目标（除非 `--allow-mixed-targets`）。
+- **实测**：三份 v1.1.3 全量报告聚合 → 90 任务中 87 稳定（29 V + 56 B + 2 LI）、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；`agent.runner` 22/22、`mcp.client` 16/16、`mcp.host` 10/10 全部跨轮一致。36 项单测通过。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.1.3**：`pip install aigoat_ladder-1.1.3-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁与自动复测分类（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.1.4**：`pip install aigoat_ladder-1.1.4-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类与跨轮次稳定性聚合（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
@@ -169,13 +175,13 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.1.3-py3-none-any.whl
+# pip install aigoat_ladder-1.1.4-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.3
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1
 - 在线报告：https://1ouxilisi.github.io/aigoat-45labs-defense-ladder/

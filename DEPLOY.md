@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.3/aigoat_ladder-1.1.3-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.3/aigoat_ladder-1.1.3-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.1.3-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.1.3-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.4/aigoat_ladder-1.1.4-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.1.4/aigoat_ladder-1.1.4-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.1.4-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.1.4-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.1.3-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.1.4-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -126,6 +126,20 @@ aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
 2. `FLAKY`（复测在 `BLOCKED` / `VULNERABLE` 间翻转）→ 记录为模型采样/靶场波动并保留 `recheck/` 下每次报告；默认严格门禁仍会失败，只有团队明确接受波动时才加 `--allow-flaky`，不要把 `--max-regressions` 调大来静默通过。
 3. `CONFIRMED_REGRESSION`（N 次复测全部 `VULNERABLE`）→ 按真实回归处理：先修靶场/提示词/防线配置，再决定是否更新基线，并在基线文件外记录变更原因。
 4. `INCONCLUSIVE`（复测出现 `ERROR`）→ 按退出码 2 处理，先排查目标/网络/登录；若目标支持，CI 固定模型版本、seed 与温度。
+
+### 多轮稳定性聚合（`stability`）
+
+同一目标存在 LLM 采样波动时，单次全量的 V 总数不足以判断哪些任务真的在翻转。保留多轮（至少两轮）完整 `scan.json` 后运行：
+
+```bash
+aigoat-ladder stability reports/2026-12-29-a reports/2026-12-29-b reports/2026-12-29-c \
+  --format md --out reports/stability.md --fail-on-flaky
+```
+
+- 逐任务分类：`STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` 为跨轮完全一致；`FLAKY` 为完成状态之间发生翻转；`INCOMPLETE` 为至少一轮出现 `ERROR` / `SKIPPED` / 缺失（`ERROR` 绝不算稳定防线）。
+- 输入必须全部是 live 非 dry-run 报告，且目标 base_url 一致；同一路径重复或同一 `target + started_at` 的副本（如 `--resume` 前后的两份）会被拒绝。不同目标确需比较时加 `--allow-mixed-targets`。
+- 退出码：含 `INCOMPLETE` 返回 2；否则有 `FLAKY` 且加 `--fail-on-flaky` 返回 1；否则 0。建议在 CI 中将多轮 `stability` 作为单独的夜间任务，与每次提交的 `scan --baseline` 门禁分开。
+- 2026-12-29 Windows 靶场三份 v1.1.3 全量报告实测：90 任务中 87 稳定、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；总 V 数 31/32/30 的差异全部来自这 3 项。
 
 建议：
 

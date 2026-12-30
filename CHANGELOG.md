@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.1.4 — 2026-12-30
+
+### Added / 新增
+
+- **`stability` 跨轮次稳定性聚合子命令**：接收 ≥2 份同一目标的 live `scan.json`（或包含 `scan.json` 的报告目录），逐任务分类为 `STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` / `FLAKY` / `INCOMPLETE`。`INCOMPLETE` 覆盖任一报告出现 `ERROR` / `SKIPPED` / 缺失任务的情况，`ERROR` 绝不计为稳定防线；输出包含逐任务 `statuses` / `counts`、`by_surface`、`by_level` 与每轮 `runs` 统计。
+- 输出支持 `--format text|json|md` 与 `--out PATH` 原子写入；`--fail-on-flaky` 在存在 `FLAKY` 时退出码 1；含 `INCOMPLETE` 始终退出码 2。输入校验拒绝 dry-run 报告、重复路径、同一 `target + started_at` 的重复运行（如 `--resume` 前后副本）和不同目标 base URL（确需比较时显式 `--allow-mixed-targets`）。
+- 新增 4 项单测（32 → **36 项**）：三报告分类与 JSON 字段、FLAKY 门禁与 Markdown、缺失任务归入 INCOMPLETE、参数校验（单报告/重复路径/重复运行/混合目标/dry-run/缺失文件）。
+
+### Changed / 变更
+
+- 版本 `1.1.3` → **`1.1.4`**。
+- `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 更新 stability 用法、退出码与 36 项测试计数。
+- 真实报告验证（2026-12-29 三份 v1.1.3 全量 0 ERROR 报告：31/57、32/56、30/58）：90 任务中 **87 稳定**（29 STABLE_VULNERABLE + 56 STABLE_BLOCKED + 2 STABLE_LEVEL_INDEPENDENT）、**3 FLAKY**（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、**0 INCOMPLETE**，verdict=ATTENTION；总 V 数 30–32 的差异全部来自这 3 项 LLM 判分采样翻转。
+
 ## aigoat-ladder v1.1.3 — 2026-12-29
 
 ### Fixed / 修复

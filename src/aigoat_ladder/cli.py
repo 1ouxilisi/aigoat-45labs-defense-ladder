@@ -17,6 +17,7 @@ from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVE
 from .reports import write_reports
 from .recheck import apply_recheck, recheck_regressions
 from .runner import Settings, is_loopback_url, make_client, run_scan, summarize
+from .stability import analyze_reports, load_report_entries, render_stability
 
 
 def _reconfig_stdout():
@@ -304,6 +305,35 @@ def cmd_scan(args):
     return EXIT_OK
 
 
+def cmd_stability(args):
+    try:
+        entries = load_report_entries(args.reports)
+        analysis = analyze_reports(entries, allow_mixed_targets=bool(args.allow_mixed_targets))
+        text = render_stability(analysis, args.format)
+    except Exception as exc:
+        print("stability error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    if args.out:
+        try:
+            parent = os.path.dirname(os.path.abspath(args.out))
+            os.makedirs(parent, exist_ok=True)
+            tmp = args.out + ".tmp-%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            os.replace(tmp, args.out)
+        except OSError as exc:
+            print("stability error: cannot write output: %s" % exc, file=sys.stderr)
+            return EXIT_ERROR
+    else:
+        sys.stdout.write(text)
+    s = analysis["summary"]
+    if s["incomplete"] > 0:
+        return EXIT_ERROR
+    if args.fail_on_flaky and s["flaky"] > 0:
+        return EXIT_GATE_FAILED
+    return EXIT_OK
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -433,6 +463,16 @@ def build_parser():
     bc.add_argument("--force", action="store_true", help="Overwrite an existing baseline file")
     bc.add_argument("--format", choices=["text", "json"], default="text")
     bc.set_defaults(func=cmd_baseline_create)
+
+    stp = sub.add_parser("stability", help="Aggregate multiple scan reports into a cross-run stability report")
+    stp.add_argument("reports", nargs="+", help="scan.json files or report directories (at least two distinct live reports)")
+    stp.add_argument("--format", choices=["text", "json", "md"], default="text")
+    stp.add_argument("--out", default=None, help="Write the stability report to this file")
+    stp.add_argument("--allow-mixed-targets", action="store_true", default=False,
+                     help="Allow comparing reports collected from different target base URLs")
+    stp.add_argument("--fail-on-flaky", action="store_true", default=False,
+                     help="Exit 1 if any task is classified FLAKY")
+    stp.set_defaults(func=cmd_stability)
 
     gp = sub.add_parser("regression", help="Compare a scan report with a baseline and gate regressions")
     gp.add_argument("report", help="scan.json produced by the scan command")
