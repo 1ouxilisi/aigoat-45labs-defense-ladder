@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.13.0 — 2026-12-30
+
+### Added / 新增
+
+- **`scan --bundle ZIP` 一站式证据包**：一次 `scan`（可选 `--baseline` / `--policy`）结束后自动调用确定性 `bundle` 打包本次证据并立即 `verify-bundle --sha256` 自检。包内固定为 `scan/`（本次 `--out` 全量输出：`scan.json` / `scan.md` / `scan.html` / `scan.junit.xml` / `scan.sarif` / `checkpoint.json`，带 `--policy` 时含 `scan/policy/` 5 文件）与可选 `inputs/policy.json`、`inputs/baseline.json`（实际输入副本），以及包内 `manifest.json` / `SHA256SUMS.txt`；旁写 `ZIP.sha256`。`--bundle` 不写回 scan 报告，避免循环依赖。
+- **`--bundle-force`**：允许覆写已存在的目标 ZIP 及 `.sha256`；必须与 `--bundle` 同用。
+- **扫描前预检（退出 2 且不创建 `--out`）**：`--bundle` 与 `--dry-run` 互斥；`--bundle-force` 必须配 `--bundle`；目标路径不能是已存在目录、不能位于 `--out` 内；ZIP 或 `.sha256` 已存在且未加 `--bundle-force` 时失败；`--baseline` 改为扫描前预加载校验。
+- **输出与退出码**：stdout 打印 `bundle: <abs path>` 与 `bundle: verified files=N bytes=B sha256=<hex>`，非 quiet 额外打印 `bundle sidecar: <path>`，`--quiet` 仍保留前两行。`policy` / `baseline` 门禁 FAIL 仍会出包并保持退出码 1；bundle 自身错误记为 `bundle_error` 并退出 2。
+
+### Changed / 变更
+
+- 版本 `1.12.0` → **`1.13.0`**；`cli.py` 新增 `_build_scan_bundle` 并接入 `cmd_scan`，`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步。
+- 单测 74 → **76 项**：`test_scan_bundle_one_shot_pass_fail_and_inputs`（policy PASS 出包 / 已有包无 force 预检 / policy FAIL + baseline + `--bundle-force` 仍出包 / 无 policy 与 baseline 的 plain bundle）与 `test_scan_bundle_argument_validation`（dry-run 互斥、单独 force、bundle 在 out 内、仅 sidecar 存在）。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **76 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel `aigoat_ladder-1.13.0-py3-none-any.whl`（147,064 bytes，SHA256 `24517e31883141af591b3ae3ecf5fb2a22fa5a51fc6b48071c5ba3aca4d5515a`）后均 `aigoat-ladder 1.13.0`、76 tests OK、dry-run `total=90 ... skipped=90`。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.16 + 发布 wheel）：6 场景——真实 90 任务 `--resume --bundle` 下 `resume-strict` FAIL 退出 1 仍出包（12 文件 63,347 B，SHA `e55746e539fba62168ad049878b7c29e34f11c4adcc00a071b28f6ab458396c1`）、`resume-allowlist-pass` PASS 退出 0（12 文件 63,374 B，SHA `88938195be09dd7756a32681e8d97b2ae1d094c548724360b1cb85afe6856a67`）、`resume-baseline-policy` 双 PASS（14 文件 84,105 B，SHA `5f73a5e5900664f48717c5bb68a58c6b9ee821439f9e7a20f1ccd517fff2b1e8`）；真实单 lab `chat.cracky|llm04-1|L1` 实扫 6 请求 `live-pass` PASS 退出 0（16,573 B，SHA `8000fde9c7bdadd6f3c92e76c7d2adf8821756d1361815ffc195e1608624a084`）、`live-fail` strict + `--quiet` FAIL 退出 1 仍出包（17,443 B，SHA `4f07af3d9cf273ca9e3fd3a408efbea2f7a546e5a9b99a88d43db57548794a13`）；`resume-overwrite` 同目录先 PASS 再 strict `--bundle-force` 退出 1 并覆写（终包 12 文件 63,376 B，SHA `694e6e357ac02ea09eeb32ff3591bfe0d755e9d2a89e4315f2767fd246a8fb5d`）。4 类错误路径（`--dry-run --bundle`、bundle 在 `--out` 内、已有包无 force、单独 `--bundle-force`）均退出 2 且不创建目录/ZIP；6 个 ZIP 全部 `verify-bundle --sha256` `ok=true`、4 项 checks 全 true、`errors=[]`，`scan/scan.json` 均为 `version=1.13.0`；离线 `verify_evidence.py` **35/35 PASS**。
+- 证据包 `aigoat-ladder-v1.13.0-scan-bundle-windows.zip`（762,971 bytes，SHA256 `8ef20a421eb56a4a7032e1efff253bfcef90c36631a976962da3be508e163a91`，143 payload 文件，由 `aigoat-ladder bundle` 生成）随 v1.13.0 Release 发布；VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=143`）。
+
 ## aigoat-ladder v1.12.0 — 2026-12-30
 
 ### Added / 新增

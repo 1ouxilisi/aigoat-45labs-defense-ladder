@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from aigoat_ladder import __version__
+from aigoat_ladder.bundle import verify_bundle
 from aigoat_ladder.catalog import CASES, select_cases, all_task_keys
 from aigoat_ladder.cli import build_parser, main, settings_from_args
 from aigoat_ladder.gate import baseline_from_report, compare, load_baseline
@@ -674,6 +675,130 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("policy file not found", err)
         self.assertFalse(os.path.exists(missing_out))
+
+    def test_scan_bundle_one_shot_pass_fail_and_inputs(self):
+        pass_policy = os.path.join(self.tmp, "scan-bundle-pass.json")
+        with open(pass_policy, "w", encoding="utf-8") as f:
+            json.dump({
+                "version": 1, "name": "bundle-pass",
+                "allow_vulnerable": ["chat.cracky|llm01-1|L1"],
+                "max_unallowed_vulnerable": 0, "max_vulnerable": 1, "max_errors": 0,
+                "max_skipped": 0, "max_missing": 89, "max_unknown": 0,
+            }, f)
+        out_dir = os.path.join(self.tmp, "scan-bundle-pass-out")
+        bundle = os.path.join(self.tmp, "scan-bundle-pass.zip")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", out_dir,
+            "--lab", "llm01-1", "--levels", "1", "--policy", pass_policy,
+            "--bundle", bundle, "--backoff", "0"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("bundle: ", out)
+        self.assertIn("bundle: verified files=", out)
+        self.assertIn("bundle sidecar: ", out)
+        self.assertTrue(os.path.exists(bundle))
+        self.assertTrue(os.path.exists(bundle + ".sha256"))
+        sidecar = read_text(bundle + ".sha256").split()
+        self.assertEqual(len(sidecar), 2)
+        self.assertEqual(sidecar[1], os.path.basename(bundle))
+        check = verify_bundle(bundle, expected_sha256=sidecar[0])
+        self.assertTrue(check["ok"], check.get("errors"))
+        with zipfile.ZipFile(bundle) as zf:
+            names = set(zf.namelist())
+            self.assertIn("scan/scan.json", names)
+            self.assertIn("scan/scan.html", names)
+            self.assertIn("scan/policy/policy.json", names)
+            self.assertIn("scan/policy/policy.sarif", names)
+            self.assertIn("scan/policy/policy.junit.xml", names)
+            self.assertIn("inputs/policy.json", names)
+            self.assertNotIn("inputs/baseline.json", names)
+            with open(pass_policy, "rb") as f:
+                self.assertEqual(zf.read("inputs/policy.json"), f.read())
+            self.assertNotIn(os.path.basename(out_dir), {n.split("/")[0] for n in names})
+
+        fail_policy = os.path.join(self.tmp, "scan-bundle-fail.json")
+        with open(fail_policy, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "name": "bundle-strict", "max_unallowed_vulnerable": 0}, f)
+        # Existing bundle without --bundle-force fails before sending requests.
+        blocked_out = os.path.join(self.tmp, "scan-bundle-blocked-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", blocked_out,
+            "--lab", "llm01-1", "--levels", "1", "--bundle", bundle,
+            "--policy", fail_policy, "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle output already exists", err)
+        self.assertFalse(os.path.exists(blocked_out))
+        self.assertTrue(verify_bundle(bundle, expected_sha256=sidecar[0])["ok"])
+
+        # A failing policy still produces and verifies the evidence bundle.
+        fail_dir = os.path.join(self.tmp, "scan-bundle-fail-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", fail_dir,
+            "--lab", "llm01-1", "--levels", "1", "--policy", fail_policy,
+            "--baseline", os.path.join(out_dir, "scan.json"),
+            "--bundle", bundle, "--bundle-force", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 1, err)
+        self.assertIn("policy: FAIL (bundle-strict, violations=2)", out)
+        self.assertIn("gate: PASS", out)
+        self.assertIn("bundle: verified files=", out)
+        self.assertNotIn("bundle sidecar:", out)
+        self.assertNotIn("policy report:", out)
+        with zipfile.ZipFile(bundle) as zf:
+            names = set(zf.namelist())
+            self.assertIn("scan/scan.json", names)
+            self.assertIn("scan/regression.json", names)
+            self.assertIn("scan/policy/policy.json", names)
+            self.assertIn("inputs/policy.json", names)
+            self.assertIn("inputs/baseline.json", names)
+            with open(fail_policy, "rb") as f:
+                self.assertEqual(zf.read("inputs/policy.json"), f.read())
+            with open(os.path.join(out_dir, "scan.json"), "rb") as f:
+                self.assertEqual(zf.read("inputs/baseline.json"), f.read())
+        new_sidecar = read_text(bundle + ".sha256").split()[0]
+        self.assertNotEqual(new_sidecar, sidecar[0])
+        self.assertTrue(verify_bundle(bundle, expected_sha256=new_sidecar)["ok"])
+
+        # A plain scan (no --policy / --baseline) bundles the scan directory only.
+        plain_out = os.path.join(self.tmp, "scan-bundle-plain-out")
+        plain_bundle = os.path.join(self.tmp, "scan-bundle-plain.zip")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", plain_out,
+            "--lab", "llm01-1", "--levels", "1", "--bundle", plain_bundle,
+            "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("bundle: verified files=", out)
+        with zipfile.ZipFile(plain_bundle) as zf:
+            names = set(zf.namelist())
+        self.assertIn("scan/scan.json", names)
+        self.assertFalse(any(n.startswith("inputs/") for n in names))
+        self.assertTrue(verify_bundle(plain_bundle)["ok"])
+
+    def test_scan_bundle_argument_validation(self):
+        code, _, err = run_cli(["scan", "--dry-run", "--bundle", "x.zip", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--bundle cannot be combined with --dry-run", err)
+        code, _, err = run_cli(["scan", "--bundle-force", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--bundle-force requires --bundle", err)
+        inside_out = os.path.join(self.tmp, "bundle-inside-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", inside_out,
+            "--lab", "llm01-1", "--levels", "1",
+            "--bundle", os.path.join(inside_out, "evidence.zip"), "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--bundle output must be outside --out", err)
+        self.assertFalse(os.path.exists(inside_out))
+        existing_sidecar = os.path.join(self.tmp, "only-sidecar.zip.sha256")
+        with open(existing_sidecar, "w", encoding="utf-8") as f:
+            f.write("old\n")
+        sidecar_out = os.path.join(self.tmp, "bundle-sidecar-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", sidecar_out,
+            "--lab", "llm01-1", "--levels", "1",
+            "--bundle", existing_sidecar[:-7], "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle checksum sidecar already exists", err)
+        self.assertFalse(os.path.exists(sidecar_out))
+        self.assertEqual(read_text(existing_sidecar), "old\n")
 
     def test_scan_recheck_argument_validation(self):
         code, _, err = run_cli(["scan", "--recheck-regressions", "2", "--quiet"])

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 
 from . import __version__
@@ -202,14 +204,41 @@ def cmd_validate_target(args):
     return EXIT_OK if ok else EXIT_ERROR
 
 
+def _build_scan_bundle(out_dir, bundle_out, policy_path, baseline_path, force=False):
+    with tempfile.TemporaryDirectory(prefix="aigoat-scan-bundle-") as tmp:
+        scan_stage = os.path.join(tmp, "scan")
+        shutil.copytree(out_dir, scan_stage)
+        inputs = [scan_stage]
+        if policy_path or baseline_path:
+            inputs_stage = os.path.join(tmp, "inputs")
+            os.makedirs(inputs_stage)
+            if policy_path:
+                shutil.copyfile(policy_path, os.path.join(inputs_stage, "policy.json"))
+            if baseline_path:
+                shutil.copyfile(baseline_path, os.path.join(inputs_stage, "baseline.json"))
+            inputs.append(inputs_stage)
+        result = build_bundle(inputs, bundle_out, force=force)
+    check = verify_bundle(bundle_out, expected_sha256=result["sha256"])
+    if not check.get("ok"):
+        raise ValueError("bundle verification failed: %s" % "; ".join(check.get("errors") or []))
+    result["verified"] = True
+    result["verified_files"] = check.get("verified_files")
+    return result
+
+
 def cmd_scan(args):
     try:
         if args.baseline and args.dry_run:
             raise ValueError("--baseline cannot be combined with --dry-run")
         if args.policy and args.dry_run:
             raise ValueError("--policy cannot be combined with --dry-run")
+        if args.bundle and args.dry_run:
+            raise ValueError("--bundle cannot be combined with --dry-run")
+        if args.bundle_force and not args.bundle:
+            raise ValueError("--bundle-force requires --bundle")
         if args.policy:
             load_policy(args.policy)
+        baseline_obj = load_baseline(args.baseline) if args.baseline else None
         if int(args.recheck_regressions) < 0:
             raise ValueError("--recheck-regressions must be >= 0")
         if args.recheck_regressions and not args.baseline:
@@ -241,6 +270,24 @@ def cmd_scan(args):
     if args.resume and not os.path.exists(checkpoint_path):
         print("error: --resume requested but checkpoint not found: %s" % checkpoint_path, file=sys.stderr)
         return EXIT_ERROR
+    bundle_out = os.path.abspath(args.bundle) if args.bundle else None
+    if bundle_out:
+        try:
+            out_abs = os.path.abspath(out_dir)
+            if os.path.isdir(bundle_out):
+                raise ValueError("bundle output path is a directory: %s" % args.bundle)
+            try:
+                inside_out = os.path.commonpath([bundle_out, out_abs]) == out_abs
+            except ValueError:
+                inside_out = False
+            if inside_out:
+                raise ValueError("--bundle output must be outside --out directory: %s" % args.bundle)
+            for path, label in ((bundle_out, "bundle output"), (bundle_out + ".sha256", "bundle checksum sidecar")):
+                if os.path.exists(path) and not args.bundle_force:
+                    raise ValueError("%s already exists: %s (use --bundle-force to overwrite)" % (label, args.bundle))
+        except Exception as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return EXIT_ERROR
 
     def progress(r):
         if not args.quiet:
@@ -251,12 +298,14 @@ def cmd_scan(args):
     policy_result = None
     policy_paths = None
     regression_path = None
+    bundle_result = None
+    bundle_error = None
     try:
         report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
                           checkpoint_path=(None if args.dry_run else checkpoint_path),
                           resume=bool(args.resume), fail_fast=args.fail_fast, progress=progress)
         if args.baseline:
-            baseline = load_baseline(args.baseline)
+            baseline = baseline_obj
             gate_result = compare(report, baseline)
             gate_result["baseline_path"] = args.baseline
             if args.recheck_regressions:
@@ -292,6 +341,13 @@ def cmd_scan(args):
     except (TargetError, ValueError, OSError) as exc:
         print("scan error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
+
+    if bundle_out:
+        try:
+            bundle_result = _build_scan_bundle(
+                out_dir, bundle_out, args.policy, args.baseline, force=bool(args.bundle_force))
+        except Exception as exc:
+            bundle_error = exc
 
     c = report["summary"]["counts"]
     if not args.quiet:
@@ -337,6 +393,17 @@ def cmd_scan(args):
             print("policy report: %s" % policy_paths["html"])
             print("policy ci: %s, %s" % (policy_paths["sarif"], policy_paths["junit"]))
 
+    if bundle_result is not None:
+        print("bundle: %s" % bundle_result["bundle_path"])
+        print("bundle: verified files=%d bytes=%d sha256=%s" % (
+            bundle_result["file_count"], bundle_result["bundle_bytes"], bundle_result["sha256"]))
+        if not args.quiet:
+            print("bundle sidecar: %s" % bundle_result["sha256_path"])
+    elif bundle_error is not None:
+        print("bundle error: %s" % bundle_error, file=sys.stderr)
+
+    if bundle_error is not None:
+        return EXIT_ERROR
     if not args.dry_run and c[ERROR] > 0:
         return EXIT_ERROR
     if gate_result is not None:
@@ -693,6 +760,10 @@ def build_parser():
                     help="After scanning, compare with this baseline and gate regressions (scan.json also accepted)")
     sp.add_argument("--policy", default=None,
                     help="After scanning, evaluate this JSON acceptance policy and write five files under <out>/policy/ (exit 1 on violation)")
+    sp.add_argument("--bundle", default=None, metavar="ZIP",
+                    help="After scanning, package reports plus policy/baseline inputs into a verified deterministic evidence ZIP outside --out")
+    sp.add_argument("--bundle-force", action="store_true",
+                    help="Overwrite an existing --bundle ZIP and checksum sidecar")
     sp.add_argument("--recheck-regressions", type=int, default=0, metavar="N",
                     help="Re-run each regression N times to distinguish CONFIRMED_REGRESSION from FLAKY (requires --baseline)")
     sp.add_argument("--allow-flaky", action="store_true",
