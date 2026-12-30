@@ -1,3 +1,3 @@
 """aigoat-ladder: production CLI for the AIGoat 45-lab defense-ladder evaluation."""
 
-__version__ = "1.1.4"
+__version__ = "1.2.0"

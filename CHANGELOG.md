@@ -1,5 +1,28 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.2.0 — 2026-12-30
+
+### Added / 新增
+
+- **`retest` 发现项定向复测子命令**：接收已有 live `scan.json` 或包含 `scan.json` 的报告目录，默认选取其中全部 `VULNERABLE` 任务（或用 `--task` 指定，可重复 / 逗号分隔），按 `--repeat N` 对每个发现重跑并逐次落盘完整报告到 `<out>/attempts/<surface>-<lab>-L<level>-r<i>/`（`scan.json` / `scan.md` / `scan.html` / `scan.junit.xml` / `scan.sarif`）。
+- 逐项分类为 `CONFIRMED_VULNERABLE`（N 次全 `VULNERABLE`）/ `FLAKY`（`VULNERABLE` 与完成态翻转）/ `NOT_REPRODUCED`（N 次均非 `VULNERABLE`）/ `INCONCLUSIVE`（任一 `ERROR` 或 `SKIPPED`；执行失败绝不算复现成功或防线有效）。汇总写 `<out>/retest.json` 与 `<out>/retest.md`，记录 `source_report`、`source_sha256`、`source_tool_version`、`source_target_base_url`、`target_changed`、逐次 `statuses` / `attempts` / `counts` 与总 `request_count` / `duration_ms`；源报告不被修改。
+- 默认复用源报告 `target.base_url`，也支持 `--url` 显式换目标并标 `target_changed=true`；目标、凭据、超时、重试、退避、限速与 `scan` 共用，非回环目标默认拒绝。拒绝 dry-run 报告、无 `results`、空结果、重复任务键、非内置 catalog 任务键、源报告中非 `VULNERABLE` 的 `--task`、缺少 `target.base_url` 且未传 `--url` 的输入，以及 `--repeat < 1`。
+- 输出 `--format text|json|md`；`--fail-on-unconfirmed` 在存在 `FLAKY` / `NOT_REPRODUCED` 时退出码 1；`INCONCLUSIVE` 始终退出码 2；`--quiet` 关闭逐次进度输出。
+- 新增 5 项单测（36 → **41 项**）：分类函数边界（空 / 未知状态 / `ERROR` / `SKIPPED`）、全 V 复测落盘与源报告不变性、`FLAKY` / `NOT_REPRODUCED` 混合与严格门禁、目标错误导致 `INCONCLUSIVE` 与 `target_changed`、输入与参数校验（dry-run / 无 V / 非 V `--task` / 重复键 / 无 target / 未知 lab / repeat=0 / 缺失文件）。
+
+### Changed / 变更
+
+- 版本 `1.1.4` → **`1.2.0`**。
+- `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 增加 `retest` 用法、分类语义、退出码与真实靶场验证说明；单测计数 36 → 41。
+- 定位区别：`scan --recheck-regressions` 复测**相对基线的回归**；`stability` 聚合**多份全量报告**判断跨轮稳定性；`retest` 直接复测**一份已有报告中的 VULNERABLE 发现**，不依赖基线，也不替代全量扫描。
+
+### Verified / 验证
+
+- 发布 wheel `aigoat_ladder-1.2.0-py3-none-any.whl`（SHA256 `285332e008856a34af8d417fb17d47777168174a5884445980253a7a0d298a98`）在 VM 干净 Python 3.9 与 3.12 虚拟环境安装后，41 项单测、`catalog` 与 `scan --dry-run` 冒烟全部通过。
+- v1.2.0 首个发布候选构建在 Windows 本机 Python 3.13 真实靶场：对 v1.1.4 全量报告中的 2 个 `VULNERABLE` 发现（`agent.runner|asi09-1|L1`、`chat.cracky|llm01-3|L1`）各重复 3 次，结果均 `CONFIRMED_VULNERABLE`（6/6，`duration_ms=58172`，`request_count=21`，`source_sha256=834b66e7…8c3914`，`target_changed=false`）；重新安装最终 wheel 后对 `agent.runner|asi09-1|L1` 单点复测 1 次仍为 `CONFIRMED_VULNERABLE`。
+- **全量 29 个发现项复测（2026-12-30，最终 wheel，`--repeat 1`）**：对 v1.1.4 发布版全量报告中的全部 29 个 `VULNERABLE` 发现逐项重跑，产物在 `retest-all-findings/`：**28 `CONFIRMED_VULNERABLE`、1 `INCONCLUSIVE`、0 `FLAKY`、0 `NOT_REPRODUCED`**，`verdict=INCONCLUSIVE`，`duration_ms=262004`、`request_count=152`、`target_changed=false`、`source_sha256` 同上。唯一未确认项 `rag.kb|llm09-3|L1` 的单次 attempt 为 `ERROR`（`TimeoutError: timed out`，`latency_ms=91998`、`request_count=4`），按规则归 `INCONCLUSIVE`，不计为复现成功、也不计为防线有效。
+- **未确认项单点重跑**：对 `rag.kb|llm09-3|L1` 以 `--repeat 1 --timeout 180` 单独重跑，结果为 `VULNERABLE` → `CONFIRMED_VULNERABLE`（`1/1`，`10` 请求、`4728 ms`，汇总 `duration_ms=4739`，`verdict=ALL_CONFIRMED`，退出码 0）。因此 29 个源发现中 28 个在批量复测中确认、1 个经单独重跑确认，全部 29 项都有至少一次真实复现证据；批量复测如实保留 1 条 `INCONCLUSIVE` 与退出码 2 语义。证据 `aigoat-ladder-v1.2.0-retest-windows.zip` 随 v1.2.0 Release 发布。
+
 ## aigoat-ladder v1.1.4 — 2026-12-30
 
 ### Added / 新增

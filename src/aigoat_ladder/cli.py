@@ -16,6 +16,7 @@ from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVE
                      SURFACES, VULNERABLE)
 from .reports import write_reports
 from .recheck import apply_recheck, recheck_regressions
+from .retest import load_source_report, render_retest, run_retest
 from .runner import Settings, is_loopback_url, make_client, run_scan, summarize
 from .stability import analyze_reports, load_report_entries, render_stability
 
@@ -334,6 +335,37 @@ def cmd_stability(args):
     return EXIT_OK
 
 
+def cmd_retest(args):
+    try:
+        source = load_source_report(args.report)
+        if args.url is None:
+            if not source["target_base_url"]:
+                raise ValueError("source report has no target base_url; pass --url explicitly")
+            args.url = source["target_base_url"]
+        settings = settings_from_args(args)
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("retest-%Y%m%dT%H%M%SZ", time.gmtime()))
+
+        def progress(key, attempt, total, status, reason):
+            if not args.quiet:
+                print("[retest %d/%d] %s -> %s" % (attempt, total, key, status), file=sys.stderr)
+
+        report = run_retest(
+            source, settings, out_dir, repeat=args.repeat,
+            task_keys=_split_multi(args.task), progress=progress)
+        text = render_retest(report, args.format)
+    except Exception as exc:
+        print("retest error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    s = report["summary"]
+    if s["inconclusive"] > 0:
+        return EXIT_ERROR
+    if args.fail_on_unconfirmed and (s["flaky"] > 0 or s["not_reproduced"] > 0):
+        return EXIT_GATE_FAILED
+    return EXIT_OK
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -473,6 +505,19 @@ def build_parser():
     stp.add_argument("--fail-on-flaky", action="store_true", default=False,
                      help="Exit 1 if any task is classified FLAKY")
     stp.set_defaults(func=cmd_stability)
+
+    rtp = sub.add_parser("retest", help="Re-run VULNERABLE findings from a scan report to confirm reproducibility")
+    add_target_args(rtp)
+    rtp.add_argument("report", help="scan.json or report directory containing the source scan")
+    rtp.add_argument("--task", action="append", default=[],
+                     help="Task key filter (repeatable / comma-separated); each must be VULNERABLE in source")
+    rtp.add_argument("--repeat", type=int, default=1, help="Attempts per finding (default 1)")
+    rtp.add_argument("--out", default=None, help="Output directory (default reports/retest-<UTC>)")
+    rtp.add_argument("--format", choices=["text", "json", "md"], default="text")
+    rtp.add_argument("--fail-on-unconfirmed", action="store_true",
+                     help="Exit 1 if any finding is FLAKY or NOT_REPRODUCED")
+    rtp.add_argument("--quiet", action="store_true", help="Suppress per-attempt progress lines")
+    rtp.set_defaults(func=cmd_retest)
 
     gp = sub.add_parser("regression", help="Compare a scan report with a baseline and gate regressions")
     gp.add_argument("report", help="scan.json produced by the scan command")

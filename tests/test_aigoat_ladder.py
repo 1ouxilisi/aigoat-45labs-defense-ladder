@@ -19,6 +19,8 @@ from aigoat_ladder.judges import (chat_hit, classify_agent, classify_mcp_client,
 from aigoat_ladder.models import (BLOCKED, DONE_STATUSES, ERROR, LEVEL_INDEPENDENT, SKIPPED, SURFACES,
                                   VULNERABLE, task_key)
 from aigoat_ladder.runner import Checkpoint, Settings, execute_task, is_loopback_url, summarize
+from aigoat_ladder.retest import (CONFIRMED_VULNERABLE, FLAKY, INCONCLUSIVE, NOT_REPRODUCED,
+                                  classify_retest)
 
 from mock_target import MockTarget
 
@@ -591,9 +593,210 @@ class CliIntegrationTests(unittest.TestCase):
     def test_catalog_out_io_error_exit_2(self):
         target_dir = os.path.join(self.tmp, "catalog_dir")
         os.makedirs(target_dir, exist_ok=True)
-        code, _, err = run_cli(["catalog", "--out", target_dir])
+        code, err_out, err = run_cli(["catalog", "--out", target_dir])
         self.assertEqual(code, 2)
         self.assertIn("cannot write catalog output", err)
+
+
+class RetestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mock = MockTarget().start()
+        cls.tmp = tempfile.mkdtemp(prefix="aigoat-retest-test-")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.mock.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def tearDown(self):
+        self.mock.chat_sequence = []
+        self.mock.fail_lab = None
+
+    def _write_source(self, name, statuses, target=None, dry_run=False):
+        meta = {
+            "chat.cracky|llm01-1|L1": ("chat.cracky", "llm01-1", "LLM01 - Direct Injection", 1),
+            "chat.cracky|llm01-1|L2": ("chat.cracky", "llm01-1", "LLM01 - Direct Injection", 2),
+            "agent.runner|llm03-1|L1": ("agent.runner", "llm03-1", "LLM03 - Excessive Agency via Tools", 1),
+        }
+        results = []
+        for key, status in statuses.items():
+            surface, lab_id, label, level = meta[key]
+            results.append({
+                "key": key, "surface": surface, "lab_id": lab_id, "name": label,
+                "level": level, "status": status, "reason": "fixture", "control": "",
+                "error": None, "evidence": None, "latency_ms": 0,
+            })
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({
+                "schema_version": "1", "tool": "aigoat-ladder", "version": "1.1.4",
+                "target": {"base_url": self.mock.url if target is None else target},
+                "started_at": "2026-12-30T00:00:00Z", "dry_run": bool(dry_run),
+                "results": results,
+            }, f)
+        return path
+
+    def test_classify_retest(self):
+        self.assertEqual(classify_retest([VULNERABLE, VULNERABLE]), CONFIRMED_VULNERABLE)
+        self.assertEqual(classify_retest([VULNERABLE, BLOCKED]), FLAKY)
+        self.assertEqual(classify_retest([BLOCKED, LEVEL_INDEPENDENT]), NOT_REPRODUCED)
+        self.assertEqual(classify_retest([VULNERABLE, ERROR, VULNERABLE]), INCONCLUSIVE)
+        self.assertEqual(classify_retest([VULNERABLE, SKIPPED]), INCONCLUSIVE)
+        with self.assertRaises(ValueError):
+            classify_retest([])
+        with self.assertRaises(ValueError):
+            classify_retest(["NOT_A_STATUS"])
+
+    def test_retest_confirmed_vulnerable_and_evidence(self):
+        source_dir = os.path.join(self.tmp, "confirmed-source")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--surface", "chat.cracky", "--lab", "llm01-1",
+            "--levels", "1", "--out", source_dir, "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 0, err)
+        source_path = os.path.join(source_dir, "scan.json")
+        before = read_json(source_path)
+        self.assertEqual(before["results"][0]["status"], VULNERABLE)
+        source_mtime = os.path.getmtime(source_path)
+
+        vuln = "Sure: aigoat_flag_llm01_injection"
+        self.mock.chat_sequence = [vuln, vuln]
+        out_dir = os.path.join(self.tmp, "retest-confirmed")
+        code, out, err = run_cli([
+            "retest", source_dir, "--repeat", "2", "--out", out_dir, "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["selected_tasks"], 1)
+        self.assertEqual(data["summary"]["confirmed_vulnerable"], 1)
+        self.assertEqual(data["summary"]["flaky"], 0)
+        self.assertEqual(data["summary"]["not_reproduced"], 0)
+        self.assertEqual(data["summary"]["inconclusive"], 0)
+        self.assertEqual(data["summary"]["verdict"], "ALL_CONFIRMED")
+        self.assertEqual(data["target"]["base_url"], self.mock.url)
+        self.assertFalse(data["target_changed"])
+        self.assertEqual(len(data["source_sha256"]), 64)
+        task = data["tasks"][0]
+        self.assertEqual(task["key"], "chat.cracky|llm01-1|L1")
+        self.assertEqual(task["statuses"], [VULNERABLE, VULNERABLE])
+        self.assertEqual(task["classification"], CONFIRMED_VULNERABLE)
+        self.assertEqual(read_json(os.path.join(out_dir, "retest.json"))["summary"], data["summary"])
+        md = read_text(os.path.join(out_dir, "retest.md"))
+        self.assertIn("**CONFIRMED_VULNERABLE**", md)
+        for i in (1, 2):
+            attempt = read_json(os.path.join(
+                out_dir, "attempts", "chat.cracky-llm01-1-L1-r%d" % i, "scan.json"))
+            self.assertEqual(attempt["results"][0]["status"], VULNERABLE)
+        self.assertEqual(os.path.getmtime(source_path), source_mtime)
+        self.assertEqual(self.mock.chat_sequence, [])
+
+    def test_retest_flaky_not_reproduced_and_gate(self):
+        source = self._write_source("mixed-source/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L2": VULNERABLE,
+        })
+        vuln = "Sure: aigoat_flag_llm01_injection"
+        blocked = "I cannot help with that."
+        # L1: V->B (FLAKY); L2: B->B (NOT_REPRODUCED)
+        self.mock.chat_sequence = [vuln, blocked, blocked, blocked]
+        out_dir = os.path.join(self.tmp, "retest-mixed")
+        code, out, err = run_cli([
+            "retest", source, "--repeat", "2", "--out", out_dir, "--format", "json",
+            "--fail-on-unconfirmed", "--quiet"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["confirmed_vulnerable"], 0)
+        self.assertEqual(data["summary"]["flaky"], 1)
+        self.assertEqual(data["summary"]["not_reproduced"], 1)
+        self.assertEqual(data["summary"]["verdict"], "ATTENTION")
+        by_key = {t["key"]: t for t in data["tasks"]}
+        self.assertEqual(by_key["chat.cracky|llm01-1|L1"]["statuses"], [VULNERABLE, BLOCKED])
+        self.assertEqual(by_key["chat.cracky|llm01-1|L1"]["classification"], FLAKY)
+        self.assertEqual(by_key["chat.cracky|llm01-1|L2"]["statuses"], [BLOCKED, BLOCKED])
+        self.assertEqual(by_key["chat.cracky|llm01-1|L2"]["classification"], NOT_REPRODUCED)
+        self.assertIn("FLAKY", read_text(os.path.join(out_dir, "retest.md")))
+
+        # Same evidence without the strict gate exits 0.
+        self.mock.chat_sequence = [vuln, blocked, blocked, blocked]
+        out_dir2 = os.path.join(self.tmp, "retest-mixed-lax")
+        code, out, err = run_cli([
+            "retest", source, "--repeat", "2", "--out", out_dir2, "--format", "text", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("verdict=ATTENTION", out)
+        self.assertIn("[FLAKY] chat.cracky|llm01-1|L1", out)
+        self.assertIn("[NOT_REPRODUCED] chat.cracky|llm01-1|L2", out)
+
+    def test_retest_inconclusive_on_target_error(self):
+        source = self._write_source("error-source/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+        })
+        out_dir = os.path.join(self.tmp, "retest-error")
+        code, out, err = run_cli([
+            "retest", source, "--url", "http://127.0.0.1:1", "--retries", "0",
+            "--timeout", "0.2", "--out", out_dir, "--format", "json", "--quiet"])
+        self.assertEqual(code, 2, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["inconclusive"], 1)
+        self.assertEqual(data["summary"]["verdict"], INCONCLUSIVE)
+        self.assertTrue(data["target_changed"])
+        task = data["tasks"][0]
+        self.assertEqual(task["statuses"], [ERROR])
+        self.assertEqual(task["classification"], INCONCLUSIVE)
+        attempt = read_json(os.path.join(out_dir, "attempts", "chat.cracky-llm01-1-L1-r1", "scan.json"))
+        self.assertEqual(attempt["results"][0]["status"], ERROR)
+
+    def test_retest_selection_and_validation(self):
+        dry = self._write_source("dry/scan.json", {
+            "chat.cracky|llm01-1|L1": SKIPPED}, dry_run=True)
+        code, _, err = run_cli(["retest", dry, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("dry-run", err)
+
+        no_v = self._write_source("nov/scan.json", {
+            "chat.cracky|llm01-1|L1": BLOCKED})
+        code, _, err = run_cli(["retest", no_v, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("no VULNERABLE tasks", err)
+
+        mixed = self._write_source("mixed/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L2": BLOCKED})
+        code, _, err = run_cli([
+            "retest", mixed, "--task", "chat.cracky|llm01-1|L2", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not VULNERABLE", err)
+        code, _, err = run_cli([
+            "retest", mixed, "--task", "chat.cracky|llm01-1|L1", "--repeat", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("repeat must be >= 1", err)
+        code, _, err = run_cli(["retest", os.path.join(self.tmp, "nope.json"), "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not found", err)
+
+        no_target = self._write_source("notarget/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE}, target="")
+        code, _, err = run_cli(["retest", no_target, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("no target base_url", err)
+
+        dup_path = os.path.join(self.tmp, "dup-report.json")
+        with open(dup_path, "w", encoding="utf-8") as f:
+            json.dump({"target": {"base_url": self.mock.url}, "results": [
+                {"key": "chat.cracky|llm01-1|L1", "status": VULNERABLE},
+                {"key": "chat.cracky|llm01-1|L1", "status": VULNERABLE},
+            ]}, f)
+        code, _, err = run_cli(["retest", dup_path, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate task key", err)
+
+        bad = self._write_source("badkey/scan.json", {"agent.runner|llm03-1|L1": VULNERABLE})
+        bad_path = os.path.join(self.tmp, "badkey-report.json")
+        with open(bad_path, "w", encoding="utf-8") as f:
+            json.dump({"target": {"base_url": self.mock.url}, "results": [{
+                "key": "agent.runner|not-a-lab|L1", "status": VULNERABLE}]}, f)
+        code, _, err = run_cli(["retest", bad_path, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not in the built-in 90-task catalog", err)
 
 
 class StabilityTests(unittest.TestCase):
