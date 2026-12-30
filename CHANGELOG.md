@@ -1,5 +1,26 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.16.0 — 2026-12-30
+
+### Added / 新增
+
+- **`audit-bundle` CI 原生输出（SARIF 2.1.0 / JUnit XML）**：`--format` 扩展为 `text|json|md|html|sarif|junit`；`write_audit` 固定写出 `audit-bundle.json` / `audit-bundle.md` / 自包含 `audit-bundle.html` / `audit-bundle.sarif` / `audit-bundle.junit.xml` 五文件，`paths` JSON 增加 `sarif` / `junit`。非 quiet 时 stderr 依次打印 `audit-bundle: <html>` 与 `audit-bundle ci: <sarif>, <junit>`；`--quiet` 隐藏路径行。
+- **SARIF 2.1.0**：`$schema=https://json.schemastore.org/sarif-2.1.0.json`、`version=2.1.0`、唯一 run；driver `aigoat-ladder` + 当前版本，`automationDetails.id=aigoat-ladder/audit-bundle`；固定 7 条 `AIGOAT-AUDIT-*` 规则按检查顺序（`BUNDLE-INTEGRITY` / `SCAN-REPORT` / `SCAN-SUMMARY` / `CHECKPOINT` / `REPORT-ARTIFACTS` / `POLICY-INTEGRITY` / `BASELINE-INTEGRITY`）。仅 FAIL 检查进入 `results`，每条带 `ruleId` / 对齐的 `ruleIndex` / `kind=fail` / `level=error` / `message.text` / `logicalLocations`（`bundle: <check_id>`、`audit:<sha|basename>#<check_id>`）/ `partialFingerprints.aigoatAuditFailure/v1=<check_id>` / `properties{check,title,status,details,bundle,bundleSha256,expectedSha256}`；PASS 时 `results=[]`。run 与 `invocations[0]` 均带 `passed` / `verdict` / `summary` / `bundle` / `bundleSha256` / `expectedSha256` / `bundleVersion` / `scanVersion` / `generatedAt`，invocation `executionSuccessful=true`。
+- **JUnit XML**：suite `aigoat-ladder.audit-bundle`，`tests=len(checks)` / `failures=失败数` / `errors=0` / `skipped=0` / `time=0.000` / `timestamp=generated_at`；每个检查一个 `audit.<check_id>` 测例（`classname=aigoat-ladder.audit-bundle`），FAIL 带 `<failure type="<check_id>" message="<check.message>">`，PASS 带 `PASS: <message>` 的 `<system-out>`；suite properties 记录 tool / version / bundle / bundle_sha256 / expected_sha256 / verdict / passed / checks / passed_checks / failed_checks / bundle_version / scan_version / generated_at。
+- **`scan --bundle-audit` 同步产出五文件**：`<ZIP>.audit/` 由旧三文件扩展为上述五文件；非 quiet stdout 在 `bundle audit report:` 后新增 `bundle audit ci: <sarif>, <junit>`，`--quiet` 隐藏；审计退出码语义不变（审计 FAIL/异常退出 2，PASS 保持原 scan 退出码）。
+
+### Changed / 变更
+
+- 版本 `1.15.0` → **`1.16.0`**；`audit.py` 新增 `_AUDIT_SARIF_RULES` / `_AUDIT_SARIF_RULE_MAP` / `render_audit_sarif` / `render_audit_junit`，`render_audit` 支持 `sarif` / `junit`，`write_audit` 扩展为五文件；`cli.py` 两处 `--format` choices 扩为 6 项并新增 `audit-bundle ci:` / `bundle audit ci:` 输出；`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步更新。
+- 单测 80 → **81 项**：新增 audit-bundle SARIF/JUnit 结构、正常 PASS、单检查语义篡改（checkpoint 唯一 result / ruleIndex 3 / JUnit 7 tests 1 failure）、完整性失败短路（raw payload 篡改唯一 result / ruleIndex 0 / JUnit 1 test 1 failure）、`--format sarif|junit` stdout 与 `--quiet` / `--force` 覆写断言。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **81 tests OK**；`python3 scripts/reproduce.py` **17/17**；最终 wheel `aigoat_ladder-1.16.0-py3-none-any.whl`（164,997 bytes，SHA256 `afd44bbbcb38229e0e34339e9d222e177c596ffde903dfaaf57e4b5492da6ba1`）在干净 Python 3.9.23 与 3.12.11 venv 安装后均为 `aigoat-ladder 1.16.0`、81 tests OK、dry-run `total=90 ... skipped=90`。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.16 + 最终 wheel）18 用例退出码全部符合预期：6 个正向 ZIP 全部 PASS 7/7、均含 `.audit/` 五文件（`resume-strict` 63,426 B SHA `a829232a0e59cd2581219f6d23fefbc3b3de38d7a349146368e27152a89d2a03`；`resume-allowlist-pass` 63,465 B；`resume-baseline-policy` 84,167 B 14 文件；`live-pass` 16,608 B；`live-fail` 17,648 B `--quiet`；`overwrite` 终包 63,525 B，旧包已覆写），6 份 `verify-*` JSON 均 `ok=true`、`version/bundle_version=1.16.0`、4 项 checks 全 true；`audit-format-sarif` / `audit-format-junit` 分别与落盘 SARIF/JUnit 在换行归一（SARIF 另将后续 quiet 覆写造成的 1 秒 `generatedAt` 差值归一）后一致；两条通用负向 `neg-format` / `neg-nonempty-out` 退出 2 且不创建输出。
+- 语义负向：`semantic-checkpoint.zip`（16,616 B，SHA `0d94a70f231fc5c8e9e2fd2974fd8fd8f0a9c60bc4466c62c05f2f7536653580`）仅 `checkpoint` 失败，SARIF 唯一 result `AIGOAT-AUDIT-CHECKPOINT` / `ruleIndex=3`、JUnit `tests=7 failures=1`；`raw-tampered.zip`（16,631 B，SHA `1df45fea5a5e2f7405e1ea36a447879691c1b4f11606effa0314bd43e968416f`）仅 `bundle_integrity` 失败，SARIF 唯一 result `AIGOAT-AUDIT-BUNDLE-INTEGRITY` / `ruleIndex=0`、JUnit `tests=1 failures=1`，`scanVersion=""`、`expectedSha256=""`。
+- 离线 `verify_evidence.py` **321/321 PASS**（`verify_evidence.json`）；外层证据包 `aigoat-ladder-v1.16.0-audit-bundle-ci-windows.zip`（636,094 bytes，SHA256 `2067412890830376a43976246f7bb829677862630557737d9412ce36d768245c`，143 payload 文件 / 1,028,937 bytes）VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=143`）。
+
 ## aigoat-ladder v1.15.0 — 2026-12-30
 
 ### Added / 新增

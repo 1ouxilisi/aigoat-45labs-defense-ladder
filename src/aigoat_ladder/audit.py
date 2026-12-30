@@ -699,6 +699,165 @@ ul{margin:6px 0 0;padding-left:18px}.foot{color:var(--muted);font-size:12px;marg
     return re.sub(r"__[A-Z0-9_]+__", lambda m: replacements.get(m.group(0), m.group(0)), template)
 
 
+_AUDIT_SARIF_RULES = [
+    ("bundle_integrity", "AIGOAT-AUDIT-BUNDLE-INTEGRITY",
+     "AuditBundleIntegrity", "Evidence bundle cryptographic verification failed"),
+    ("scan_report", "AIGOAT-AUDIT-SCAN-REPORT",
+     "AuditScanReport", "Bundled scan report structure or metadata is invalid"),
+    ("scan_summary", "AIGOAT-AUDIT-SCAN-SUMMARY",
+     "AuditScanSummary", "Bundled scan summary counters disagree with results"),
+    ("checkpoint", "AIGOAT-AUDIT-CHECKPOINT",
+     "AuditCheckpoint", "Bundled checkpoint target or task coverage disagrees with scan"),
+    ("report_artifacts", "AIGOAT-AUDIT-REPORT-ARTIFACTS",
+     "AuditReportArtifacts", "Bundled Markdown, HTML, SARIF or JUnit artifacts are inconsistent"),
+    ("policy_integrity", "AIGOAT-AUDIT-POLICY-INTEGRITY",
+     "AuditPolicyIntegrity", "Bundled policy input, snapshot or report is inconsistent"),
+    ("baseline_integrity", "AIGOAT-AUDIT-BASELINE-INTEGRITY",
+     "AuditBaselineIntegrity", "Bundled baseline input or regression gate is inconsistent"),
+]
+_AUDIT_SARIF_RULE_MAP = {r[0]: (i, r[1]) for i, r in enumerate(_AUDIT_SARIF_RULES)}
+
+
+def render_audit_sarif(result):
+    """Render failed semantic audit checks as SARIF 2.1.0 for code scanning."""
+    checks = result.get("checks") or []
+    rules = []
+    for check_id, rule_id, name, description in _AUDIT_SARIF_RULES:
+        rules.append({
+            "id": rule_id,
+            "name": name,
+            "shortDescription": {"text": description},
+            "fullDescription": {"text": (
+                "A semantic evidence-bundle audit check (%s). Only failed audit checks "
+                "are emitted as SARIF results; a PASS audit produces zero results." % check_id
+            )},
+            "helpUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/PRODUCTION.md",
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "aigoat", "audit-bundle", check_id]},
+        })
+    sarif_results = []
+    bundle_label = result.get("sha256") or os.path.basename(str(result.get("bundle") or ""))
+    for check in checks:
+        if check.get("status") != "FAIL":
+            continue
+        check_id = str(check.get("id") or "unknown")
+        if check_id in _AUDIT_SARIF_RULE_MAP:
+            idx, rule_id = _AUDIT_SARIF_RULE_MAP[check_id]
+        else:
+            idx, rule_id = 0, "AIGOAT-AUDIT-UNKNOWN"
+        title = str(check.get("title") or check_id)
+        message = str(check.get("message") or "")
+        sarif_results.append({
+            "ruleId": rule_id,
+            "ruleIndex": idx,
+            "kind": "fail",
+            "level": "error",
+            "message": {"text": "audit bundle %s: %s — %s" % (bundle_label, title, message)},
+            "locations": [{
+                "logicalLocations": [{
+                    "name": "bundle: %s" % check_id,
+                    "fullyQualifiedName": "audit:%s#%s" % (bundle_label, check_id),
+                    "kind": "aigoat-audit-check",
+                }]
+            }],
+            "partialFingerprints": {"aigoatAuditFailure/v1": check_id},
+            "properties": {
+                "check": check_id,
+                "title": title,
+                "status": check.get("status"),
+                "details": list(check.get("details") or []),
+                "bundle": result.get("bundle") or "",
+                "bundleSha256": result.get("sha256") or "",
+                "expectedSha256": result.get("expected_sha256") or "",
+            },
+        })
+    summary = result.get("summary") or {}
+    scan = result.get("scan") or {}
+    common_props = {
+        "passed": bool(result.get("passed")),
+        "verdict": result.get("verdict"),
+        "summary": summary,
+        "bundle": result.get("bundle") or "",
+        "bundleSha256": result.get("sha256") or "",
+        "expectedSha256": result.get("expected_sha256") or "",
+        "bundleVersion": result.get("bundle_version") or "",
+        "scanVersion": scan.get("version") or "",
+        "generatedAt": result.get("generated_at") or "",
+    }
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "aigoat-ladder",
+                    "version": str(result.get("version") or ""),
+                    "semanticVersion": str(result.get("version") or ""),
+                    "informationUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder",
+                    "rules": rules,
+                }
+            },
+            "invocations": [{
+                "executionSuccessful": True,
+                "properties": dict(common_props),
+            }],
+            "automationDetails": {"id": "aigoat-ladder/audit-bundle"},
+            "properties": dict(common_props),
+            "results": sarif_results,
+        }],
+    }
+    return json.dumps(sarif, ensure_ascii=False, indent=2) + "\n"
+
+
+def render_audit_junit(result):
+    """Render every semantic audit check as a JUnit XML testcase."""
+    checks = result.get("checks") or []
+    failed = sum(1 for c in checks if c.get("status") == "FAIL")
+    passed = len(checks) - failed
+    suite = ET.Element("testsuite", {
+        "name": "aigoat-ladder.audit-bundle",
+        "tests": str(len(checks)),
+        "failures": str(failed),
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.000",
+        "timestamp": str(result.get("generated_at") or ""),
+    })
+    props = ET.SubElement(suite, "properties")
+    scan = result.get("scan") or {}
+    for k, v in (
+        ("tool", result.get("tool")), ("version", result.get("version")),
+        ("bundle", result.get("bundle")), ("bundle_sha256", result.get("sha256")),
+        ("expected_sha256", result.get("expected_sha256") or ""),
+        ("verdict", result.get("verdict")), ("passed", "true" if result.get("passed") else "false"),
+        ("checks", len(checks)), ("passed_checks", passed), ("failed_checks", failed),
+        ("bundle_version", result.get("bundle_version") or ""),
+        ("scan_version", scan.get("version") or ""),
+        ("generated_at", result.get("generated_at") or ""),
+    ):
+        ET.SubElement(props, "property", {"name": str(k), "value": str(v)})
+    for check in checks:
+        check_id = str(check.get("id") or "unknown")
+        tc = ET.SubElement(suite, "testcase", {
+            "classname": "aigoat-ladder.audit-bundle",
+            "name": "audit.%s" % check_id,
+            "time": "0.000",
+        })
+        message = str(check.get("message") or "")
+        if check.get("status") == "FAIL":
+            failure = ET.SubElement(tc, "failure", {
+                "type": check_id,
+                "message": message or str(check.get("title") or "audit check failed"),
+            })
+            details = [str(d) for d in (check.get("details") or [])]
+            failure.text = "\n".join(details) if details else message
+        else:
+            ET.SubElement(tc, "system-out").text = "PASS: %s" % message
+    if hasattr(ET, "indent"):
+        ET.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+
+
 def render_audit(result, fmt="text"):
     if fmt == "json":
         return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
@@ -706,13 +865,17 @@ def render_audit(result, fmt="text"):
         return _render_markdown(result)
     if fmt == "html":
         return _render_html(result)
+    if fmt == "sarif":
+        return render_audit_sarif(result)
+    if fmt == "junit":
+        return render_audit_junit(result)
     if fmt == "text":
         return _render_text(result)
     raise ValueError("unknown audit format: %r" % fmt)
 
 
 def write_audit(result, out_dir, force=False):
-    """Write audit-bundle.json, audit-bundle.md and audit-bundle.html atomically."""
+    """Write audit-bundle JSON/MD/HTML/SARIF/JUnit artifacts atomically."""
     if os.path.exists(out_dir):
         if not os.path.isdir(out_dir):
             raise ValueError(
@@ -725,8 +888,12 @@ def write_audit(result, out_dir, force=False):
         "json": os.path.join(out_dir, "audit-bundle.json"),
         "md": os.path.join(out_dir, "audit-bundle.md"),
         "html": os.path.join(out_dir, "audit-bundle.html"),
+        "sarif": os.path.join(out_dir, "audit-bundle.sarif"),
+        "junit": os.path.join(out_dir, "audit-bundle.junit.xml"),
     }
     _write_text_atomic(paths["json"], render_audit(result, "json"))
     _write_text_atomic(paths["md"], render_audit(result, "md"))
     _write_text_atomic(paths["html"], render_audit(result, "html"))
+    _write_text_atomic(paths["sarif"], render_audit(result, "sarif"))
+    _write_text_atomic(paths["junit"], render_audit(result, "junit"))
     return paths

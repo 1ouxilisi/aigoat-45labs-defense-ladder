@@ -433,6 +433,9 @@ def cmd_scan(args):
                     bundle_audit_result["verdict"], asum["checks"], asum["passed"], asum["failed"]))
                 if not args.quiet and bundle_audit_paths:
                     print("bundle audit report: %s" % bundle_audit_paths["html"])
+                    if bundle_audit_paths.get("sarif") and bundle_audit_paths.get("junit"):
+                        print("bundle audit ci: %s, %s" % (
+                            bundle_audit_paths["sarif"], bundle_audit_paths["junit"]))
             elif bundle_audit_error is not None:
                 print("bundle audit error: %s" % bundle_audit_error, file=sys.stderr)
     elif bundle_error is not None:
@@ -698,6 +701,7 @@ def cmd_audit_bundle(args):
     sys.stdout.write(text)
     if not args.quiet:
         print("audit-bundle: %s" % paths["html"], file=sys.stderr)
+        print("audit-bundle ci: %s, %s" % (paths["sarif"], paths["junit"]), file=sys.stderr)
     return audit_exit_code(result)
 
 
@@ -956,11 +960,11 @@ def build_parser():
     bdp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
     bdp.set_defaults(func=cmd_bundle_diff)
 
-    abp = sub.add_parser("audit-bundle", help="Audit a verified evidence ZIP for cross-file semantic consistency")
+    abp = sub.add_parser("audit-bundle", help="Audit a verified evidence ZIP for semantic consistency and write JSON/MD/HTML/SARIF/JUnit")
     abp.add_argument("bundle", help="Evidence ZIP produced by bundle or scan --bundle")
     abp.add_argument("--sha256", default=None, help="Expected archive SHA256 to pin before auditing")
     abp.add_argument("--out", default=None, help="Output directory (default reports/audit-bundle-<UTC>)")
-    abp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    abp.add_argument("--format", choices=["text", "json", "md", "html", "sarif", "junit"], default="text")
     abp.add_argument("--force", action="store_true",
                      help="Overwrite existing files in a non-empty --out directory")
     abp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")

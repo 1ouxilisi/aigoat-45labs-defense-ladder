@@ -699,13 +699,15 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("bundle sidecar: ", out)
         self.assertIn("bundle audit: PASS (checks=7 passed=7 failed=0)", out)
         self.assertIn("bundle audit report: ", out)
+        self.assertIn("bundle audit ci: ", out)
         self.assertTrue(os.path.exists(bundle))
         self.assertTrue(os.path.exists(bundle + ".sha256"))
         sidecar = read_text(bundle + ".sha256").split()
         self.assertEqual(len(sidecar), 2)
         self.assertEqual(sidecar[1], os.path.basename(bundle))
         audit_dir = bundle + ".audit"
-        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html"):
+        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html",
+                     "audit-bundle.sarif", "audit-bundle.junit.xml"):
             self.assertTrue(os.path.isfile(os.path.join(audit_dir, name)), name)
         audit_json = read_json(os.path.join(audit_dir, "audit-bundle.json"))
         self.assertEqual(audit_json["verdict"], "PASS")
@@ -755,6 +757,7 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("bundle audit: PASS (checks=7 passed=7 failed=0)", out)
         self.assertNotIn("bundle sidecar:", out)
         self.assertNotIn("bundle audit report:", out)
+        self.assertNotIn("bundle audit ci:", out)
         self.assertNotIn("policy report:", out)
         with zipfile.ZipFile(bundle) as zf:
             names = set(zf.namelist())
@@ -2161,7 +2164,9 @@ class AuditBundleTests(unittest.TestCase):
         self.assertFalse(result["scan"]["policy"]["present"])
         self.assertFalse(result["scan"]["baseline"]["present"])
         self.assertIn("audit-bundle.html", stderr)
-        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html"):
+        self.assertIn("audit-bundle ci:", stderr)
+        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html",
+                     "audit-bundle.sarif", "audit-bundle.junit.xml"):
             self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
         html_text = read_text(os.path.join(out, "audit-bundle.html"))
         self.assertIn("<title>AIGoat Evidence Bundle Audit</title>", html_text)
@@ -2237,6 +2242,116 @@ class AuditBundleTests(unittest.TestCase):
         code, _, stderr = run_cli([
             "audit-bundle", bundle, "--out", out, "--force", "--quiet"])
         self.assertEqual(code, 0, stderr)
+
+    def test_audit_bundle_ci_outputs_sarif_and_junit(self):
+        bundle, _ = self._build_scan_bundle("ci-plain")
+        out = os.path.join(self.tmp, "audit-ci-pass")
+        code, stdout, stderr = run_cli([
+            "audit-bundle", bundle, "--out", out, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        result = json.loads(stdout)
+        sarif_path = os.path.join(out, "audit-bundle.sarif")
+        junit_path = os.path.join(out, "audit-bundle.junit.xml")
+        sarif = self._read_json(sarif_path)
+        self.assertEqual(sarif["version"], "2.1.0")
+        self.assertEqual(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json")
+        self.assertEqual(len(sarif["runs"]), 1)
+        run = sarif["runs"][0]
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["name"], "aigoat-ladder")
+        self.assertEqual(driver["version"], __version__)
+        self.assertEqual(driver["semanticVersion"], __version__)
+        self.assertEqual(len(driver["rules"]), 7)
+        self.assertEqual([r["id"] for r in driver["rules"]], [
+            "AIGOAT-AUDIT-BUNDLE-INTEGRITY", "AIGOAT-AUDIT-SCAN-REPORT",
+            "AIGOAT-AUDIT-SCAN-SUMMARY", "AIGOAT-AUDIT-CHECKPOINT",
+            "AIGOAT-AUDIT-REPORT-ARTIFACTS", "AIGOAT-AUDIT-POLICY-INTEGRITY",
+            "AIGOAT-AUDIT-BASELINE-INTEGRITY"])
+        self.assertEqual(run["results"], [])
+        self.assertEqual(run["automationDetails"]["id"], "aigoat-ladder/audit-bundle")
+        self.assertTrue(run["invocations"][0]["properties"]["passed"])
+        self.assertEqual(run["invocations"][0]["properties"]["verdict"], "PASS")
+        self.assertEqual(run["invocations"][0]["properties"]["bundleSha256"], result["sha256"])
+        self.assertEqual(run["properties"]["bundle"], bundle)
+        root = ET.fromstring(read_text(junit_path))
+        self.assertEqual(root.tag, "testsuite")
+        self.assertEqual(root.attrib["name"], "aigoat-ladder.audit-bundle")
+        self.assertEqual((root.attrib["tests"], root.attrib["failures"],
+                          root.attrib["errors"], root.attrib["skipped"]), ("7", "0", "0", "0"))
+        cases = root.findall("testcase")
+        self.assertEqual([c.attrib["name"] for c in cases], [
+            "audit.bundle_integrity", "audit.scan_report", "audit.scan_summary",
+            "audit.checkpoint", "audit.report_artifacts", "audit.policy_integrity",
+            "audit.baseline_integrity"])
+        self.assertTrue(all(c.find("failure") is None for c in cases))
+        self.assertTrue(all((c.findtext("system-out") or "").startswith("PASS:") for c in cases))
+        self.assertEqual(root.find("properties/property[@name='passed']").attrib["value"], "true")
+        self.assertEqual(root.find("properties/property[@name='bundle_sha256']").attrib["value"],
+                         result["sha256"])
+        for fmt, path in (("sarif", sarif_path), ("junit", junit_path)):
+            code, stdout, stderr = run_cli([
+                "audit-bundle", bundle, "--out", os.path.join(self.tmp, "audit-ci-" + fmt),
+                "--format", fmt, "--quiet"])
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(stderr, "")
+            self.assertEqual(stdout, read_text(path))
+
+        # One semantic failure: only that check becomes a SARIF result / JUnit failure.
+        ev = os.path.join(self.tmp, "ci-plain", "evidence")
+        checkpoint = self._read_json(os.path.join(ev, "scan", "checkpoint.json"))
+        checkpoint["target"] = "http://127.0.0.1:9999"
+        self._write_json("ci-plain/evidence/scan/checkpoint.json", checkpoint)
+        bad = os.path.join(self.tmp, "ci-plain", "bad-checkpoint.zip")
+        self._bundle_ev(ev, bad)
+        bad_out = os.path.join(self.tmp, "audit-ci-fail")
+        code, stdout, stderr = run_cli([
+            "audit-bundle", bad, "--out", bad_out, "--format", "json"])
+        self.assertEqual(code, 1, stderr)
+        bad_result = json.loads(stdout)
+        self.assertEqual(bad_result["verdict"], "FAIL")
+        bad_sarif = self._read_json(os.path.join(bad_out, "audit-bundle.sarif"))
+        run = bad_sarif["runs"][0]
+        self.assertEqual(len(run["results"]), 1)
+        item = run["results"][0]
+        self.assertEqual(item["ruleId"], "AIGOAT-AUDIT-CHECKPOINT")
+        self.assertEqual(item["ruleIndex"], 3)
+        self.assertEqual(item["level"], "error")
+        self.assertEqual(item["kind"], "fail")
+        self.assertIn("audit bundle " + bad_result["sha256"], item["message"]["text"])
+        self.assertIn("checkpoint", item["locations"][0]["logicalLocations"][0]["fullyQualifiedName"])
+        self.assertEqual(item["partialFingerprints"]["aigoatAuditFailure/v1"], "checkpoint")
+        self.assertTrue(item["properties"]["details"])
+        self.assertFalse(run["invocations"][0]["properties"]["passed"])
+        bad_root = ET.fromstring(read_text(os.path.join(bad_out, "audit-bundle.junit.xml")))
+        self.assertEqual((bad_root.attrib["tests"], bad_root.attrib["failures"]), ("7", "1"))
+        failed_case = bad_root.find("testcase[@name='audit.checkpoint']")
+        self.assertIsNotNone(failed_case)
+        failure = failed_case.find("failure")
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure.attrib["type"], "checkpoint")
+        self.assertTrue(failure.attrib["message"])
+        self.assertIsNone(bad_root.find("testcase[@name='audit.scan_report']/failure"))
+
+        # Integrity failure short-circuits: one check, ruleIndex 0, JUnit 1 test / 1 failure.
+        tampered = os.path.join(self.tmp, "ci-tampered.zip")
+        self._rewrite_zip(bad, tampered, lambda entries: [
+            (name, b"X" * len(payload) if name == "scan/scan.md" else payload)
+            for name, payload in entries])
+        tampered_out = os.path.join(self.tmp, "audit-ci-tampered")
+        code, stdout, _ = run_cli([
+            "audit-bundle", tampered, "--out", tampered_out, "--format", "json"])
+        self.assertEqual(code, 1)
+        tampered_sarif = self._read_json(os.path.join(tampered_out, "audit-bundle.sarif"))
+        results = tampered_sarif["runs"][0]["results"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["ruleId"], "AIGOAT-AUDIT-BUNDLE-INTEGRITY")
+        self.assertEqual(results[0]["ruleIndex"], 0)
+        tampered_root = ET.fromstring(read_text(
+            os.path.join(tampered_out, "audit-bundle.junit.xml")))
+        self.assertEqual((tampered_root.attrib["tests"], tampered_root.attrib["failures"]),
+                         ("1", "1"))
+        self.assertEqual(tampered_root.find("testcase").attrib["name"],
+                         "audit.bundle_integrity")
 
     def test_audit_bundle_policy_and_baseline_pass_then_detect_semantic_tampering(self):
         bundle, ev = self._build_scan_bundle("full", with_policy=True, with_baseline=True)
