@@ -1,5 +1,32 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.14.0 — 2026-12-30
+
+### Added / 新增
+
+- **`audit-bundle BUNDLE [--sha256 HEX] [--out DIR] [--format text|json|md|html] [--force] [--quiet]` 证据包语义审计**：在 `verify-bundle` 密码学完整性校验之后，离线交叉核对证据包内部语义一致性。默认输出目录 `reports/audit-bundle-<UTC>`，固定写出 `audit-bundle.json` / `audit-bundle.md` / 自包含 `audit-bundle.html`；退出码 0 = audit PASS，1 = audit FAIL（完整性或语义失败），2 = 输入/参数错误；非 quiet 模式在 stderr 打印 `audit-bundle: <html path>`，`--quiet` 隐藏路径。`--out` 非空且无 `--force` 退出 2。
+- **7 项语义检查**：
+  - `bundle_integrity`：复用 `verify_bundle`（清单、`SHA256SUMS.txt`、逐文件 size/SHA256，可选 `--sha256` 整包锚定）；失败时直接终止后续检查。
+  - `scan_report`：`scan/scan.json` 存在、合法 JSON、`tool=aigoat-ladder`、`schema_version=1`、非 dry-run、非空 `results` 与 `target.base_url`、`scan.version` 非空；不比较 manifest 版本，兼容旧扫描证据用新版本 CLI 重新打包的跨版本场景。
+  - `scan_summary`：`results` 非空且 key 唯一、`status`/`surface`/`level` 合法；用 `runner.summarize` 重算 `summary` 的 `total`/`counts`/`by_surface`/`by_level` 并与 `scan.json` 完全一致。
+  - `checkpoint`：`scan/checkpoint.json` 的 target 与 scan target 一致，`results` 字典 key 集合与 scan `results` 完全一致。
+  - `report_artifacts`：`scan/scan.md`、`scan/scan.html` 非空；`scan/scan.sarif` 为 SARIF 2.1.0、唯一 run、driver name/version 与 `scan.version` 一致、results 数 == VULNERABLE+ERROR；`scan/scan.junit.xml` 的 tests/failures/errors/skipped 与 summary 一致。
+  - `policy_integrity`：有 policy 块时要求 `inputs/policy.json` 与 `scan/policy/` 5 文件齐全，输入 SHA256 与 `scan.policy.policy_sha256` / `policy.json` 的 `policy_sha256` 一致，`validate_policy(inputs/policy.json)` 归一化结果等于 `policy.json` 的 `policy` 快照，name/passed/verdict/summary/violations 一致，counts 等于 scan summary counts，report.version/target_base_url 与 scan 一致，`policy.sarif` / `policy.junit.xml` 与违规数一致；无 policy 块时包内不得出现策略产物。
+  - `baseline_integrity`：有 gate 块时要求 `scan/regression.json` 与 `inputs/baseline.json` 存在，gate 块与 `regression.json` 完全相等，baseline 输入为有效非 dry-run baseline 或 scan 报告；无 gate 块时包内不得出现 baseline/regression 产物。
+- **`audit.py` 模块 API**：`audit_evidence_bundle` / `audit_exit_code` / `render_audit` / `write_audit`；报告 JSON 含 `audit_format: 1`、`version`、`sha256` / `expected_sha256`、bundle 元数据、`scan` 摘要、`verdict` / `passed`、`summary` 与逐项 `checks`。
+
+### Changed / 变更
+
+- 版本 `1.13.0` → **`1.14.0`**；`cli.py` 引入并注册 `audit-bundle` 子命令，`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 同步更新。
+- 单测 76 → **79 项**：`AuditBundleTests` 3 项——`test_audit_bundle_pass_outputs_pin_and_errors`（无 policy/baseline 的 PASS、输出固定 3 文件、`--format` 与 `--out` 参数与错误路径、旧 `scan.version=1.13.0` / SARIF `1.13.0` 经 1.14 重新打包仍 PASS）、`test_audit_bundle_policy_and_baseline_pass_then_detect_semantic_tampering`（policy + baseline PASS，篡改 summary 后 `scan_summary` 失败）、`test_audit_bundle_independent_failures_for_policy_baseline_checkpoint_and_artifacts`（`inputs/policy.json` SHA 篡改 / `regression.json` 篡改 / checkpoint target 篡改 / SARIF driver 版本篡改分别只触发对应检查失败）。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **79 tests OK**；`python3 scripts/reproduce.py` **17/17**；最终 wheel `aigoat_ladder-1.14.0-py3-none-any.whl`（158,389 bytes，SHA256 `dcdad95e88242f5128056e3e9e71af2cd5aa220cdb6921d778c217208c401ac7`）在干净 Python 3.9.23 与 3.12.11 venv 安装后均为 `aigoat-ladder 1.14.0`、79 tests OK、dry-run `total=90 ... skipped=90`。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.16 + 最终 wheel）：对 6 个真实 v1.13.0 证据包（resume-strict / resume-allowlist-pass / resume-baseline-policy / live-pass / live-fail / resume-overwrite）执行 `audit-bundle <zip> --sha256 <包哈希> --out audits\<name> --format text --force` 全部退出 0、`PASS 7/7`（`scan_report` 显示 `scan_version=1.13.0 bundle_version=1.13.0`）。
+- 负向用例：`wrong-pin`（错误 `--sha256`）与 `raw-tampered`（payload 篡改）仅 `bundle_integrity` 失败（summary 0/1）；3 个语义篡改包 `verify-bundle` 仍为 `ok=true`，`audit-bundle` 分别只触发 `scan_summary`（summary.by_level 篡改，6/7）、`policy_integrity`（`inputs/policy.json` 追加空格，6/7）、`baseline_integrity`（`regression.json` passed 改为 false，6/7）失败，`scan_report` 通过消息均为 `scan_version=1.13.0 bundle_version=1.14.0`；非空 `--out` 无 `--force`、缺失包、非法 `--sha256` 均退出 2，加 `--force` 退出 0。
+- 离线 `verify_evidence.py` **123/123 PASS**（`verify_evidence.json`）；Windows 证据外层包 `evidence.zip`（671,895 bytes，SHA256 `f7e07af760e3c7a04f05f5264be3376b99eae8794633c6f2fb3d68d20a8e2824`，86 payload 文件 / 755,744 bytes）随 v1.14.0 Release 发布为 `aigoat-ladder-v1.14.0-audit-bundle-windows.zip`（伴 `.sha256`）；VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=86`）。
+
 ## aigoat-ladder v1.13.0 — 2026-12-30
 
 ### Added / 新增

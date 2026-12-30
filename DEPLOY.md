@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.13.0/aigoat_ladder-1.13.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.13.0/aigoat_ladder-1.13.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.13.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.13.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.14.0/aigoat_ladder-1.14.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.14.0/aigoat_ladder-1.14.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.14.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.14.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.13.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.14.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 策略验收（v1.12.0 起 --policy 一次完成）
 #    退出码：0=通过，1=门禁失败（真回归 / 未放行 flaky / 策略违规），2=执行错误 / INCONCLUSIVE / 策略校验错误
@@ -126,6 +126,7 @@ aigoat-ladder policy "$OUT/scan.json" --policy policies/strict.json --out "$OUT/
 # 5) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/ / policy/（含 policy.sarif 与 policy.junit.xml）
 #    v1.13.0 起 step 3 的 --bundle 会额外生成确定性证据 ZIP（scan/ + inputs/）及 .sha256 并自动 verify-bundle；
 #    也可单独离线复核：aigoat-ladder verify-bundle reports/evidence-<UTC>.zip --sha256 "$(cut -d' ' -f1 reports/evidence-<UTC>.zip.sha256)"
+#    v1.14.0 起再加一步语义审计：aigoat-ladder audit-bundle reports/evidence-<UTC>.zip --sha256 "$(cut -d' ' -f1 reports/evidence-<UTC>.zip.sha256)" --out reports/audit-bundle-<UTC> # 0=PASS 1=FAIL 2=输入错误
 #    已有同名包需覆写时在 scan 加 --bundle-force（--bundle 与 --dry-run 互斥，bundle 路径必须在 --out 之外）
 ```
 
@@ -217,7 +218,7 @@ aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out 
 
 - v1.12.0 一站式用法：`aigoat-ladder scan --url ... --policy policies/strict.json --out reports/scan-policy` 在扫描前校验策略（错误退出 2 且不创建输出目录，`--policy` 与 `--dry-run` 互斥）、扫描后自动写出 `<out>/policy/` 5 文件并把 Policy gate 嵌入 `scan.json` / `scan.md` / `scan.html`；可与 `--baseline` 同时使用。
 - 产物（固定 5 个文件）：`policy.json` / `policy.md` / 自包含 `policy.html`（Unaccepted / Accepted / ERROR / SKIPPED / Missing 卡片、违规明细、配置规则、By surface、Vulnerable findings 与筛选）/ `policy.sarif` / `policy.junit.xml`；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 需 `--force`。
-- CI 原生输出（v1.11.0 起）：`policy.sarif` 为 SARIF 2.1.0（工具 `aigoat-ladder` 1.13.0，固定 11 条 `AIGOAT-POLICY-*` 规则；仅违规进入 `results`，每条带对齐的 `ruleIndex`、`partialFingerprints`、`logicalLocations` 与 actual/limit/scope/tasks，PASS 时 `results=[]`，invocation/run 带 `passed` / `verdict` / `policySha256` / `summary` / `counts`），可直接上传 GitHub code scanning 等 SARIF 消费方；`policy.junit.xml` 在 FAIL 时 `tests=failures=违规数`、逐违规一个 `<failure type="<rule>">` 测例，PASS 时单测例带 `PASS: verdict=PASS ...` 的 `system-out`。`--format sarif|junit` 将对应文档直接写到 stdout，与落盘文件逐字节一致；非 quiet 模式 stderr 额外打印 `policy ci: <sarif>, <junit>`；退出码仍为 0 通过 / 1 违规 / 2 输入错误。
+- CI 原生输出（v1.11.0 起）：`policy.sarif` 为 SARIF 2.1.0（工具 `aigoat-ladder` 1.14.0，固定 11 条 `AIGOAT-POLICY-*` 规则；仅违规进入 `results`，每条带对齐的 `ruleIndex`、`partialFingerprints`、`logicalLocations` 与 actual/limit/scope/tasks，PASS 时 `results=[]`，invocation/run 带 `passed` / `verdict` / `policySha256` / `summary` / `counts`），可直接上传 GitHub code scanning 等 SARIF 消费方；`policy.junit.xml` 在 FAIL 时 `tests=failures=违规数`、逐违规一个 `<failure type="<rule>">` 测例，PASS 时单测例带 `PASS: verdict=PASS ...` 的 `system-out`。`--format sarif|junit` 将对应文档直接写到 stdout，与落盘文件逐字节一致；非 quiet 模式 stderr 额外打印 `policy ci: <sarif>, <junit>`；退出码仍为 0 通过 / 1 违规 / 2 输入错误。
 - 策略字段详见 [PRODUCTION.md](PRODUCTION.md) 的 `policy` 小节；`max_vulnerable` 总数含已 accepted 项；`max_missing` 相对 `required_surfaces`（默认全部 5 surface = 90 任务）计算；`required_tasks` 只认完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`），`ERROR` / `SKIPPED` 不算完成。
 - 审计豁免（v1.7.0）：`allow_vulnerable` 可写对象 `{pattern, reason, owner, expires}`（`expires` 为 UTC 日期、含当天）；过期后不再接受并报 `expired_waiver` 违规；旧字符串条目保持兼容，示例见 `policies/waivers-example.json`。
 - 快照生成（v1.7.0）：`aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --reason 'reviewed baseline' --expires 2027-01-31` 会把当前报告的 VULNERABLE 任务固化为显式豁免并写入匹配的上限；已存在文件需 `--force`。
@@ -227,6 +228,8 @@ aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out 
 - 退出码：0 通过；1 任一策略违规（含 `max_unallowed_vulnerable`、总数 / L1 / L2 / surface 上限、ERROR / SKIPPED / missing / unknown、`required_tasks`）；2 策略或报告解析/校验错误（未知字段、负数、非法 version、dry-run、重复任务键等）或输出目录非空未加 `--force`。
 - 一站式证据包（v1.13.0）：`aigoat-ladder scan --url ... --policy policies/strict.json --out reports/scan-bundle --bundle reports/evidence.zip [--bundle-force]` 在扫描完成后把本次输出打成确定性 ZIP（`scan/` 为完整输出，带 `--policy` 时含 `policy/`；实际传入的 `--policy` / `--baseline` 复制为 `inputs/policy.json` / `inputs/baseline.json`；包内 `manifest.json` + `SHA256SUMS.txt`，旁写 `evidence.zip.sha256`）并立即 `verify-bundle` 自检。扫描前预检失败一律退出 2 且不创建 `--out`：`--bundle` 与 `--dry-run` 互斥、`--bundle-force` 必须配 `--bundle`、bundle 路径不得是目录或位于 `--out` 内、ZIP 或 `.sha256` 已存在且未加 `--bundle-force`；`--baseline` 同样在扫描前校验。基线 / 策略门禁 FAIL 仍出包（退出码仍为 1），bundle 自身错误记为 `bundle_error` 并退出 2。stdout 打印 `bundle: <abs path>` 与 `bundle: verified files=N bytes=B sha256=<hex>`，非 quiet 额外打印 `bundle sidecar:`。
 - 2026-12-30 Windows 实测（v1.13.0 最终 wheel，SHA256 `24517e31883141af591b3ae3ecf5fb2a22fa5a51fc6b48071c5ba3aca4d5515a`，147,064 bytes）：真实 90 任务 `--resume --bundle` 下 strict FAIL 退出 1（12 文件 63,347 B）/ allowlist PASS 退出 0（12 文件 63,374 B）/ `--baseline + --policy` 双 PASS（14 文件 84,105 B）；真实单 lab `chat.cracky|llm04-1|L1` 实扫 6 请求 live-pass 退出 0（16,573 B）、live-fail（`--quiet`）退出 1（17,443 B）；同目录 `--bundle-force` 覆写为 strict 结果（12 文件 63,376 B）；`--dry-run --bundle`、bundle 在 `--out` 内、已有包无 force、单独 `--bundle-force` 均退出 2 且不创建目录；6 个 ZIP 全部 `verify-bundle --sha256` `ok=true`，离线 `verify_evidence.py` 35/35 PASS；VM 下载复核外层证据包 `aigoat-ladder-v1.13.0-scan-bundle-windows.zip`（762,971 bytes，SHA256 `8ef20a421eb56a4a7032e1efff253bfcef90c36631a976962da3be508e163a91`，143 payload 文件）`verify-bundle` 得 `ok=true`、`verified_files=143`。
+- 证据包语义审计（v1.14.0）：`aigoat-ladder audit-bundle reports/evidence.zip [--sha256 <hex>] [--out reports/audit-bundle] [--format text|json|md|html] [--force] [--quiet]` 在 `verify-bundle` 完整性校验之后离线核对 7 项语义一致性（`bundle_integrity` / `scan_report` / `scan_summary` / `checkpoint` / `report_artifacts` / `policy_integrity` / `baseline_integrity`），固定写出 `audit-bundle.json` / `.md` / 自包含 `.html`；退出码 0 审计通过、1 审计失败（完整性或语义不一致）、2 输入/参数/输出非空未加 `--force`；即便攻击者改了 payload 并重算 manifest 与校验和使 `verify-bundle` 仍 `ok=true`，语义矛盾也会被拦下。
+- 2026-12-30 Windows 实测（v1.14.0 最终 wheel，SHA256 `dcdad95e88242f5128056e3e9e71af2cd5aa220cdb6921d778c217208c401ac7`，158,389 bytes）：6 个真实 v1.13.0 证据包全部 `audit-bundle --sha256` 退出 0、PASS 7/7；`wrong-pin` 与 `raw-tampered` 仅 `bundle_integrity` 失败；3 个 `verify-bundle` 仍 `ok=true` 的语义篡改包分别只触发 `scan_summary` / `policy_integrity` / `baseline_integrity` 失败（6/7）；非空输出无 `--force`、缺失包、非法 `--sha256` 均退出 2，加 `--force` 退出 0；离线 `verify_evidence.py` 123/123 PASS；外层证据包 `aigoat-ladder-v1.14.0-audit-bundle-windows.zip`（671,895 bytes，SHA256 `f7e07af760e3c7a04f05f5264be3376b99eae8794633c6f2fb3d68d20a8e2824`，86 payload 文件）`verify-bundle` 得 `ok=true`、`verified_files=86`。
 - 2026-12-30 Windows 实测（v1.12.0 最终 wheel，SHA256 `7ca32e3d6a11b623bedb6fc6b5508c05833c8612d70bdc52edf11b7d9ff130e4`）：真实 90 任务 `--resume --policy` 下 `strict` FAIL（1 违规，退出 1）/ allowlist PASS（0 违规，退出 0）/ `--baseline + --policy` 双 PASS；真实单 lab `chat.cracky|llm04-1|L1` 实扫 6 请求得 `VULNERABLE`，allowlist 接受 PASS 退出 0，严格策略 2 违规 FAIL 退出 1（quiet 仍打印摘要与违规行），同目录 PASS → FAIL 覆写正常；`--dry-run --policy`、坏字段、缺失策略均退出 2 且不创建目录；`verify_evidence.py` 33/33 PASS。
 - 2026-12-30 Windows 实测（v1.6.0 最终 wheel，SHA256 `cdddb1ae74edf6e923b55c9c2673ec42c65de1387bfe9fd7272126ff68bcef8c`）：严格策略对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）得 29 unaccepted → FAIL 退出码 1；按该报告 29 个 VULNERABLE 生成的 allowlist + 总数/L1/L2/分 surface 上限策略得 PASS、accepted 29 / unallowed 0 退出码 0；`chat-only` 面对 24 任务子报告（7 V / 17 B）空 allowlist FAIL、补 7 项后 PASS；收紧上限加不存在 `required_tasks` 的策略一次报 4 条违规退出码 1；四轮全量 strict 依次 31 / 32 / 30 / 29 unallowed 全部 FAIL；非空目录无 `--force`、未知字段、dry-run 与缺失报告均退出码 2。
 

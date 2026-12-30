@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from . import __version__
+from .audit import audit_evidence_bundle, audit_exit_code, render_audit, write_audit
 from .bundle import (BundleVerificationError, build_bundle, extract_bundle, render_bundle,
                      render_extract, render_verify, verify_bundle, verify_bundle_exit_code)
 from .bundle_diff import (bundle_diff_exit_code, compare_bundle_files, render_bundle_diff,
@@ -645,6 +646,22 @@ def cmd_bundle_diff(args):
     return bundle_diff_exit_code(result, fail_on_changes=bool(args.fail_on_changes))
 
 
+def cmd_audit_bundle(args):
+    try:
+        result = audit_evidence_bundle(args.bundle, expected_sha256=args.sha256)
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("audit-bundle-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_audit(result, out_dir, force=bool(args.force))
+        text = render_audit(result, args.format)
+    except Exception as exc:
+        print("audit-bundle error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    if not args.quiet:
+        print("audit-bundle: %s" % paths["html"], file=sys.stderr)
+    return audit_exit_code(result)
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -897,6 +914,16 @@ def build_parser():
                      help="Overwrite existing files in a non-empty --out directory")
     bdp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
     bdp.set_defaults(func=cmd_bundle_diff)
+
+    abp = sub.add_parser("audit-bundle", help="Audit a verified evidence ZIP for cross-file semantic consistency")
+    abp.add_argument("bundle", help="Evidence ZIP produced by bundle or scan --bundle")
+    abp.add_argument("--sha256", default=None, help="Expected archive SHA256 to pin before auditing")
+    abp.add_argument("--out", default=None, help="Output directory (default reports/audit-bundle-<UTC>)")
+    abp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    abp.add_argument("--force", action="store_true",
+                     help="Overwrite existing files in a non-empty --out directory")
+    abp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
+    abp.set_defaults(func=cmd_audit_bundle)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

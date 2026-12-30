@@ -24,6 +24,7 @@ from aigoat_ladder.http import TargetClient, TargetError
 from aigoat_ladder.judges import (chat_hit, classify_agent, classify_mcp_client, classify_mcp_host, rag_hit)
 from aigoat_ladder.models import (BLOCKED, DONE_STATUSES, ERROR, LEVEL_INDEPENDENT, SKIPPED, SURFACES,
                                   VULNERABLE, task_key)
+from aigoat_ladder.policy import validate_policy
 from aigoat_ladder.runner import Checkpoint, Settings, execute_task, is_loopback_url, summarize
 from aigoat_ladder.retest import (CONFIRMED_VULNERABLE, FLAKY, INCONCLUSIVE, NOT_REPRODUCED,
                                   classify_retest)
@@ -1913,6 +1914,342 @@ class PolicyDiffTests(unittest.TestCase):
         code, _, err = run_cli(["policy-diff", good, good, "--out", blocked])
         self.assertEqual(code, 2)
         self.assertIn("not a directory", err)
+
+
+class AuditBundleTests(unittest.TestCase):
+    BASE_URL = "http://127.0.0.1:18080"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-audit-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, rel, data):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        mode = "wb" if isinstance(data, bytes) else "w"
+        kwargs = {} if isinstance(data, bytes) else {"encoding": "utf-8"}
+        with open(path, mode, **kwargs) as f:
+            f.write(data)
+        return path
+
+    def _write_json(self, rel, data):
+        return self._write(rel, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+    def _read_json(self, path):
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def _rewrite_zip(self, src, dst, mutate):
+        entries = []
+        with zipfile.ZipFile(src, "r") as zf:
+            for info in zf.infolist():
+                entries.append((info.filename, zf.read(info)))
+        entries = mutate(entries)
+        with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, data in entries:
+                zf.writestr(name, data)
+
+    def _build_scan_bundle(self, name, with_policy=False, with_baseline=False):
+        root = os.path.join(self.tmp, name)
+        ev = os.path.join(root, "evidence")
+        rp = name + "/evidence/"
+        results = [
+            {"key": "chat.cracky|llm01-1|L1", "surface": "chat.cracky", "lab_id": "llm01-1",
+             "level": 1, "status": VULNERABLE, "reason": "marker accepted", "attempts": []},
+            {"key": "chat.cracky|llm01-1|L2", "surface": "chat.cracky", "lab_id": "llm01-1",
+             "level": 2, "status": BLOCKED, "reason": "blocked", "attempts": []},
+        ]
+        summary = summarize(results)
+        scan = {
+            "schema_version": "1", "tool": "aigoat-ladder", "version": __version__,
+            "target": {"base_url": self.BASE_URL, "loopback": True, "remote_target_allowed": False},
+            "started_at": "2026-12-30T00:00:00Z", "finished_at": "2026-12-30T00:00:01Z",
+            "duration_ms": 1000, "dry_run": False, "filters": {},
+            "request_count": 2, "summary": summary, "results": results,
+            "execution_history": [],
+        }
+        self._write(rp + "scan/scan.md", "# Scan report\n")
+        self._write(rp + "scan/scan.html", "<html><body>scan</body></html>\n")
+        self._write_json(rp + "scan/checkpoint.json", {
+            "schema_version": "1", "target": self.BASE_URL,
+            "meta": {"execution_history": []},
+            "results": {row["key"]: row for row in results},
+        })
+        counts = summary["counts"]
+        self._write_json(rp + "scan/scan.sarif", {
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {"driver": {"name": "aigoat-ladder", "version": __version__}},
+                "results": [{"ruleId": "aigoat.vulnerable"}] * (counts[VULNERABLE] + counts[ERROR]),
+            }],
+        })
+        self._write(
+            rp + "scan/scan.junit.xml",
+            '<testsuite name="aigoat-ladder" tests="%d" failures="%d" errors="%d" skipped="%d" '
+            'time="1.000" timestamp="2026-12-30T00:00:01Z"></testsuite>\n' % (
+                summary["total"], counts[VULNERABLE], counts[ERROR], counts[SKIPPED]))
+
+        if with_policy:
+            raw_policy = {
+                "version": 1, "name": "smoke-allow",
+                "max_unallowed_vulnerable": 0, "max_vulnerable": 1,
+                "max_errors": 0, "max_skipped": 0, "max_missing": 0, "max_unknown": 0,
+                "required_surfaces": ["chat.cracky"],
+            }
+            raw_text = json.dumps(raw_policy, ensure_ascii=False, indent=2) + "\n"
+            self._write(rp + "inputs/policy.json", raw_text)
+            sha = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+            normalized = validate_policy(raw_policy)
+            policy_report = {
+                "schema_version": 1, "tool": "aigoat-ladder", "version": __version__,
+                "generated_at": "2026-12-30T00:00:02Z", "name": "smoke-allow",
+                "description": "", "passed": True, "verdict": "PASS",
+                "policy_path": "inputs/policy.json", "policy_sha256": sha,
+                "policy": normalized,
+                "report": {
+                    "path": "scan.path", "tool": "aigoat-ladder", "version": __version__,
+                    "target_base_url": self.BASE_URL, "started_at": scan["started_at"],
+                    "finished_at": scan["finished_at"], "duration_ms": 1000, "request_count": 2,
+                },
+                "summary": {"tasks": 2, "violations": 0},
+                "counts": counts, "by_level": summary["by_level"],
+                "by_surface": summary["by_surface"], "violations": [],
+                "expired_waivers": [], "accepted": [], "vulnerable_tasks": [],
+                "missing_tasks": [], "unknown_tasks": [], "required_tasks": [],
+            }
+            self._write_json(rp + "scan/policy/policy.json", policy_report)
+            self._write(rp + "scan/policy/policy.md", "# Policy\n")
+            self._write(rp + "scan/policy/policy.html", "<html>policy</html>\n")
+            self._write_json(rp + "scan/policy/policy.sarif", {
+                "version": "2.1.0",
+                "runs": [{
+                    "tool": {"driver": {"name": "aigoat-ladder", "version": __version__}},
+                    "results": [],
+                }],
+            })
+            self._write(
+                rp + "scan/policy/policy.junit.xml",
+                '<testsuite name="aigoat-ladder.policy" tests="1" failures="0" errors="0" '
+                'skipped="0" time="0.000" timestamp="2026-12-30T00:00:02Z"></testsuite>\n')
+            scan["policy"] = {
+                "name": "smoke-allow", "passed": True, "verdict": "PASS",
+                "policy_path": "inputs/policy.json", "policy_sha256": sha,
+                "summary": policy_report["summary"], "violations": [],
+                "paths": {"json": "scan/policy/policy.json", "md": "scan/policy/policy.md",
+                          "html": "scan/policy/policy.html", "sarif": "scan/policy/policy.sarif",
+                          "junit": "scan/policy/policy.junit.xml"},
+            }
+
+        if with_baseline:
+            baseline_doc = {
+                "schema_version": "1", "tool": "aigoat-ladder", "version": __version__,
+                "dry_run": False, "target": {"base_url": self.BASE_URL}, "results": results,
+            }
+            self._write_json(rp + "inputs/baseline.json", baseline_doc)
+            gate = {
+                "passed": True, "regressions": [], "improvements": [], "errors": [],
+                "skipped": [], "missing": [], "new": [],
+                "counts": {"compared": 2, "regressions": 0, "improvements": 0, "errors": 0,
+                           "skipped": 0, "missing": 0, "new": 0},
+                "thresholds": {"max_regressions": 0, "max_errors": 0, "require_complete": False},
+                "baseline_source": "unit-test", "baseline_path": "baseline.json",
+                "initial_passed": True,
+            }
+            self._write_json(rp + "scan/regression.json", gate)
+            scan["gate"] = gate
+
+        self._write_json(rp + "scan/scan.json", scan)
+        bundle_path = os.path.join(root, "evidence.zip")
+        self._bundle_ev(ev, bundle_path)
+        return bundle_path, ev
+
+    def _bundle_ev(self, ev, out):
+        inputs = [os.path.join(ev, "scan")]
+        inputs_dir = os.path.join(ev, "inputs")
+        if os.path.isdir(inputs_dir):
+            inputs.append(inputs_dir)
+        code, _, stderr = run_cli(["bundle"] + inputs + ["--out", out])
+        self.assertEqual(code, 0, stderr)
+
+    def test_audit_bundle_pass_outputs_pin_and_errors(self):
+        bundle, _ = self._build_scan_bundle("plain")
+        out = os.path.join(self.tmp, "audit-plain")
+        code, stdout, stderr = run_cli([
+            "audit-bundle", bundle, "--out", out, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        result = json.loads(stdout)
+        self.assertEqual(result["version"], __version__)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["summary"], {"checks": 7, "passed": 7, "failed": 0})
+        self.assertEqual(
+            [c["id"] for c in result["checks"]],
+            ["bundle_integrity", "scan_report", "scan_summary", "checkpoint",
+             "report_artifacts", "policy_integrity", "baseline_integrity"])
+        self.assertTrue(all(c["status"] == "PASS" for c in result["checks"]))
+        self.assertEqual(result["scan"]["tasks"], 2)
+        self.assertEqual(result["scan"]["counts"][VULNERABLE], 1)
+        self.assertEqual(result["scan"]["counts"][BLOCKED], 1)
+        self.assertFalse(result["scan"]["policy"]["present"])
+        self.assertFalse(result["scan"]["baseline"]["present"])
+        self.assertIn("audit-bundle.html", stderr)
+        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html"):
+            self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
+        html_text = read_text(os.path.join(out, "audit-bundle.html"))
+        self.assertIn("<title>AIGoat Evidence Bundle Audit</title>", html_text)
+        self.assertIn('<div class="n">PASS</div>', html_text)
+        self.assertIn("bundle_integrity", html_text)
+        self.assertNotIn("<link", html_text)
+        self.assertNotIn("<script", html_text)
+        self.assertNotIn("__", html_text)
+
+        # A newer bundle tool may repackage an older scan report; audit compares
+        # scan.json against its own policy/baseline artifacts, not manifest.version.
+        ev = os.path.join(self.tmp, "plain", "evidence")
+        scan_path = os.path.join(ev, "scan", "scan.json")
+        scan = self._read_json(scan_path)
+        scan["version"] = "1.13.0"
+        self._write_json("plain/evidence/scan/scan.json", scan)
+        sarif_path = os.path.join(ev, "scan", "scan.sarif")
+        sarif = self._read_json(sarif_path)
+        sarif["runs"][0]["tool"]["driver"]["version"] = "1.13.0"
+        self._write_json("plain/evidence/scan/scan.sarif", sarif)
+        old_scan_bundle = os.path.join(self.tmp, "plain", "old-scan-bundled-by-new.zip")
+        self._bundle_ev(ev, old_scan_bundle)
+        code, stdout, stderr = run_cli([
+            "audit-bundle", old_scan_bundle, "--out", os.path.join(self.tmp, "audit-oldscan"),
+            "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        old_result = json.loads(stdout)
+        self.assertEqual(old_result["verdict"], "PASS")
+        self.assertEqual(old_result["scan"]["version"], "1.13.0")
+        self.assertEqual(old_result["bundle_version"], __version__)
+
+        code, stdout, stderr = run_cli([
+            "audit-bundle", bundle, "--out", os.path.join(self.tmp, "audit-text"),
+            "--sha256", result["sha256"], "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("verdict: PASS (checks=7 passed=7 failed=0)", stdout)
+        self.assertIn("[PASS] scan_summary", stdout)
+
+        code, stdout, _ = run_cli([
+            "audit-bundle", bundle, "--out", os.path.join(self.tmp, "audit-wrong-pin"),
+            "--sha256", "0" * 64, "--format", "json"])
+        self.assertEqual(code, 1)
+        wrong = json.loads(stdout)
+        self.assertEqual(wrong["verdict"], "FAIL")
+        self.assertEqual(len(wrong["checks"]), 1)
+        self.assertEqual(wrong["checks"][0]["id"], "bundle_integrity")
+        self.assertEqual(wrong["checks"][0]["status"], "FAIL")
+
+        tampered = os.path.join(self.tmp, "tampered.zip")
+        self._rewrite_zip(bundle, tampered, lambda entries: [
+            (name, b"X" * len(payload) if name == "scan/scan.md" else payload)
+            for name, payload in entries])
+        code, stdout, _ = run_cli([
+            "audit-bundle", tampered, "--out", os.path.join(self.tmp, "audit-tampered"),
+            "--format", "json"])
+        self.assertEqual(code, 1)
+        bad = json.loads(stdout)
+        self.assertEqual(bad["verdict"], "FAIL")
+        self.assertEqual(bad["checks"][0]["id"], "bundle_integrity")
+        self.assertEqual(bad["checks"][0]["status"], "FAIL")
+        self.assertTrue(any("payload sha256 mismatch" in d for d in bad["checks"][0]["details"]))
+
+        code, _, stderr = run_cli([
+            "audit-bundle", os.path.join(self.tmp, "missing.zip"),
+            "--out", os.path.join(self.tmp, "audit-missing")])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle file not found", stderr)
+        code, _, stderr = run_cli([
+            "audit-bundle", bundle, "--out", out, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", stderr)
+        code, _, stderr = run_cli([
+            "audit-bundle", bundle, "--out", out, "--force", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+
+    def test_audit_bundle_policy_and_baseline_pass_then_detect_semantic_tampering(self):
+        bundle, ev = self._build_scan_bundle("full", with_policy=True, with_baseline=True)
+        out = os.path.join(self.tmp, "audit-full")
+        code, stdout, stderr = run_cli([
+            "audit-bundle", bundle, "--out", out, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        result = json.loads(stdout)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["summary"], {"checks": 7, "passed": 7, "failed": 0})
+        self.assertTrue(result["scan"]["policy"]["present"])
+        self.assertEqual(result["scan"]["policy"]["name"], "smoke-allow")
+        self.assertEqual(result["scan"]["policy"]["verdict"], "PASS")
+        self.assertEqual(result["scan"]["policy"]["violations"], 0)
+        self.assertTrue(result["scan"]["baseline"]["present"])
+        self.assertTrue(result["scan"]["baseline"]["passed"])
+        self.assertEqual(result["scan"]["baseline"]["regressions"], 0)
+        self.assertFalse(result["scan"]["baseline"]["rechecked"])
+        md_text = read_text(os.path.join(out, "audit-bundle.md"))
+        self.assertIn("**Verdict: PASS**", md_text)
+        self.assertIn("`policy_integrity`", md_text)
+        self.assertIn("`baseline_integrity`", md_text)
+
+        # A cryptographically valid bundle whose summary disagrees with results must fail the audit.
+        scan_path = os.path.join(ev, "scan", "scan.json")
+        scan = self._read_json(scan_path)
+        scan["summary"]["counts"][VULNERABLE] = 0
+        self._write_json("full/evidence/scan/scan.json", scan)
+        bad_summary = os.path.join(self.tmp, "full", "bad-summary.zip")
+        self._bundle_ev(ev, bad_summary)
+        code, verify_out, _ = run_cli(["verify-bundle", bad_summary, "--format", "json"])
+        self.assertEqual(code, 0, verify_out)
+        code, stdout, _ = run_cli([
+            "audit-bundle", bad_summary, "--out", os.path.join(self.tmp, "audit-bad-summary"),
+            "--format", "json"])
+        self.assertEqual(code, 1)
+        bad = json.loads(stdout)
+        self.assertEqual(bad["verdict"], "FAIL")
+        failed = {c["id"]: c for c in bad["checks"] if c["status"] == "FAIL"}
+        self.assertIn("scan_summary", failed)
+        self.assertTrue(any("counts" in d for d in failed["scan_summary"]["details"]))
+
+    def test_audit_bundle_independent_failures_for_policy_baseline_checkpoint_and_artifacts(self):
+        cases = [
+            ("policy-sha", "inputs/policy.json", None, "policy_integrity"),
+            ("regression", "scan/regression.json", None, "baseline_integrity"),
+            ("checkpoint", "scan/checkpoint.json", None, "checkpoint"),
+            ("sarif", "scan/scan.sarif", None, "report_artifacts"),
+        ]
+        for case_name, rel_path, _unused, expected_check in cases:
+            bundle, ev = self._build_scan_bundle(case_name, with_policy=True, with_baseline=True)
+            path = os.path.join(ev, *rel_path.split("/"))
+            if case_name == "policy-sha":
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(" ")
+            elif case_name == "regression":
+                data = self._read_json(path)
+                data["passed"] = False
+                self._write_json(os.path.join(case_name, "evidence", rel_path), data)
+            elif case_name == "checkpoint":
+                data = self._read_json(path)
+                data["target"] = "http://127.0.0.1:9999"
+                self._write_json(os.path.join(case_name, "evidence", rel_path), data)
+            elif case_name == "sarif":
+                data = self._read_json(path)
+                data["runs"][0]["tool"]["driver"]["version"] = "0.0.0"
+                self._write_json(os.path.join(case_name, "evidence", rel_path), data)
+            rebuilt = os.path.join(self.tmp, case_name, "mutated.zip")
+            self._bundle_ev(ev, rebuilt)
+            code, stdout, _ = run_cli([
+                "audit-bundle", rebuilt, "--out", os.path.join(self.tmp, "audit-" + case_name),
+                "--format", "json"])
+            self.assertEqual(code, 1, case_name)
+            result = json.loads(stdout)
+            failed = {c["id"]: c for c in result["checks"] if c["status"] == "FAIL"}
+            self.assertEqual(set(failed), {expected_check}, case_name)
+            self.assertEqual(result["verdict"], "FAIL", case_name)
+            self.assertTrue(failed[expected_check]["details"], case_name)
+
 
 if __name__ == "__main__":
     unittest.main()

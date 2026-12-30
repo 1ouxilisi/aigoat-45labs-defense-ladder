@@ -270,16 +270,26 @@
 - **Windows 实机**：真实 90 任务 `--resume --bundle`：`resume-strict` FAIL 1 违规退出 1 仍出包（12 文件 63,347 B）、`resume-allowlist-pass` PASS 退出 0（12 文件 63,374 B）、`resume-baseline-policy` `gate: PASS` + `policy: PASS`（14 文件 84,105 B，含 `scan/regression.json` 与 `inputs/baseline.json`）；真实单 lab `chat.cracky|llm04-1|L1` 实扫 6 请求：`live-pass` PASS 退出 0（16,573 B）、`live-fail` strict + `--quiet` 2 违规 FAIL 退出 1 仍出包（17,443 B）；`resume-overwrite` 先 PASS 再 strict `--bundle-force` 退出 1 覆写（12 文件 63,376 B）。`--dry-run --bundle`、bundle 在 `--out` 内、已有包无 force、单独 `--bundle-force` 均退出 2 且不创建目录/ZIP；6 个 ZIP 均通过 `verify-bundle --sha256`（`ok=true`、4 项 checks 全 true、`errors=[]`），`scan/scan.json` 均为 `version=1.13.0`；离线 `verify_evidence.py` **35/35 PASS**。
 - **证据**：`aigoat-ladder-v1.13.0-scan-bundle-windows.zip`（`762971` bytes，SHA256 `8ef20a421eb56a4a7032e1efff253bfcef90c36631a976962da3be508e163a91`，143 payload 文件 / 2,657,480 bytes / 145 archive entries）随 v1.13.0 Release 发布；VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=143`）。
 
+### 3.23 生产工具 aigoat-ladder v1.14.0 — `audit-bundle` 证据包语义审计（2026-12-30）
+
+- **问题**：v1.13.0 的 `verify-bundle` 只证明证据包「字节未被改」且清单/哈希自洽；若有人改了 `scan.json` 的 summary、`inputs/policy.json` 或 `regression.json` 后重新生成 manifest 与 `SHA256SUMS.txt`，`verify-bundle` 仍会 `ok=true`，但报告、策略、基线、SARIF/JUnit 之间已经互相矛盾。
+- **新增 `audit-bundle`**：`aigoat-ladder audit-bundle BUNDLE [--sha256 HEX] [--out DIR] [--format text|json|md|html] [--force] [--quiet]`，在 `verify-bundle` 密码学完整性校验之后离线交叉核对 7 项语义一致性：`bundle_integrity`（整包/清单/逐文件哈希，失败即停止后续检查）、`scan_report`（`scan/scan.json` 结构、`tool=aigoat-ladder`、`schema_version=1`、非 dry-run、非空 results/target、`scan.version` 非空；不比较 manifest 版本，兼容旧扫描证据用新版本重新打包）、`scan_summary`（重算 total/counts/by_surface/by_level 与 scan.json 一致）、`checkpoint`（target 与任务键集合一致）、`report_artifacts`（MD/HTML 非空、SARIF 2.1.0 唯一 run 且 driver 版本与 scan.version 一致、results==VULNERABLE+ERROR、JUnit tests/failures/errors/skipped 与 summary 一致）、`policy_integrity`（有无 policy 产物与 policy 块对应、输入 SHA256、归一化策略快照、name/passed/verdict/summary/violations、counts、report 元数据、SARIF/JUnit 违规数一致）、`baseline_integrity`（gate 块与 `regression.json` 逐字段相等、baseline 输入有效非 dry-run、无 gate 时不得出现基线产物）。
+- **产物与退出码**：默认 `reports/audit-bundle-<UTC>`，固定写出 `audit-bundle.json` / `audit-bundle.md` / 自包含 `audit-bundle.html`；退出码 0 = audit PASS，1 = audit FAIL（完整性或语义失败），2 = 输入/参数/非空输出未加 `--force`；非 quiet 模式 stderr 打印 `audit-bundle: <html path>`。
+- **工程**：新增 `src/aigoat_ladder/audit.py`（`audit_evidence_bundle` / `audit_exit_code` / `render_audit` / `write_audit`），`cli.py` 注册 `audit-bundle`；单测新增 `AuditBundleTests` 3 项（无 policy/baseline PASS 与输出/参数/错误路径、policy+baseline PASS 与 summary 篡改、policy SHA / regression / checkpoint target / SARIF driver 版本四类独立失败），单测 76 → **79 项**；`pyproject.toml` / `__init__.py` 升至 **1.14.0**。初版曾要求 `scan.version == manifest.version`，导致 Windows 上旧 v1.13.0 扫描证据用 v1.14.0 重新打包时误报 `scan_report`；已改为只要求 `scan.version` 非空并补跨版本回归测试（`scan.version=1.13.0`、SARIF driver `1.13.0`、bundle manifest `1.14.0` 仍 PASS）。
+- **VM 验证**：最终 wheel `aigoat_ladder-1.14.0-py3-none-any.whl`（158,389 bytes，SHA256 `dcdad95e88242f5128056e3e9e71af2cd5aa220cdb6921d778c217208c401ac7`）在干净 Python 3.9.23 与 3.12.11 venv 安装后均为 `aigoat-ladder 1.14.0`、**79 tests OK**、dry-run `total=90 ... skipped=90`；`reproduce.py` 17/17。
+- **Windows 实机**：6 个真实 v1.13.0 证据包（`resume-strict` / `resume-allowlist-pass` / `resume-baseline-policy` / `live-pass` / `live-fail` / `resume-overwrite`）`audit-bundle --sha256` 全部退出 0、PASS 7/7（`resume-baseline-policy` 同时通过 policy 与 baseline 检查，`scan_report` 显示 `scan_version=1.13.0 bundle_version=1.13.0`）。负向：`wrong-pin`（全 0 `--sha256`）与 `raw-tampered`（`scan.md` manifest 1206 vs actual 20）仅 `bundle_integrity` 失败（0/1）；`semantic-summary`（`summary.by_level.L1.total` 1→2）、`semantic-policy`（`inputs/policy.json` 追加空格）、`semantic-baseline`（`regression.json` `passed` 改 false）三个语义篡改包均通过 `verify-bundle`（`ok=true`，12/12 或 14/14 文件），`audit-bundle` 退出 1、6/7，分别只触发 `scan_summary` / `policy_integrity` / `baseline_integrity` 失败，且 `scan_report` 通过消息为 `scan_version=1.13.0 bundle_version=1.14.0`。非空 `--out` 无 `--force`、缺失包、非法 `--sha256` 均退出 2，加 `--force` 退出 0；离线 `verify_evidence.py` **123/123 PASS**。
+- **证据**：外层证据包 `evidence.zip`（`671895` bytes，SHA256 `f7e07af760e3c7a04f05f5264be3376b99eae8794633c6f2fb3d68d20a8e2824`，86 payload 文件 / 755,744 bytes）随 v1.14.0 Release 发布为 `aigoat-ladder-v1.14.0-audit-bundle-windows.zip`；VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=86`），解包重跑 `verify_evidence.py` 仍 123/123。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.13.0**：`pip install aigoat_ladder-1.13.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff / bundle / verify-bundle / extract-bundle / bundle-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略、两份策略的策略漂移审计与放宽门禁、确定性证据包与离线完整性校验、验证后原子安全解包与两个证据包的离线对比，以及 `policy` 门禁的 SARIF 2.1.0 / JUnit XML 原生 CI 输出与 `--format sarif|junit`，并自 v1.12.0 起支持 `scan --policy` 一站式扫描 + 验收门禁（`<out>/policy/` 五文件与 `scan.json/md/html` Policy gate，可与 `--baseline` 同用），并自 v1.13.0 起支持 `scan --bundle` 一站式证据包（`scan/` + 可选 `inputs/`，生成后立即 `verify-bundle` 自检，`--bundle-force` 覆写）（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.14.0**：`pip install aigoat_ladder-1.14.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff / bundle / verify-bundle / audit-bundle / extract-bundle / bundle-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略、两份策略的策略漂移审计与放宽门禁、确定性证据包与离线完整性校验、验证后原子安全解包与两个证据包的离线对比，以及 `policy` 门禁的 SARIF 2.1.0 / JUnit XML 原生 CI 输出与 `--format sarif|junit`，并自 v1.12.0 起支持 `scan --policy` 一站式扫描 + 验收门禁（`<out>/policy/` 五文件与 `scan.json/md/html` Policy gate，可与 `--baseline` 同用），并自 v1.13.0 起支持 `scan --bundle` 一站式证据包（`scan/` + 可选 `inputs/`，生成后立即 `verify-bundle` 自检，`--bundle-force` 覆写），并自 v1.14.0 起支持 `audit-bundle` 证据包语义审计（7 项跨文件检查、固定 JSON/Markdown/自包含 HTML，退出码 0/1/2）（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 76 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 79 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -301,7 +311,7 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.13.0-py3-none-any.whl
+# pip install aigoat_ladder-1.14.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder scan --url http://127.0.0.1:18080 --policy policies/strict.json --out reports/gated-policy
@@ -317,11 +327,12 @@ python3 scripts/reproduce.py
 # aigoat-ladder policy-diff policies/old.json policies/new.json --out reports/policy-drift --fail-on-looser
 # aigoat-ladder bundle policies/ reports/latest/ --out reports/evidence.zip
 # aigoat-ladder verify-bundle reports/evidence.zip --sha256 <expected-sha256>
+# aigoat-ladder audit-bundle reports/evidence.zip --sha256 <expected-sha256> --out reports/audit-bundle
 # aigoat-ladder extract-bundle reports/evidence.zip --out reports/evidence --sha256 <expected-sha256>
 # aigoat-ladder bundle-diff reports/old-evidence.zip reports/new-evidence.zip --out reports/bundle-diff --fail-on-changes
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.13.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.14.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1
