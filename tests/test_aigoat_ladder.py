@@ -2398,6 +2398,291 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("symlinks are not supported", err)
 
+        # A file path and a directory prefix may not collide after extraction.
+        self._write("conflict/a/data", "file\n")
+        self._write("conflict/b/data/child.txt", "child\n")
+        code, _, err = run_cli(["bundle", os.path.join(self.tmp, "conflict/a/data"),
+                                os.path.join(self.tmp, "conflict/b/data"),
+                                "--out", os.path.join(self.tmp, "x8.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle path conflicts with directory", err)
+
+    def test_extract_bundle_verifies_then_extracts_payload_and_metadata(self):
+        out, data, evidence, policy = self._make_bundle("extract-source.zip")
+        out_dir = os.path.join(self.tmp, "extracted")
+        code, stdout, stderr = run_cli([
+            "extract-bundle", out, "--out", out_dir,
+            "--sha256", data["sha256"], "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        result = json.loads(stdout)
+        self.assertEqual(result["version"], __version__)
+        self.assertEqual(result["bundle"], os.path.abspath(out))
+        self.assertEqual(result["sha256"], data["sha256"])
+        self.assertEqual(result["expected_sha256"], data["sha256"])
+        self.assertEqual(result["output_dir"], os.path.abspath(out_dir))
+        self.assertEqual(result["file_count"], 4)
+        self.assertEqual(result["total_bytes"], data["total_bytes"])
+        self.assertEqual(result["metadata_files"], ["manifest.json", "SHA256SUMS.txt"])
+        self.assertEqual(result["entries"], data["entries"])
+        self.assertEqual(read_text(os.path.join(out_dir, "evidence/notes.txt")),
+                         "checked 2026-12-30\n")
+        self.assertEqual(read_text(os.path.join(out_dir, "policy.json")),
+                         '{"name": "strict", "allow_vulnerable": []}\n')
+        self.assertEqual(read_text(os.path.join(out_dir, "evidence/证据.md")), "自包含证据\n")
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "manifest.json")))
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "SHA256SUMS.txt")))
+        with zipfile.ZipFile(out, "r") as zf:
+            self.assertEqual(read_text(os.path.join(out_dir, "manifest.json")),
+                             zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(read_text(os.path.join(out_dir, "SHA256SUMS.txt")),
+                             zf.read("SHA256SUMS.txt").decode("utf-8"))
+        leftovers = [n for n in os.listdir(self.tmp) if n.startswith(".extract-")]
+        self.assertEqual(leftovers, [])
+
+        # Text output, an empty existing output directory, overwrite protection, and --force.
+        out_text = os.path.join(self.tmp, "extracted-text")
+        code, stdout, stderr = run_cli(["extract-bundle", out, "--out", out_text])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("result: OK", stdout)
+        self.assertIn("output: %s" % os.path.abspath(out_text), stdout)
+        self.assertIn("metadata=manifest.json, SHA256SUMS.txt", stdout)
+        empty = os.path.join(self.tmp, "empty-out")
+        os.makedirs(empty)
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", empty])
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(os.path.isfile(os.path.join(empty, "policy.json")))
+
+        occupied = os.path.join(self.tmp, "occupied")
+        os.makedirs(occupied)
+        self._write("occupied/old.txt", "old\n")
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", occupied])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", stderr)
+        self.assertTrue(os.path.isfile(os.path.join(occupied, "old.txt")))
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", occupied, "--force"])
+        self.assertEqual(code, 0, stderr)
+        self.assertFalse(os.path.exists(os.path.join(occupied, "old.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(occupied, "policy.json")))
+
+        file_target = self._write("not-a-dir.txt", "x\n")
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", file_target])
+        self.assertEqual(code, 2)
+        self.assertIn("not a directory", stderr)
+        code, _, stderr = run_cli(["extract-bundle", os.path.join(self.tmp, "missing.zip"),
+                                   "--out", os.path.join(self.tmp, "missing-out")])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle file not found", stderr)
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", os.path.join(self.tmp, "badsha"),
+                                   "--sha256", "abc"])
+        self.assertEqual(code, 2)
+        self.assertIn("--sha256 must be", stderr)
+
+    def test_extract_bundle_rejects_tampered_or_unpinned_bundle_without_writing(self):
+        out, data, _, _ = self._make_bundle("extract-tamper.zip")
+
+        def replace_same_size(entries):
+            return [(name, b"X" * len(payload) if name == "evidence/notes.txt" else payload)
+                    for name, payload in entries]
+
+        tampered = os.path.join(self.tmp, "extract-tampered.zip")
+        self._rewrite_zip(out, tampered, replace_same_size)
+        target = os.path.join(self.tmp, "tamper-out")
+        code, stdout, stderr = run_cli(["extract-bundle", tampered, "--out", target])
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("payload sha256 mismatch: evidence/notes.txt", stderr)
+        self.assertFalse(os.path.exists(target))
+        self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith(".extract-")], [])
+
+        pinned = os.path.join(self.tmp, "pinned-out")
+        code, _, stderr = run_cli(["extract-bundle", out, "--out", pinned, "--sha256", "0" * 64])
+        self.assertEqual(code, 1)
+        self.assertIn("archive sha256 mismatch", stderr)
+        self.assertFalse(os.path.exists(pinned))
+
+        traversal = os.path.join(self.tmp, "extract-traversal.zip")
+        with zipfile.ZipFile(traversal, "w") as zf:
+            zf.writestr("../escape.txt", b"x")
+        escape_target = os.path.join(self.tmp, "escape-out")
+        code, _, stderr = run_cli(["extract-bundle", traversal, "--out", escape_target])
+        self.assertEqual(code, 1)
+        self.assertIn("unsafe bundle path: ../escape.txt", stderr)
+        self.assertFalse(os.path.exists(escape_target))
+
+    def test_bundle_diff_identical_changed_gate_and_outputs(self):
+        old, old_data, _, _ = self._make_bundle("old.zip")
+        same_dir = os.path.join(self.tmp, "diff-same")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, old, "--out", same_dir, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        same = json.loads(stdout)
+        self.assertEqual(same["version"], __version__)
+        self.assertEqual(same["summary"]["verdict"], "IDENTICAL")
+        self.assertTrue(same["summary"]["identical"])
+        self.assertTrue(same["summary"]["entries_identical"])
+        self.assertTrue(same["summary"]["archive_identical"])
+        self.assertEqual(same["summary"]["added"], 0)
+        self.assertEqual(same["summary"]["removed"], 0)
+        self.assertEqual(same["summary"]["changed"], 0)
+        self.assertEqual(same["summary"]["unchanged_files"], 4)
+        self.assertEqual(same["summary"]["file_count_delta"], 0)
+        self.assertEqual(same["summary"]["total_bytes_delta"], 0)
+        self.assertEqual(same["added"], [])
+        self.assertEqual(same["removed"], [])
+        self.assertEqual(same["changed"], [])
+        self.assertEqual(same["left"]["sha256"], old_data["sha256"])
+        self.assertEqual(same["right"]["sha256"], old_data["sha256"])
+        for name in ("bundle-diff.json", "bundle-diff.md", "bundle-diff.html"):
+            self.assertTrue(os.path.isfile(os.path.join(same_dir, name)), name)
+        same_html = read_text(os.path.join(same_dir, "bundle-diff.html"))
+        self.assertIn("<title>AIGoat Evidence Bundle Diff</title>", same_html)
+        self.assertIn('<div class="n">IDENTICAL</div>', same_html)
+        self.assertIn('id="file-rows"', same_html)
+        self.assertIn('id="f-action"', same_html)
+        self.assertNotIn("<link", same_html)
+        self.assertNotIn("<script src", same_html)
+        self.assertNotIn("__", same_html)
+        code, _, stderr = run_cli([
+            "bundle-diff", old, old, "--out", os.path.join(self.tmp, "diff-same-gate"),
+            "--fail-on-changes", "--quiet"])
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+
+        # Build a second bundle with one file changed, one removed and one added.
+        self._write("evidence/notes.txt", "checked 2026-12-31 with more detail\n")
+        os.remove(os.path.join(self.tmp, "evidence/sub/scan.json"))
+        self._write("evidence/new.txt", "new evidence\n")
+        new = os.path.join(self.tmp, "new.zip")
+        code, new_stdout, stderr = run_cli(["bundle", os.path.join(self.tmp, "evidence"),
+                                            os.path.join(self.tmp, "policy.json"),
+                                            "--out", new, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        new_data = json.loads(new_stdout)
+        changed_dir = os.path.join(self.tmp, "diff-changed")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, new, "--left-label", "before", "--right-label", "after",
+            "--out", changed_dir, "--format", "md"])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("**Verdict: CHANGED**", stdout)
+        self.assertIn("## Added files", stdout)
+        self.assertIn("new.txt", stdout)
+        self.assertIn("scan.json", stdout)
+        self.assertIn("notes.txt", stdout)
+        diff_json = read_json(os.path.join(changed_dir, "bundle-diff.json"))
+        s = diff_json["summary"]
+        self.assertEqual(s["verdict"], "CHANGED")
+        self.assertFalse(s["archive_identical"])
+        self.assertFalse(s["entries_identical"])
+        self.assertEqual((s["added"], s["removed"], s["changed"]), (1, 1, 1))
+        self.assertEqual(s["unchanged_files"], 2)
+        self.assertEqual(s["total_changes"], 3)
+        self.assertEqual(s["file_count_left"], 4)
+        self.assertEqual(s["file_count_right"], 4)
+        self.assertEqual(s["file_count_delta"], 0)
+        self.assertEqual(s["total_bytes_right"], new_data["total_bytes"])
+        self.assertEqual(diff_json["left"]["label"], "before")
+        self.assertEqual(diff_json["right"]["label"], "after")
+        self.assertEqual([item["path"] for item in diff_json["added"]], ["evidence/new.txt"])
+        self.assertEqual([item["path"] for item in diff_json["removed"]], ["evidence/sub/scan.json"])
+        self.assertEqual([item["path"] for item in diff_json["changed"]], ["evidence/notes.txt"])
+        self.assertEqual(diff_json["changed"][0]["changed_fields"], ["size", "sha256"])
+        changed_html = read_text(os.path.join(changed_dir, "bundle-diff.html"))
+        self.assertIn('data-action="added"', changed_html)
+        self.assertIn('data-action="removed"', changed_html)
+        self.assertIn('data-action="changed"', changed_html)
+        self.assertIn('<div class="n">CHANGED</div>', changed_html)
+        self.assertIn("before", changed_html)
+        self.assertIn("after", changed_html)
+
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, new, "--out", os.path.join(self.tmp, "diff-text")])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("verdict: CHANGED", stdout)
+        self.assertIn("[ADDED] evidence/new.txt", stdout)
+        self.assertIn("[REMOVED] evidence/sub/scan.json", stdout)
+        self.assertIn("[CHANGED] evidence/notes.txt", stdout)
+
+        gate_dir = os.path.join(self.tmp, "diff-gate")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", gate_dir, "--fail-on-changes", "--quiet"])
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        self.assertTrue(os.path.isfile(os.path.join(gate_dir, "bundle-diff.html")))
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", gate_dir, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", stderr)
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", gate_dir, "--force", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+
+    def test_bundle_diff_metadata_only_and_invalid_inputs(self):
+        old, _, _, _ = self._make_bundle("meta-old.zip")
+
+        def bump_manifest_version(entries):
+            updated = []
+            for name, payload in entries:
+                if name == "manifest.json":
+                    manifest = json.loads(payload.decode("utf-8"))
+                    manifest["version"] = "0.0-test"
+                    payload = (json.dumps(manifest, ensure_ascii=False, indent=2,
+                                          sort_keys=True) + "\n").encode("utf-8")
+                updated.append((name, payload))
+            return updated
+
+        meta = os.path.join(self.tmp, "meta-new.zip")
+        self._rewrite_zip(old, meta, bump_manifest_version)
+        code, stdout, _ = run_cli(["verify-bundle", meta])
+        self.assertEqual(code, 0, stdout)
+        meta_dir = os.path.join(self.tmp, "diff-meta")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", meta_dir, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        result = json.loads(stdout)
+        self.assertEqual(result["summary"]["verdict"], "METADATA_ONLY")
+        self.assertFalse(result["summary"]["archive_identical"])
+        self.assertTrue(result["summary"]["entries_identical"])
+        self.assertEqual(result["summary"]["total_changes"], 0)
+        self.assertEqual(result["summary"]["unchanged_files"], 4)
+        self.assertEqual(result["added"], [])
+        self.assertEqual(result["removed"], [])
+        self.assertEqual(result["changed"], [])
+        self.assertEqual(result["left"]["bundle_version"], __version__)
+        self.assertEqual(result["right"]["bundle_version"], "0.0-test")
+        self.assertNotEqual(result["left"]["sha256"], result["right"]["sha256"])
+        meta_html = read_text(os.path.join(meta_dir, "bundle-diff.html"))
+        self.assertIn('<div class="n">METADATA_ONLY</div>', meta_html)
+        code, _, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", os.path.join(self.tmp, "diff-meta-gate"),
+            "--fail-on-changes", "--quiet"])
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", os.path.join(self.tmp, "diff-meta-md"),
+            "--format", "md", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("**Verdict: METADATA_ONLY**", stdout)
+        self.assertIn("No file differences.", meta_html)
+
+        tampered = os.path.join(self.tmp, "meta-tampered.zip")
+        self._rewrite_zip(old, tampered, lambda entries: [
+            (name, b"X" * len(payload) if name == "policy.json" else payload)
+            for name, payload in entries])
+        code, _, stderr = run_cli([
+            "bundle-diff", tampered, old, "--out", os.path.join(self.tmp, "diff-bad")])
+        self.assertEqual(code, 2)
+        self.assertIn("left bundle failed verification", stderr)
+        self.assertIn("payload sha256 mismatch: policy.json", stderr)
+        code, _, stderr = run_cli([
+            "bundle-diff", old, os.path.join(self.tmp, "missing.zip"),
+            "--out", os.path.join(self.tmp, "diff-missing")])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle file not found", stderr)
+        target_file = self._write("diff-target.txt", "x\n")
+        code, _, stderr = run_cli(["bundle-diff", old, meta, "--out", target_file])
+        self.assertEqual(code, 2)
+        self.assertIn("not a directory", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,10 @@ import sys
 import time
 
 from . import __version__
-from .bundle import (build_bundle, render_bundle, render_verify, verify_bundle, verify_bundle_exit_code)
+from .bundle import (BundleVerificationError, build_bundle, extract_bundle, render_bundle,
+                     render_extract, render_verify, verify_bundle, verify_bundle_exit_code)
+from .bundle_diff import (bundle_diff_exit_code, compare_bundle_files, render_bundle_diff,
+                          write_bundle_diff)
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
@@ -505,6 +508,39 @@ def cmd_verify_bundle(args):
     return verify_bundle_exit_code(result)
 
 
+def cmd_extract_bundle(args):
+    try:
+        result = extract_bundle(args.bundle, args.out, expected_sha256=args.sha256,
+                                force=bool(args.force))
+        text = render_extract(result, args.format)
+    except BundleVerificationError as exc:
+        for error in exc.result.get("errors") or []:
+            print("extract-bundle: %s" % error, file=sys.stderr)
+        return EXIT_GATE_FAILED
+    except Exception as exc:
+        print("extract-bundle error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    return EXIT_OK
+
+
+def cmd_bundle_diff(args):
+    try:
+        result = compare_bundle_files(
+            args.left, args.right, left_label=args.left_label, right_label=args.right_label)
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("bundle-diff-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_bundle_diff(result, out_dir, force=bool(args.force))
+        text = render_bundle_diff(result, args.format)
+    except Exception as exc:
+        print("bundle-diff error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    if not args.quiet:
+        print("bundle-diff: %s" % paths["html"], file=sys.stderr)
+    return bundle_diff_exit_code(result, fail_on_changes=bool(args.fail_on_changes))
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -727,6 +763,30 @@ def build_parser():
                      help="Optional pinned SHA256 of the whole ZIP (e.g. from the .sha256 sidecar)")
     vbp.add_argument("--format", choices=["text", "json"], default="text")
     vbp.set_defaults(func=cmd_verify_bundle)
+
+    ebp = sub.add_parser("extract-bundle", help="Verify an evidence ZIP offline and extract it safely to a directory")
+    ebp.add_argument("bundle", help="Evidence ZIP created by the bundle command")
+    ebp.add_argument("--out", required=True, help="Output directory for extracted payload files and bundle metadata")
+    ebp.add_argument("--sha256", default=None,
+                     help="Optional pinned SHA256 of the whole ZIP (e.g. from the .sha256 sidecar)")
+    ebp.add_argument("--force", action="store_true",
+                     help="Replace a non-empty --out directory after verification succeeds")
+    ebp.add_argument("--format", choices=["text", "json"], default="text")
+    ebp.set_defaults(func=cmd_extract_bundle)
+
+    bdp = sub.add_parser("bundle-diff", help="Compare two verified evidence ZIPs and write JSON/Markdown/HTML bundle-diff")
+    bdp.add_argument("left", help="Left/older evidence ZIP")
+    bdp.add_argument("right", help="Right/newer evidence ZIP")
+    bdp.add_argument("--left-label", default=None, help="Display label for the left bundle")
+    bdp.add_argument("--right-label", default=None, help="Display label for the right bundle")
+    bdp.add_argument("--out", default=None, help="Output directory (default reports/bundle-diff-<UTC>)")
+    bdp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    bdp.add_argument("--fail-on-changes", action="store_true",
+                     help="Exit 1 unless the two bundles are archive-identical")
+    bdp.add_argument("--force", action="store_true",
+                     help="Overwrite existing files in a non-empty --out directory")
+    bdp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
+    bdp.set_defaults(func=cmd_bundle_diff)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

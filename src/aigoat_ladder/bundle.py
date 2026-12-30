@@ -13,7 +13,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
+import tempfile
 import time
 import zipfile
 
@@ -28,6 +30,18 @@ MAX_ENTRIES = 20000
 _ZIP_DATE = (2000, 1, 1, 0, 0, 0)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _UNSAFE_NAME_RE = re.compile(r"[\x00-\x1f\\:*?\"<>|]")
+
+
+class BundleVerificationError(Exception):
+    """Raised when a bundle fails offline verification.
+
+    The ``result`` attribute holds the full ``verify_bundle`` result dict so
+    callers can report the failed checks and still return a gate exit code.
+    """
+
+    def __init__(self, result):
+        super().__init__("bundle verification failed")
+        self.result = result
 
 
 def _now_utc():
@@ -129,6 +143,16 @@ def _collect_inputs(inputs):
             add(os.path.basename(path), path)
         else:
             raise ValueError("unsupported input type: %s" % raw)
+    names = sorted(entries)
+    name_set = set(names)
+    for name in names:
+        parts = name.split("/")
+        for index in range(1, len(parts)):
+            prefix = "/".join(parts[:index])
+            if prefix in name_set:
+                raise ValueError(
+                    "bundle path conflicts with directory: %s (input: %s)" % (
+                        name, entries[name]))
     return sorted(entries.items())
 
 
@@ -485,4 +509,140 @@ def render_verify(result, fmt="text"):
     ]
     for error in result.get("errors") or []:
         lines.append("[ERROR] %s" % error)
+    return "\n".join(lines) + "\n"
+
+
+def load_verified_bundle(bundle_path, expected_sha256=None):
+    """Verify a bundle offline and return ``(verify_result, manifest)``.
+
+    Raises :class:`BundleVerificationError` (carrying the full verification
+    result) when any verification check fails, and ``ValueError`` for invalid
+    arguments or a missing bundle file.
+    """
+    result = verify_bundle(bundle_path, expected_sha256=expected_sha256)
+    if not result.get("ok"):
+        raise BundleVerificationError(result)
+    try:
+        with zipfile.ZipFile(result["bundle"], "r") as zf:
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("cannot read manifest.json from verified bundle: %s" % exc)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("entries"), list):
+        raise ValueError("verified bundle manifest is malformed")
+    return result, manifest
+
+
+def _extract_payload_member(zf, info, dest, expected):
+    digest = hashlib.sha256()
+    size = 0
+    with zf.open(info, "r") as src, open(dest, "wb") as dst:
+        while True:
+            chunk = src.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > expected["size"]:
+                raise ValueError(
+                    "bundle payload changed during extraction: %s" % expected["path"])
+            digest.update(chunk)
+            dst.write(chunk)
+    if size != expected["size"] or digest.hexdigest() != expected["sha256"]:
+        raise ValueError("bundle payload changed during extraction: %s" % expected["path"])
+
+
+def extract_bundle(bundle_path, out_dir, expected_sha256=None, force=False):
+    """Verify an evidence bundle offline, then extract it safely.
+
+    Extraction happens in a sibling staging directory and is only moved into
+    place after every payload member has been re-checked against its manifest
+    size and SHA256. The output directory is replaced atomically when it is
+    missing or empty; a non-empty output directory requires ``force=True``.
+    """
+    out_abs = os.path.abspath(out_dir)
+    if os.path.islink(out_abs):
+        raise ValueError("extract output path must not be a symlink: %s" % out_dir)
+    if os.path.lexists(out_abs) and not os.path.isdir(out_abs):
+        raise ValueError("extract output path exists and is not a directory: %s" % out_dir)
+
+    verify_result, manifest = load_verified_bundle(
+        bundle_path, expected_sha256=expected_sha256)
+    entries = [dict(item) for item in manifest["entries"]]
+    if os.path.isdir(out_abs) and os.listdir(out_abs) and not force:
+        raise ValueError(
+            "extract output directory is not empty: %s (use --force to overwrite)" % out_dir)
+
+    parent = os.path.dirname(out_abs)
+    os.makedirs(parent, exist_ok=True)
+    stage = tempfile.mkdtemp(prefix=".extract-stage-", dir=parent)
+    try:
+        os.chmod(stage, 0o755)
+        with zipfile.ZipFile(verify_result["bundle"], "r") as zf:
+            by_name = {info.filename: info for info in zf.infolist()}
+            for item in entries:
+                path = item["path"]
+                _validate_arcname(path)
+                info = by_name.get(path)
+                if info is None:
+                    raise ValueError(
+                        "bundle payload changed during extraction: missing %s" % path)
+                dest = os.path.join(stage, *path.split("/"))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                _extract_payload_member(zf, info, dest, item)
+            for control in RESERVED_FILES:
+                info = by_name.get(control)
+                if info is None:
+                    raise ValueError(
+                        "bundle metadata changed during extraction: missing %s" % control)
+                dest = os.path.join(stage, control)
+                with open(dest, "wb") as f:
+                    f.write(zf.read(info))
+
+        if not os.path.lexists(out_abs):
+            os.replace(stage, out_abs)
+            stage = None
+        elif not os.listdir(out_abs):
+            os.rmdir(out_abs)
+            os.replace(stage, out_abs)
+            stage = None
+        else:
+            old = tempfile.mkdtemp(prefix=".extract-old-", dir=parent)
+            os.rmdir(old)
+            os.replace(out_abs, old)
+            try:
+                os.replace(stage, out_abs)
+                stage = None
+            except Exception:
+                os.replace(old, out_abs)
+                raise
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        if stage and os.path.exists(stage):
+            shutil.rmtree(stage, ignore_errors=True)
+
+    return {
+        "tool": "aigoat-ladder",
+        "version": __version__,
+        "bundle": verify_result["bundle"],
+        "sha256": verify_result["sha256"],
+        "expected_sha256": verify_result["expected_sha256"],
+        "output_dir": out_abs,
+        "file_count": len(entries),
+        "total_bytes": manifest["total_bytes"],
+        "metadata_files": list(RESERVED_FILES),
+        "entries": entries,
+    }
+
+
+def render_extract(result, fmt="text"):
+    if fmt == "json":
+        return json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    lines = [
+        "bundle: %s" % result["bundle"],
+        "result: OK",
+        "sha256: %s" % result["sha256"],
+        "output: %s" % result["output_dir"],
+        "files: %d payload_bytes=%d metadata=%s" % (
+            result["file_count"], result["total_bytes"],
+            ", ".join(result["metadata_files"])),
+    ]
     return "\n".join(lines) + "\n"
