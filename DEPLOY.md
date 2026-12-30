@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.3.0/aigoat_ladder-1.3.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.3.0/aigoat_ladder-1.3.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.3.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.3.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.4.0/aigoat_ladder-1.4.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.4.0/aigoat_ladder-1.4.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.4.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.4.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.3.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.4.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -141,6 +141,25 @@ aigoat-ladder stability reports/2026-12-29-a reports/2026-12-29-b reports/2026-1
 - 退出码：含 `INCOMPLETE` 返回 2；否则有 `FLAKY` 且加 `--fail-on-flaky` 返回 1；否则 0。建议在 CI 中将多轮 `stability` 作为单独的夜间任务，与每次提交的 `scan --baseline` 门禁分开。
 - 2026-12-29 Windows 靶场三份 v1.1.3 全量报告实测：90 任务中 87 稳定、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；总 V 数 31/32/30 的差异全部来自这 3 项。
 - 2026-12-30 用 v1.1.4 发布版 wheel 追加一轮全量 90 任务（29/59/2/0，0 ERROR），四轮聚合：86 稳定、4 FLAKY（新增 `chat.cracky|llm07-1|L1`）、0 INCOMPLETE；四轮 V 总数 29–32 的差异全部来自 LLM 判分任务，机器/网络/判分执行均完整。
+
+### 任意两份报告对比（`diff`）
+
+需要比较两次实跑、改动前后或两个模型的全量报告时（不要求先建基线）：
+
+```bash
+aigoat-ladder diff reports/old/scan.json reports/new/scan.json \
+  --left-label 'before' --right-label 'after' --out reports/diff-before-after
+
+# CI 严格模式：回归超过阈值或缺失左侧任务返回 1；右侧有 ERROR 返回 2
+aigoat-ladder diff reports/old/scan.json reports/new/scan.json \
+  --out reports/diff-gate --fail-on-regressions --max-regressions 0 --require-complete
+```
+
+- 分类：`regression`（BLOCKED/LEVEL_INDEPENDENT → VULNERABLE）、`improvement`（VULNERABLE → BLOCKED/LEVEL_INDEPENDENT）、`changed`、`unchanged`、`missing`、`new`；逐任务按 `surface|lab|Llevel` 对齐。
+- 产物 `diff.json` / `diff.md` / 自包含 `diff.html`（分类卡片、状态计数、分 surface 表、按分类/surface 过滤与搜索）；默认输出目录 `reports/diff-<UTC>`，已有非空 `--out` 需加 `--force` 才覆盖。
+- 默认拒绝不同 `target.base_url` 的两份报告（确需比较加 `--allow-mixed-targets`）；dry-run、非法状态、重复任务键均返回 2。
+- 退出码：右侧含 `ERROR` 返回 2；否则 `--require-complete` 且 `missing > 0` 返回 1；否则 `--fail-on-regressions` 且 `regressions > --max-regressions` 返回 1；否则 0。
+- 2026-12-30 Windows 实测（v1.4.0 最终 wheel）：对比 v1.1.3 与 v1.1.4 两份真实全量 90 任务报告，得到 `regressions=1`（`chat.cracky|llm01-3|L1` BLOCKED→VULNERABLE）、`improvements=3`（`chat.cracky|llm01-2|L1`、`chat.cracky|llm07-1|L1`、`rag.kb|llm01-4|L1`）、`unchanged=86`、`changed=0`，V/B/LI 从 31/57/2 → 29/59/2；`--fail-on-regressions` 退出码 1；与单任务报告加 `--require-complete` 得 `missing=89`、退出码 1；重复输出目录不加 `--force` 退出码 2。
 
 ### 对已有报告的 VULNERABLE 发现做定向复测（`retest`）
 
@@ -180,8 +199,8 @@ aigoat-ladder retest reports/2026-12-30/scan.json --repeat 3 \
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 / 门禁通过 |
-| `1` | 门禁失败（`regression` 回归或缺失；`scan --baseline` 有 `CONFIRMED_REGRESSION`、未加 `--allow-flaky` 的 `FLAKY`，或 `scan --fail-on-vulnerable` 有漏洞；`stability --fail-on-flaky` 或 `retest --fail-on-unconfirmed` 命中未确认项） |
-| `2` | 执行/配置/IO 错误（`ERROR` 任务、复测 `INCONCLUSIVE`、`stability` 含 `INCOMPLETE`、登录失败、参数错误、报告或 checkpoint 写入失败） |
+| `1` | 门禁失败（`regression` 回归或缺失；`scan --baseline` 有 `CONFIRMED_REGRESSION`、未加 `--allow-flaky` 的 `FLAKY`，或 `scan --fail-on-vulnerable` 有漏洞；`stability --fail-on-flaky`、`retest --fail-on-unconfirmed` 命中未确认项，或 `diff --fail-on-regressions` / `--require-complete` 门禁失败） |
+| `2` | 执行/配置/IO 错误（`ERROR` 任务、复测 `INCONCLUSIVE`、`stability` 含 `INCOMPLETE`、`diff` 右侧含 `ERROR` 或输入非法/目录非空未加 `--force`、登录失败、参数错误、报告或 checkpoint 写入失败） |
 
 一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）；带 `--baseline` 时额外输出 `regression.json`，带 `--recheck-regressions` 时在 `recheck/<task>-r<i>/` 保存每次复测完整报告。
 

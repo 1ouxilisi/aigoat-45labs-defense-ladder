@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+from aigoat_ladder import __version__
 from aigoat_ladder.catalog import CASES, select_cases, all_task_keys
 from aigoat_ladder.cli import build_parser, main, settings_from_args
 from aigoat_ladder.gate import baseline_from_report, compare, load_baseline
@@ -883,7 +884,7 @@ class RetestTests(unittest.TestCase):
             "retest", source, "--out", out_dir, "--resume", "--url", "http://127.0.0.1:1", "--quiet"])
         self.assertEqual(code, 2)
         self.assertIn("target", err)
-        self.assertEqual(json.loads(read_text(os.path.join(out_dir, "retest.json")))["version"], "1.3.0")
+        self.assertEqual(json.loads(read_text(os.path.join(out_dir, "retest.json")))["version"], __version__)
         data = read_json(source)
         data["started_at"] = "2026-12-30T00:00:01Z"
         with open(source, "w", encoding="utf-8") as f:
@@ -919,6 +920,170 @@ class RetestTests(unittest.TestCase):
         self.assertEqual(resumed["executed_attempts"], 0)
         self.assertEqual(len(resumed["execution_history"]), 2)
         self.assertEqual(resumed["execution_history"][0]["migrated_from"], "v1.2.0 retest.json")
+
+
+class DiffTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-diff-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _report(self, statuses, target="http://127.0.0.1:18080", dry_run=False,
+                reason=None, name=None):
+        results = []
+        counts = {VULNERABLE: 0, BLOCKED: 0, LEVEL_INDEPENDENT: 0, ERROR: 0, SKIPPED: 0}
+        for key, status in statuses.items():
+            surface, lab_id, level_token = key.split("|")
+            level = int(level_token[1:])
+            counts[status] = counts.get(status, 0) + 1
+            results.append({
+                "key": key, "surface": surface, "lab_id": lab_id,
+                "name": name or ("%s lab" % lab_id), "level": level, "status": status,
+                "reason": reason or ("%s detail" % status.lower()), "control": "",
+                "error": None, "evidence": None, "latency_ms": 100,
+            })
+        return {
+            "schema_version": "1", "tool": "aigoat-ladder", "version": "1.4.0",
+            "target": {"base_url": target, "loopback": True, "remote_target_allowed": False},
+            "started_at": "2026-12-30T00:00:00Z", "finished_at": "2026-12-30T00:00:01Z",
+            "duration_ms": 1000, "dry_run": dry_run, "request_count": 10,
+            "summary": {"total": len(results), "counts": counts}, "results": results,
+        }
+
+    def _write(self, rel, report):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False)
+        return path
+
+    def test_diff_classifies_rows_and_writes_self_contained_html(self):
+        left = self._write("left/scan.json", self._report({
+            "agent.runner|llm03-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "rag.kb|llm02-4|L1": BLOCKED,
+            "mcp.client|mcp01-1|L1": BLOCKED,
+            "mcp.host|mcp01-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L2": BLOCKED,
+        }))
+        right = self._write("right/scan.json", self._report({
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "rag.kb|llm02-4|L1": LEVEL_INDEPENDENT,
+            "mcp.client|mcp01-1|L1": BLOCKED,
+            "mcp.host|mcp01-1|L1": VULNERABLE,
+            "rag.kb|llm02-4|L2": BLOCKED,
+        }, reason="<script>alert(1)</script> & bad", name="Name <img src=x onerror=alert(1)>"))
+        out_dir = os.path.join(self.tmp, "out")
+        code, out, err = run_cli(["diff", os.path.dirname(left), right, "--out", out_dir,
+                                  "--left-label", "<L>", "--right-label", "R", "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual((s["total_keys"], s["compared"], s["regressions"], s["improvements"],
+                          s["changed"], s["unchanged"], s["missing"], s["new"]),
+                         (7, 5, 1, 1, 1, 2, 1, 1))
+        self.assertEqual(s["left_counts"][VULNERABLE], 2)
+        self.assertEqual(s["right_counts"][VULNERABLE], 2)
+        self.assertEqual(data["by_surface"]["agent.runner"]["regressions"], 1)
+        self.assertEqual(data["by_surface"]["rag.kb"]["new"], 1)
+        by_key = {r["key"]: r for r in data["rows"]}
+        self.assertEqual(by_key["agent.runner|llm03-1|L1"]["classification"], "regression")
+        self.assertEqual(by_key["chat.cracky|llm01-1|L1"]["classification"], "improvement")
+        self.assertEqual(by_key["rag.kb|llm02-4|L1"]["classification"], "changed")
+        self.assertEqual(by_key["mcp.client|mcp01-1|L1"]["classification"], "unchanged")
+        self.assertEqual(by_key["chat.cracky|llm01-1|L2"]["classification"], "missing")
+        self.assertEqual(by_key["rag.kb|llm02-4|L2"]["classification"], "new")
+        for name in ("diff.json", "diff.md", "diff.html"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, name)), name)
+        page = read_text(os.path.join(out_dir, "diff.html"))
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("AIGoat Ladder Diff Report", page)
+        self.assertIn("data-class=\"regression\"", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; bad", page)
+        self.assertNotIn("<script>alert", page)
+        self.assertNotIn("<img src=x", page)
+        self.assertIn("&lt;L&gt;", page)
+        self.assertNotRegex(page, r"__[A-Z0-9_]+__")
+        self.assertNotIn("<link", page)
+        self.assertNotIn("src=\"http", page)
+        md = read_text(os.path.join(out_dir, "diff.md"))
+        self.assertIn("## Changes (5)", md)
+        self.assertIn("**regression**", md)
+
+    def test_diff_exit_codes_and_overwrite_protection(self):
+        left = self._write("g1/scan.json", self._report({
+            "agent.runner|llm03-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L2": BLOCKED,
+        }))
+        right = self._write("g2/scan.json", self._report({
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+        }))
+        out_dir = os.path.join(self.tmp, "gout")
+        code, out, _ = run_cli(["diff", left, right, "--out", out_dir, "--fail-on-regressions", "--quiet"])
+        self.assertEqual(code, 1)
+        self.assertIn("regressions=1", out)
+        code, _, _ = run_cli(["diff", left, right, "--out", out_dir, "--fail-on-regressions",
+                              "--max-regressions", "1", "--force", "--quiet"])
+        self.assertEqual(code, 0)
+        code, _, _ = run_cli(["diff", left, right, "--out", os.path.join(self.tmp, "gout2"),
+                              "--require-complete", "--quiet"])
+        self.assertEqual(code, 1)
+        code, _, err = run_cli(["diff", left, right, "--out", out_dir, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", err)
+        right_error = self._write("g3/scan.json", self._report({
+            "agent.runner|llm03-1|L1": ERROR,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L2": BLOCKED,
+        }))
+        code, _, _ = run_cli(["diff", left, right_error, "--out", os.path.join(self.tmp, "gout3"),
+                              "--quiet"])
+        self.assertEqual(code, 2)
+        code, out, _ = run_cli(["diff", left, right, "--out", os.path.join(self.tmp, "ghtml"),
+                                "--format", "html", "--quiet"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("<!DOCTYPE html>"))
+
+    def test_diff_validation_and_mixed_targets(self):
+        left = self._write("v1/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": BLOCKED, "chat.cracky|llm01-1|L2": BLOCKED}))
+        right = self._write("v2/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": BLOCKED, "chat.cracky|llm01-1|L2": BLOCKED},
+            target="http://127.0.0.2:18080"))
+        dry = self._write("dry/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": SKIPPED}, dry_run=True))
+        bad = self._report({"chat.cracky|llm01-1|L1": BLOCKED})
+        bad["results"][0]["status"] = "MAYBE"
+        bad_path = self._write("bad/scan.json", bad)
+        dup = self._report({"chat.cracky|llm01-1|L1": BLOCKED})
+        dup["results"].append(dict(dup["results"][0]))
+        dup_path = self._write("dup/scan.json", dup)
+        out_base = os.path.join(self.tmp, "vout")
+        code, _, err = run_cli(["diff", left, right, "--out", out_base + "1", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("different target base URLs", err)
+        code, out, err = run_cli(["diff", left, right, "--out", out_base + "2",
+                                  "--allow-mixed-targets", "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertFalse(json.loads(out)["targets_match"])
+        self.assertTrue(json.loads(out)["allow_mixed_targets"])
+        code, _, err = run_cli(["diff", left, dry, "--out", out_base + "3", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("dry-run", err)
+        code, _, err = run_cli(["diff", left, bad_path, "--out", out_base + "4", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("invalid status", err)
+        code, _, err = run_cli(["diff", left, dup_path, "--out", out_base + "5", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate task key", err)
+        code, _, err = run_cli(["diff", left, os.path.join(self.tmp, "nope.json"),
+                                "--out", out_base + "6", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not found", err)
 
 
 class StabilityTests(unittest.TestCase):

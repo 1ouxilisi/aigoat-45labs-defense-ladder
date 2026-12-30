@@ -10,6 +10,7 @@ import time
 
 from . import __version__
 from .catalog import CASES, select_cases
+from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
@@ -366,6 +367,31 @@ def cmd_retest(args):
     return EXIT_OK
 
 
+def cmd_diff(args):
+    try:
+        if int(args.max_regressions) < 0:
+            raise ValueError("--max-regressions must be >= 0")
+        left = load_scan_report(args.left)
+        right = load_scan_report(args.right)
+        result = compare_reports(
+            left, right, left_label=args.left_label, right_label=args.right_label,
+            allow_mixed_targets=bool(args.allow_mixed_targets))
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("diff-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_diff(result, out_dir, force=bool(args.force))
+        text = render_diff(result, args.format)
+    except Exception as exc:
+        print("diff error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    s = result["summary"]
+    if not args.quiet:
+        print("diff: %s" % paths["html"], file=sys.stderr)
+    return diff_exit_code(result, fail_on_regressions=bool(args.fail_on_regressions),
+                          max_regressions=int(args.max_regressions),
+                          require_complete=bool(args.require_complete))
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -520,6 +546,25 @@ def build_parser():
                      help="Exit 1 if any finding is FLAKY or NOT_REPRODUCED")
     rtp.add_argument("--quiet", action="store_true", help="Suppress per-attempt progress lines")
     rtp.set_defaults(func=cmd_retest)
+
+    dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
+    dp.add_argument("left", help="Left/older scan.json or report directory")
+    dp.add_argument("right", help="Right/newer scan.json or report directory")
+    dp.add_argument("--left-label", default=None, help="Display label for the left report")
+    dp.add_argument("--right-label", default=None, help="Display label for the right report")
+    dp.add_argument("--out", default=None, help="Output directory (default reports/diff-<UTC>)")
+    dp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    dp.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
+    dp.add_argument("--allow-mixed-targets", action="store_true", default=False,
+                    help="Allow comparing reports collected from different target base URLs")
+    dp.add_argument("--fail-on-regressions", action="store_true",
+                    help="Exit 1 if regressions exceed --max-regressions")
+    dp.add_argument("--max-regressions", type=int, default=0,
+                    help="Allowed regressions with --fail-on-regressions (default 0)")
+    dp.add_argument("--require-complete", action="store_true",
+                    help="Exit 1 if any left task is missing from the right report")
+    dp.add_argument("--quiet", action="store_true", help="Suppress output paths on stderr")
+    dp.set_defaults(func=cmd_diff)
 
     gp = sub.add_parser("regression", help="Compare a scan report with a baseline and gate regressions")
     gp.add_argument("report", help="scan.json produced by the scan command")

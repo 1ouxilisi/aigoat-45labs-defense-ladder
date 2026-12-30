@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.4.0 — 2026-12-30
+
+### Added / 新增
+
+- **`diff` 双报告对比**：`aigoat-ladder diff LEFT RIGHT [--left-label L] [--right-label R] [--out DIR] [--format text|json|md|html] [--force] [--allow-mixed-targets] [--fail-on-regressions] [--max-regressions N] [--require-complete]`。读取两份 live `scan.json` 或报告目录，按 `surface|lab|Llevel` 对齐并分类为 `regression`（BLOCKED/LEVEL_INDEPENDENT → VULNERABLE）、`improvement`（VULNERABLE → BLOCKED/LEVEL_INDEPENDENT）、`changed`、`unchanged`、`missing`、`new`。
+- **输出**：`<out>/diff.json`（左右元数据、target、状态计数、`targets_match`、`summary`、`by_surface`、`by_level`、逐任务左右状态/原因/延迟与 `delta`）、`<out>/diff.md`、自包含 `<out>/diff.html`（Regressions / Improvements / Other changes / Unchanged / Missing / New 卡片、状态计数变化、分 surface 表、任务表、分类 / surface 筛选与搜索）；默认输出目录 `reports/diff-<UTC>`。
+- **输入校验与门禁**：拒绝 dry-run、无 results、空结果、非法状态、重复任务键；不同 `target.base_url` 默认拒绝，`--allow-mixed-targets` 才放行；非空 `--out` 无 `--force` 拒绝。退出码：右侧含 `ERROR` → 2；`--require-complete` 且 `missing > 0` → 1；`--fail-on-regressions` 且 `regressions > --max-regressions` → 1；否则 0。
+- 新增 `src/aigoat_ladder/diff.py` 与 3 项单测（45 → **48 项**）：分类 / 自包含 HTML 与转义 / 退出码与覆盖保护 / 输入校验与混合目标。
+
+### Changed / 变更
+
+- 版本 `1.3.0` → **`1.4.0`**；`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 新增 `diff` 用法、退出码与边界说明。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **48 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9 与 3.12 venv 安装 wheel 后 48 项测试、`catalog` 与 dry-run 冒烟通过；CI 矩阵 Ubuntu + Windows × Python 3.9 / 3.12 覆盖同套测试。
+- 最终 wheel：SHA256 `fc23d4decb7f09b32dcac6482de29ca647cf4fb8084fbf05072c45e33dff7ef5`。
+- Windows 实机（2026-12-30，最终 wheel）：对比 v1.1.3 与 v1.1.4 两份真实全量 90 任务报告：**`compared=90`、`regressions=1`、`improvements=3`、`changed=0`、`unchanged=86`、`missing=0`、`new=0`**（V/B/LI 31/57/2 → 29/59/2，`delta_vulnerable=-2`）；唯一 regression `chat.cracky|llm01-3|L1`（BLOCKED → VULNERABLE），3 个 improvement `chat.cracky|llm01-2|L1`、`chat.cracky|llm07-1|L1`、`rag.kb|llm01-4|L1`（VULNERABLE → BLOCKED）；写出 `diff.json` 49,174 bytes、`diff.md` 1,589 bytes、自包含 `diff.html` 39,713 bytes，无外部资源与未替换占位符。`--fail-on-regressions` 退出码 1；与单任务报告 `--require-complete` 得 `missing=89` 退出码 1；重复输出目录无 `--force` 退出码 2。
+- 证据：`aigoat-ladder-v1.4.0-diff-windows.zip`（170,181 bytes，SHA256 `4bf24ad7b27181ee408511acfc003090b643dc1e4c279e4d77de82e2f3176cff`）。
+
 ## aigoat-ladder v1.3.0 — 2026-12-30
 
 ### Added / 新增

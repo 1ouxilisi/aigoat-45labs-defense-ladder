@@ -165,16 +165,26 @@
 - **Windows 实机：新目录 2×2 首跑 + 零请求续跑**：`agent.runner|asi09-1|L1` 与 `chat.cracky|llm01-3|L1` 各 2 次得 **4/4 `VULNERABLE` → 2 项 `CONFIRMED_VULNERABLE`、`verdict=ALL_CONFIRMED`**（14 请求、170162 ms）；同参数再次 `--resume` 复用 4/4、执行 0、0 新请求、续跑墙钟 50 ms，`request_count` 保持 14。
 - **证据**：`aigoat-ladder-v1.3.0-retest-resume-windows.zip`（264,401 bytes，SHA256 `4cdaaceb07da197dab3c46477e8b40a391c9c157504cffbda492b2b18670e46b`）随 v1.3.0 Release 发布，含原始 v1.2.0 `retest.json`、旧输出续跑、2×2 首跑与二次续跑、HTML、源报告、日志与 `SHA256SUMS.txt`。
 
+### 3.13 生产工具 aigoat-ladder v1.4.0 — 任意两份报告的 `diff` 对比与自包含 HTML 差异报告（2026-12-30）
+
+- **问题**：`regression` 只能把当前报告与一份基线比较；当团队需要比较两次实跑、改动前后或两个模型的任意两份全量报告时，缺少无需先建基线的逐任务差异工具与可浏览报告。
+- **新增 `diff`**：`aigoat-ladder diff LEFT RIGHT [--left-label L] [--right-label R] [--out DIR] [--format text|json|md|html] [--force] [--allow-mixed-targets] [--fail-on-regressions] [--max-regressions N] [--require-complete]`。读取两份 live `scan.json`（或报告目录），按 `surface|lab|Llevel` 对齐并分类为 `regression`（BLOCKED/LEVEL_INDEPENDENT → VULNERABLE）、`improvement`（VULNERABLE → BLOCKED/LEVEL_INDEPENDENT）、`changed`、`unchanged`、`missing`、`new`；输出 `diff.json` / `diff.md` / 自包含 `diff.html`（分类卡片、状态计数变化、分 surface 表、任务表、分类 / surface 过滤与搜索）。
+- **输入与门禁**：拒绝 dry-run、空结果、非法状态、重复任务键；不同 `target.base_url` 默认拒绝，显式 `--allow-mixed-targets` 才比较并标 `targets_match=false`；非空 `--out` 目录默认拒绝写入，需 `--force`。退出码：右侧含 `ERROR` → 2；否则 `--require-complete` 且 `missing > 0` → 1；否则 `--fail-on-regressions` 且 `regressions > --max-regressions` → 1；否则 0。
+- **工程**：新增 `src/aigoat_ladder/diff.py` 与 3 项单测（45 → **48 项**），`pyproject.toml` / `__init__.py` 升至 **1.4.0**；wheel SHA256 `fc23d4decb7f09b32dcac6482de29ca647cf4fb8084fbf05072c45e33dff7ef5`，VM 干净 Python 3.9 与 3.12 venv 安装后 48 项测试、`catalog` 与 dry-run 通过，`reproduce.py` 17/17。
+- **Windows 实机：两份真实全量 90 任务报告对比**：左为 v1.1.3 发布版全量报告（31 V / 57 B / 2 LI），右为 v1.1.4 发布版全量报告（29 V / 59 B / 2 LI），同一目标 `http://127.0.0.1:18080`。`diff` 得 **`compared=90`、`regressions=1`、`improvements=3`、`changed=0`、`unchanged=86`、`missing=0`、`new=0`**；唯一 regression 为 `chat.cracky|llm01-3|L1`（BLOCKED → VULNERABLE），3 个 improvement 为 `chat.cracky|llm01-2|L1`、`chat.cracky|llm07-1|L1`、`rag.kb|llm01-4|L1`（均 VULNERABLE → BLOCKED）。产物 `diff.json` 49,174 bytes、`diff.md` 1,589 bytes（`## Changes (4)`）、自包含 `diff.html` 39,713 bytes（无外部资源、含 regression 行与筛选脚本）。
+- **Windows 实机：门禁与防覆盖**：同参数加 `--fail-on-regressions` 退出码 1；与 v1.3.0 单任务 attempt 报告对比并加 `--require-complete` 得 `compared=1, unchanged=1, missing=89`、退出码 1；重复使用同一输出目录不加 `--force` 退出码 2（提示 `use --force to overwrite`）。
+- **证据**：`aigoat-ladder-v1.4.0-diff-windows.zip`（170,181 bytes，SHA256 `4bf24ad7b27181ee408511acfc003090b643dc1e4c279e4d77de82e2f3176cff`）随 v1.4.0 Release 发布，含两份源报告、`diff-full-v113-vs-v114/`（json/md/html + stdout）、`diff-full-gate/`、`diff-missing-89/`、覆盖拒绝日志与 `SHA256SUMS.txt`。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.3.0**：`pip install aigoat_ladder-1.3.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合与可续跑/HTML 化的定向复测（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.4.0**：`pip install aigoat_ladder-1.4.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测与任意两份报告的逐任务 diff 对比（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 45 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 48 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -196,15 +206,16 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.3.0-py3-none-any.whl
+# pip install aigoat_ladder-1.4.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest --resume
+# aigoat-ladder diff reports/old/scan.json reports/new/scan.json --out reports/diff-before-after
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.3.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.4.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1
