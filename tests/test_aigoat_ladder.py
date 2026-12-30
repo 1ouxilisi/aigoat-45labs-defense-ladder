@@ -1929,7 +1929,7 @@ class AuditBundleTests(unittest.TestCase):
         path = os.path.join(self.tmp, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         mode = "wb" if isinstance(data, bytes) else "w"
-        kwargs = {} if isinstance(data, bytes) else {"encoding": "utf-8"}
+        kwargs = {} if isinstance(data, bytes) else {"encoding": "utf-8", "newline": ""}
         with open(path, mode, **kwargs) as f:
             f.write(data)
         return path
