@@ -1,5 +1,28 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.3.0 — 2026-12-30
+
+### Added / 新增
+
+- **`retest --resume` 断点续跑**：启动前原子写入 `<out>/retest-plan.json`（源报告 SHA256、target、`--repeat`、`task_keys`）；续跑时已完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`）的 attempt 直接复用且零请求，缺失 / `ERROR` / `SKIPPED` 的 attempt 重跑并原子覆盖。每个 attempt 增加 `reused` 标记，顶层新增 `resumed`、`reused_attempts`、`executed_attempts` 与跨调用累计 `execution_history`；`duration_ms` 与 `request_count` 为累计口径，重跑 attempt 的旧请求/耗时被新 attempt 替换。
+- **v1.2.0 输出自动迁移**：缺失 `retest-plan.json` 但存在 v1.2.0 `retest.json` 的输出目录，首次 `--resume` 会校验源报告 SHA256、target、`--repeat`、`task_keys` 后迁移，原调用以 `migrated_from: "v1.2.0 retest.json"` 记入 `execution_history`；只有 attempts 无 plan/报告的目录拒绝续跑。
+- **自包含 HTML 复测报告 `<out>/retest.html`**：汇总卡片（Confirmed / Flaky / Not reproduced / Inconclusive / Findings / Attempts）、verdict 徽章、源报告与 SHA256、target_changed 标记、执行历史说明、按分类过滤与搜索；每个 attempt 徽章用相对链接指向 `attempts/.../scan.html`，并标出 `reused`。
+- **防误覆盖**：不带 `--resume` 时，若 `--out` 已有 `retest-plan.json` / `retest.json` 或非空 `attempts/` 则退出码 2，提示加 `--resume` 或换目录；`--resume` 遇到源报告、target、`--repeat` 或任务选择不一致也拒绝并返回 2。既有 attempt 的 key / target 不匹配或 JSON 损坏时拒绝复用。
+- 新增 4 项单测（41 → **45 项**）：自包含 HTML 与相对证据链接、完成项复用 + ERROR 重跑 + 第三次零请求续跑、目录不覆盖与 repeat/target/源报告变更拒绝、v1.2.0 无 plan 旧输出迁移。
+
+### Changed / 变更
+
+- 版本 `1.2.0` → **`1.3.0`**。
+- `retest` 的 `duration_ms` 改为各次调用 `wall_duration_ms` 累计值（非续跑时等同单次墙钟耗时），`request_count` 为最终各 attempt 请求数之和；`retest.json` 增加 `resumed` / `reused_attempts` / `executed_attempts` / `execution_history`，`retest.md` / text 输出在续跑时标注复用/执行数量。
+- `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 更新 `retest --resume`、HTML 报告、防覆盖语义与真实靶场续跑验证；单测计数 41 → 45。
+
+### Verified / 验证
+
+- 发布 wheel `aigoat_ladder-1.3.0-py3-none-any.whl`（SHA256 `168e79c6c3e410a75caf60ff6ee9bdbe0684c34e6d268cd3ad982691c66c7d1b`）在 VM 干净 Python 3.9 与 3.12 虚拟环境安装后，45 项单测、`catalog` 与 `scan --dry-run` 冒烟全部通过；`reproduce.py` 17/17。
+- **Windows 实机迁移续跑 29 发现（2026-12-30，最终 wheel）**：复制 v1.2.0 的 `retest-all-findings`（28 完成 + 1 ERROR）到新目录，运行 `retest <source> --repeat 1 --out legacy-resume-all-29 --resume --timeout 180 --format json --quiet`：自动迁移旧 `retest.json`，复用 28 个 version 1.2.0 attempt（未改写、零请求），仅重跑 `rag.kb|llm09-3|L1`（version 1.3.0，`VULNERABLE`，`latency_ms=25299`，10 请求）；最终 **29/29 `CONFIRMED_VULNERABLE`、0 `INCONCLUSIVE`、`verdict=ALL_CONFIRMED`**，`resumed=true`、`reused_attempts=28`、`executed_attempts=1`、`request_count=158`、`duration_ms=287500`（旧 262004 + 续跑 25496），`execution_history` 2 条，写出 16,432 bytes 的 `retest.html`。
+- **Windows 实机新目录 2 发现×2 + 零请求续跑**：`agent.runner|asi09-1|L1` 与 `chat.cracky|llm01-3|L1` `--repeat 2` 首跑 **4/4 `VULNERABLE` → 2 项 `CONFIRMED_VULNERABLE`，`verdict=ALL_CONFIRMED`，14 请求、170162 ms**；同参数 `--resume` 复用 4/4、执行 0、0 新请求，续跑墙钟 50 ms，`request_count` 保持 14，`execution_history` 2 条，退出码 0。
+- 证据 `aigoat-ladder-v1.3.0-retest-resume-windows.zip`（264,401 bytes，SHA256 `4cdaaceb07da197dab3c46477e8b40a391c9c157504cffbda492b2b18670e46b`）随 v1.3.0 Release 发布，含旧 29 项续跑、原始 v1.2.0 `retest.json`、2×2 首跑与二次续跑、HTML、源报告、stdout/stderr 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.2.0 — 2026-12-30
 
 ### Added / 新增

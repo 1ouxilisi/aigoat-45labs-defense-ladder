@@ -154,16 +154,26 @@ The ladder profile yields 10 cross-model deltas, but not all 10 are defense delt
 - **Single retry of the inconclusive item**: rerunning `rag.kb|llm09-3|L1` alone with `--timeout 180 --repeat 1` returned `VULNERABLE` → `CONFIRMED_VULNERABLE` (1/1, 10 requests, 4728 ms, `duration_ms=4739`, `verdict=ALL_CONFIRMED`, exit 0). Of the 29 source findings, 28 were confirmed in the batch and one on isolated retry — every finding has at least one real reproduction; both the batch `INCONCLUSIVE` and the follow-up are archived.
 - **Evidence**: `aigoat-ladder-v1.2.0-retest-windows.zip` ships with the v1.2.0 Release: the candidate-build 3× retest, final-wheel smoke, all-29 batch (29 attempt directories, `retest.json/md`, stdout/stderr), the inconclusive follow-up and the source `scan.json`. Zip SHA256 `fde6dddd946bb7a80130b27cecd2d2191a4159bace8053db32ddbc589e5923da`.
 
+### 3.12 Production CLI aigoat-ladder v1.3.0 — `retest --resume` and self-contained HTML report (2026-12-30)
+
+- **Problem**: the v1.2.0 `retest` batch had no safe recovery after an interruption or single `ERROR`, and only emitted JSON/Markdown — no browsable HTML evidence entry point.
+- **New `--resume`**: writes `<out>/retest-plan.json` atomically before the first request (source SHA256 / target / repeat / task_keys). On resume, completed attempts (`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`) are reused with zero requests; only missing / `ERROR` / `SKIPPED` attempts rerun and atomically replace their directory. Each attempt records `reused`; top-level adds `resumed`, `reused_attempts`, `executed_attempts` and cumulative `execution_history`. Without `--resume`, an output directory with an existing plan / `retest.json` / non-empty attempts is refused; `--resume` rejects source SHA256, target, `--repeat` or task-selection mismatches with exit 2. A v1.2.0 output with `retest.json` but no plan is validated and migrated automatically.
+- **Self-contained HTML**: every run writes `<out>/retest.html` with verdict / classification cards, metadata, classification filter and search; attempt badges use relative links to `attempts/.../scan.html` and mark `reused`.
+- **Engineering**: 4 new unit tests (41 → **45**), `pyproject.toml` / `__init__.py` at **1.3.0**; wheel SHA256 `168e79c6c3e410a75caf60ff6ee9bdbe0684c34e6d268cd3ad982691c66c7d1b`; clean Python 3.9 and 3.12 venvs on the VM pass 45 tests, `catalog` and dry-run; `reproduce.py` 17/17.
+- **Windows live — resume v1.2.0 legacy 29-finding output**: copied the v1.2.0 all-29 output (28 complete + 1 `ERROR`) to a new directory and ran `--resume --timeout 180`: it migrated the legacy `retest.json`, **reused 28 version-1.2.0 attempts untouched with zero requests**, and reran only `rag.kb|llm09-3|L1` (version 1.3.0, `VULNERABLE`, `latency_ms=25299`, 10 requests). Final **29/29 `CONFIRMED_VULNERABLE`, 0 `INCONCLUSIVE`, `verdict=ALL_CONFIRMED`**, `resumed=true`, `reused_attempts=28`, `executed_attempts=1`, `request_count=158`, `duration_ms=287500` (262004 + 25496), 2 `execution_history` entries and a 16,432-byte `retest.html`.
+- **Windows live — fresh 2×2 plus zero-request resume**: `agent.runner|asi09-1|L1` and `chat.cracky|llm01-3|L1` ×2 gave **4/4 `VULNERABLE` → 2 `CONFIRMED_VULNERABLE`, `verdict=ALL_CONFIRMED`** (14 requests, 170162 ms); a second `--resume` reused 4/4, executed 0, made 0 new requests and finished in 50 ms wall time, with `request_count` unchanged at 14.
+- **Evidence**: `aigoat-ladder-v1.3.0-retest-resume-windows.zip` (264,401 bytes, SHA256 `4cdaaceb07da197dab3c46477e8b40a391c9c157504cffbda492b2b18670e46b`) ships with the v1.3.0 Release: original v1.2.0 `retest.json`, legacy resume, fresh 2×2 and its second resume, HTML reports, source report, logs and `SHA256SUMS.txt`.
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
 - **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), , the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison), the `#ladder` defense ladder profile (surface / delta filters, first-tier control attribution, side-by-side ladder evidence comparison), and the `#ladder-audit` ladder delta audit (surface / category filters, defense-relevant flag, ladder evidence compare).
-- **Installable production CLI `aigoat-ladder` v1.2.0**: after `pip install aigoat_ladder-1.2.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation and targeted retest of `VULNERABLE` findings from an existing report ([PRODUCTION.md](PRODUCTION.md)).
+- **Installable production CLI `aigoat-ladder` v1.3.0**: after `pip install aigoat_ladder-1.3.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation and resumable, HTML-equipped targeted retest ([PRODUCTION.md](PRODUCTION.md)).
 - **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`, same data source as the report.
 - **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 11 read-only tools (adds `aigoat_ladder_diff`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 41 unit tests plus console-script smoke.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 45 unit tests plus console-script smoke.
 
 ## 5. Quality and honest limits
 
@@ -185,14 +195,15 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # Production CLI (real target):
-# pip install aigoat_ladder-1.2.0-py3-none-any.whl
+# pip install aigoat_ladder-1.3.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest
+# aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest --resume
 ```
 
-- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.2.0
+- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.3.0
 - Previous v1.1.4 full-run report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

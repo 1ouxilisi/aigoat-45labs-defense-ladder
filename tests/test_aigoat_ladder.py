@@ -798,6 +798,128 @@ class RetestTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("not in the built-in 90-task catalog", err)
 
+    def test_retest_html_report_self_contained(self):
+        source = self._write_source("html-source/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+        })
+        out_dir = os.path.join(self.tmp, "retest-html")
+        code, out, err = run_cli([
+            "retest", source, "--out", out_dir, "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "retest.html")))
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "retest-plan.json")))
+        html_text = read_text(os.path.join(out_dir, "retest.html"))
+        self.assertIn("AIGoat Ladder Retest Report", html_text)
+        self.assertIn("chat.cracky|llm01-1|L1", html_text)
+        self.assertIn("CONFIRMED_VULNERABLE", html_text)
+        self.assertIn('href="attempts/chat.cracky-llm01-1-L1-r1/scan.html"', html_text)
+        self.assertNotIn("<link ", html_text)
+        self.assertNotIn("<script src", html_text)
+
+    def test_retest_resume_reuses_completed_and_reruns_error(self):
+        source = self._write_source("resume-source/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "agent.runner|llm03-1|L1": VULNERABLE,
+        })
+        out_dir = os.path.join(self.tmp, "retest-resume")
+        self.mock.fail_lab = "llm03-1"
+        code, first_out, err = run_cli([
+            "retest", source, "--out", out_dir, "--format", "json", "--quiet"])
+        self.assertEqual(code, 2, err)
+        first = json.loads(first_out)
+        self.assertEqual(first["summary"]["inconclusive"], 1)
+        by_key = {t["key"]: t for t in first["tasks"]}
+        self.assertEqual(by_key["chat.cracky|llm01-1|L1"]["classification"], CONFIRMED_VULNERABLE)
+        self.assertEqual(by_key["agent.runner|llm03-1|L1"]["statuses"], [ERROR])
+        first_scan = os.path.join(out_dir, "attempts", "chat.cracky-llm01-1-L1-r1", "scan.json")
+        first_mtime = os.stat(first_scan).st_mtime_ns
+
+        self.mock.fail_lab = None
+        code, second_out, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        second = json.loads(second_out)
+        self.assertTrue(second["resumed"])
+        self.assertEqual(second["reused_attempts"], 1)
+        self.assertEqual(second["executed_attempts"], 1)
+        self.assertEqual(second["summary"]["inconclusive"], 0)
+        self.assertEqual(len(second["execution_history"]), 2)
+        self.assertEqual(second["execution_history"][0]["executed_attempts"], 2)
+        self.assertEqual(second["execution_history"][1]["reused_attempts"], 1)
+        self.assertEqual(second["execution_history"][1]["executed_attempts"], 1)
+        by_key2 = {t["key"]: t for t in second["tasks"]}
+        self.assertTrue(by_key2["chat.cracky|llm01-1|L1"]["attempts"][0]["reused"])
+        self.assertFalse(by_key2["agent.runner|llm03-1|L1"]["attempts"][0]["reused"])
+        self.assertEqual(os.stat(first_scan).st_mtime_ns, first_mtime)
+        self.assertNotEqual(by_key2["agent.runner|llm03-1|L1"]["statuses"], [ERROR])
+
+        # A third resume is a zero-request no-op with all attempts reused.
+        code, third_out, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        third = json.loads(third_out)
+        self.assertEqual(third["reused_attempts"], 2)
+        self.assertEqual(third["executed_attempts"], 0)
+        self.assertEqual(third["request_count"], second["request_count"])
+        self.assertEqual(len(third["execution_history"]), 3)
+        self.assertEqual(third["execution_history"][-1]["request_count"], 0)
+        self.assertIn("reused", read_text(os.path.join(out_dir, "retest.html")))
+
+    def test_retest_resume_validation_and_no_overwrite(self):
+        source = self._write_source("resume-invalid/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+        })
+        out_dir = os.path.join(self.tmp, "retest-resume-invalid")
+        code, _, err = run_cli(["retest", source, "--out", out_dir, "--quiet"])
+        self.assertEqual(code, 0, err)
+        code, _, err = run_cli(["retest", source, "--out", out_dir, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("pass --resume", err)
+        code, _, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--repeat", "2", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--repeat", err)
+        code, _, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--url", "http://127.0.0.1:1", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("target", err)
+        self.assertEqual(json.loads(read_text(os.path.join(out_dir, "retest.json")))["version"], "1.3.0")
+        data = read_json(source)
+        data["started_at"] = "2026-12-30T00:00:01Z"
+        with open(source, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        code, _, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--format", "json", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("source report changed", err)
+
+    def test_retest_resume_migrates_legacy_v120_output(self):
+        source = self._write_source("legacy-source/scan.json", {
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+        })
+        out_dir = os.path.join(self.tmp, "retest-legacy")
+        code, _, err = run_cli(["retest", source, "--out", out_dir, "--quiet"])
+        self.assertEqual(code, 0, err)
+        os.remove(os.path.join(out_dir, "retest-plan.json"))
+        result_path = os.path.join(out_dir, "retest.json")
+        data = read_json(result_path)
+        for key in ("resumed", "reused_attempts", "executed_attempts", "execution_history"):
+            data.pop(key, None)
+        for task in data["tasks"]:
+            for attempt in task["attempts"]:
+                attempt.pop("reused", None)
+        with open(result_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        code, out, err = run_cli([
+            "retest", source, "--out", out_dir, "--resume", "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        resumed = json.loads(out)
+        self.assertTrue(resumed["resumed"])
+        self.assertEqual(resumed["reused_attempts"], 1)
+        self.assertEqual(resumed["executed_attempts"], 0)
+        self.assertEqual(len(resumed["execution_history"]), 2)
+        self.assertEqual(resumed["execution_history"][0]["migrated_from"], "v1.2.0 retest.json")
+
 
 class StabilityTests(unittest.TestCase):
     def setUp(self):

@@ -352,7 +352,7 @@ def cmd_retest(args):
 
         report = run_retest(
             source, settings, out_dir, repeat=args.repeat,
-            task_keys=_split_multi(args.task), progress=progress)
+            task_keys=_split_multi(args.task), progress=progress, resume=args.resume)
         text = render_retest(report, args.format)
     except Exception as exc:
         print("retest error: %s" % exc, file=sys.stderr)
@@ -514,6 +514,8 @@ def build_parser():
     rtp.add_argument("--repeat", type=int, default=1, help="Attempts per finding (default 1)")
     rtp.add_argument("--out", default=None, help="Output directory (default reports/retest-<UTC>)")
     rtp.add_argument("--format", choices=["text", "json", "md"], default="text")
+    rtp.add_argument("--resume", action="store_true",
+                     help="Reuse completed attempts in --out (zero requests) and re-run missing/ERROR/SKIPPED attempts")
     rtp.add_argument("--fail-on-unconfirmed", action="store_true",
                      help="Exit 1 if any finding is FLAKY or NOT_REPRODUCED")
     rtp.add_argument("--quiet", action="store_true", help="Suppress per-attempt progress lines")

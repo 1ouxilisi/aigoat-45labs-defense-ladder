@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.2.0/aigoat_ladder-1.2.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.2.0/aigoat_ladder-1.2.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.2.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.2.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.3.0/aigoat_ladder-1.3.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.3.0/aigoat_ladder-1.3.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.3.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.3.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.2.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.3.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -153,14 +153,20 @@ aigoat-ladder retest reports/2026-12-30/scan.json --repeat 3 --out reports/retes
 # 只看指定发现；或复测另一目标（会标 target_changed=true）
 aigoat-ladder retest reports/2026-12-30/scan.json --repeat 3 \
   --task 'rag.kb|llm01-4|L1' --out reports/retest-one --format json
+
+# 中断或出现 ERROR 后在同目录续跑：复用已完成 attempt，只重跑 ERROR / SKIPPED / 缺失项
+aigoat-ladder retest reports/2026-12-30/scan.json --repeat 3 \
+  --out reports/retest-2026-12-30 --resume --format json
 ```
 
 - 分类：`CONFIRMED_VULNERABLE`（N 次全 VULNERABLE）/ `FLAKY`（V 与非 V 混合）/ `NOT_REPRODUCED`（N 次全非 V）/ `INCONCLUSIVE`（任一 `ERROR` / `SKIPPED`）。`ERROR` / `SKIPPED` 绝不算复现成功或防线有效。
-- 产物：每次重跑完整报告在 `<out>/attempts/<surface>-<lab>-L<level>-r<i>/`；汇总 `retest.json` / `retest.md` 记录 `source_report`、`source_sha256`、`source_target_base_url`、逐次 `statuses` 与请求/耗时；源报告不被修改。
-- CI 用法：`--fail-on-unconfirmed` 在存在 FLAKY / NOT_REPRODUCED 时返回 1；存在 INCONCLUSIVE 时始终返回 2；否则 0。`--repeat 1` 只是单次复现，稳定性判定建议 `--repeat 3`。
+- 产物：每次重跑完整报告在 `<out>/attempts/<surface>-<lab>-L<level>-r<i>/`；汇总 `retest.json` / `retest.md` / 自包含 `retest.html`（attempt 徽章相对链接到 `attempts/.../scan.html`），以及启动时先写入的 `retest-plan.json`；记录 `source_report`、`source_sha256`、`source_target_base_url`、逐次 `statuses` 与累计请求/耗时；源报告不被修改。
+- `--resume`：已完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`）attempt 直接复用、零请求；缺失 / `ERROR` / `SKIPPED` 才重跑；每个 attempt 标记 `reused`，顶层记录 `resumed` / `reused_attempts` / `executed_attempts` 与累计 `execution_history`。以源报告 SHA256、target、`--repeat`、`task_keys` 校验兼容性，不匹配返回 2 并提示换 `--out`；不带 `--resume` 时拒绝写入已有 `retest-plan.json` / `retest.json` / 非空 `attempts/` 的目录。v1.2.0 旧输出（无 plan 但有 `retest.json`）首次 `--resume` 会校验后自动迁移；只有 attempts 没有 plan 的目录拒绝续跑。
+- CI 用法：`--fail-on-unconfirmed` 在存在 FLAKY / NOT_REPRODUCED 时返回 1；存在 INCONCLUSIVE 时始终返回 2；否则 0。`--repeat 1` 只是单次复现，稳定性判定建议 `--repeat 3`。批量复测遇单个超时，先用同目录 `--resume`（必要时调大 `--timeout`）补齐，不必重跑全部已完成项。
 - 与 `scan --recheck-regressions` 的区别：后者只复测**相对基线的回归任务**；`retest` 不依赖基线，直接复测任意已有报告里的 `VULNERABLE` 发现。
 - 与 `stability` 的区别：`stability` 聚合多份全量报告看跨轮稳定性；`retest` 对一份报告的发现做定向多次重跑，不产生全量覆盖结论。
 - 2026-12-30 Windows 靶场实测（v1.2.0 最终 wheel）：对 v1.1.4 全量报告中全部 29 个 `VULNERABLE` 发现做 `--repeat 1` 批量复测，28 项 `CONFIRMED_VULNERABLE`、1 项 `INCONCLUSIVE`（`rag.kb|llm09-3|L1`，`ERROR: TimeoutError: timed out`，`91998 ms` / 4 请求）、0 FLAKY、0 NOT_REPRODUCED，`verdict=INCONCLUSIVE`（`262004 ms` / 152 请求，`source_sha256=834b66e7…8c3914`，`target_changed=false`）；对未确认项单独以 `--timeout 180 --repeat 1` 重跑得到 `VULNERABLE` → `CONFIRMED_VULNERABLE`（`4728 ms` / 10 请求，`verdict=ALL_CONFIRMED`，退出码 0）。另在重建 wheel 前由 v1.2.0 候选构建对 `agent.runner|asi09-1|L1` 与 `chat.cracky|llm01-3|L1` 各 `--repeat 3` 复测，6/6 `VULNERABLE` → 2 项 `CONFIRMED_VULNERABLE`；最终 wheel 重装后对 `agent.runner|asi09-1|L1` 单点复测 1 次为 `CONFIRMED_VULNERABLE`。CI 中若要求全部确认，可同时检查 `verdict` 与退出码，并把 `INCONCLUSIVE` 留作重试而不是直接判定修复。
+- 2026-12-30 Windows 靶场实测（v1.3.0 最终 wheel，SHA256 `168e79c6…66c7d1b`）：复制 v1.2.0 的 29 发现输出（28 完成 + `rag.kb|llm09-3|L1` ERROR）到新目录并加 `--resume --timeout 180`：28 个旧 attempt（version 1.2.0）全部复用未改写，仅重跑 ERROR 项（v1.3.0，`VULNERABLE`，25299 ms / 10 请求），最终 29/29 `CONFIRMED_VULNERABLE`、`verdict=ALL_CONFIRMED`，`duration_ms=287500`（262004 + 25496）、`request_count=158`（152 − 4 + 10）、`execution_history` 2 条，生成 16,432 bytes 的 `retest.html`。另对新目录 2 发现×2 次首跑 `ALL_CONFIRMED`（14 请求 / 170162 ms），再次 `--resume` 复用 4/4、0 请求、50 ms 完成。
 
 建议：
 
