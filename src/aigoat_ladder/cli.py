@@ -9,6 +9,7 @@ import sys
 import time
 
 from . import __version__
+from .bundle import (build_bundle, render_bundle, render_verify, verify_bundle, verify_bundle_exit_code)
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
@@ -482,6 +483,28 @@ def cmd_policy_diff(args):
                                  fail_on_looser=bool(args.fail_on_looser))
 
 
+def cmd_bundle(args):
+    try:
+        result = build_bundle(args.inputs, args.out, force=bool(args.force))
+        text = render_bundle(result, args.format)
+    except Exception as exc:
+        print("bundle error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    return EXIT_OK
+
+
+def cmd_verify_bundle(args):
+    try:
+        result = verify_bundle(args.bundle, expected_sha256=args.sha256)
+        text = render_verify(result, args.format)
+    except Exception as exc:
+        print("verify-bundle error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    return verify_bundle_exit_code(result)
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -690,6 +713,20 @@ def build_parser():
     ppd.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
     ppd.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
     ppd.set_defaults(func=cmd_policy_diff)
+
+    bpp = sub.add_parser("bundle", help="Create a deterministic evidence ZIP with manifest.json and SHA256SUMS.txt")
+    bpp.add_argument("inputs", nargs="+", help="Files or directories to include (directory names become root paths)")
+    bpp.add_argument("--out", required=True, help="Output evidence ZIP path (a .sha256 sidecar is written beside it)")
+    bpp.add_argument("--force", action="store_true", help="Overwrite an existing bundle and checksum sidecar")
+    bpp.add_argument("--format", choices=["text", "json"], default="text")
+    bpp.set_defaults(func=cmd_bundle)
+
+    vbp = sub.add_parser("verify-bundle", help="Verify an evidence ZIP offline (path safety, manifest, SHA256SUMS, payload hashes)")
+    vbp.add_argument("bundle", help="Evidence ZIP created by the bundle command")
+    vbp.add_argument("--sha256", default=None,
+                     help="Optional pinned SHA256 of the whole ZIP (e.g. from the .sha256 sidecar)")
+    vbp.add_argument("--format", choices=["text", "json"], default="text")
+    vbp.set_defaults(func=cmd_verify_bundle)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

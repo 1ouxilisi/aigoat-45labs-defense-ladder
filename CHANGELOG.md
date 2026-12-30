@@ -1,5 +1,26 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.9.0 — 2026-12-30
+
+### Added / 新增
+
+- **确定性证据包 `bundle`**：`aigoat-ladder bundle INPUT [INPUT ...] --out ZIP [--force] [--format text|json]`。输入可为文件或目录（目录以其 basename 为根路径，递归保留相对结构）；按包内路径排序写出固定元数据的 ZIP（`date_time` `(2000,1,1,0,0,0)`、`create_system=3`、权限 `0644`、`ZIP_DEFLATED` level 9），包内写入 `manifest.json`（`bundle_format: 1`、`tool: aigoat-ladder`、`version`、`file_count`、`total_bytes`、按路径排序的 `entries: [{path,size,sha256}]`）与 `SHA256SUMS.txt`（`<sha>  <path>` 逐行规范渲染），旁写 `<out>.sha256`。拒绝符号链接、非普通文件、空目录、重复包内路径、保留名（`manifest.json` / `SHA256SUMS.txt`）、空输入与跨平台危险/非法路径（`..`、绝对路径、反斜杠、冒号、控制字符等）；zip 或 sidecar 已存在且未加 `--force` 退出 2。输出 JSON 字段 `bundle_path` / `bundle_bytes` / `sha256` / `sha256_path` / `file_count` / `total_bytes` / `entries`。
+- **离线校验 `verify-bundle`**：`aigoat-ladder verify-bundle BUNDLE [--sha256 HEX] [--format text|json]`。无需原始输入、不发网络请求；拒绝坏 ZIP、目录项、加密项、符号链接项、重复条目与非法路径；校验 `manifest.json` 字段 / 类型 / 排序 / 计数 / `total_bytes` / 条目类型；要求 `SHA256SUMS.txt` 逐字节等于 manifest 的规范渲染；要求 ZIP 内文件集合与 manifest 完全一致（无 missing / unlisted）并逐文件流式核对 size 与 sha256；`--sha256` 不匹配记为失败。结果 JSON 含 `bundle` / `ok` / `sha256` / `expected_sha256` / `bundle_format` / `bundle_version` / `file_count` / `total_bytes` / `verified_files` / `checks: {manifest, sha256sums, payload, archive_sha256}` / `errors`。退出码 0 通过 / 1 结构或哈希校验失败 / 2 输入缺失或参数非法。
+- 新增 `src/aigoat_ladder/bundle.py` 与 3 项 `BundleTests`（64 → **67 项**）：确定性 ZIP / manifest / sidecar / verify JSON+文本；篡改检测（同长度 payload 改字节、extra / missing 文件、missing manifest、SHA256SUMS 改动、错误整包 SHA、损坏 ZIP、symlink 条目、路径穿越条目、畸形 manifest、缺失文件 / 非法 `--sha256`）；输入安全与覆盖保护（缺失输入、重复输入、空目录、保留名、目录 basename 冲突、输出为目录、symlink 输入、`--force`）。
+
+### Changed / 变更
+
+- 版本 `1.8.0` → **`1.9.0`**；新增 `src/aigoat_ladder/bundle.py`，`cli.py` 接入 `bundle` / `verify-bundle` 两个子命令，`pyproject.toml`、`__init__.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步证据包与离线校验；单测计数 64 → 67。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **67 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 67 项测试、`aigoat-ladder --version` → 1.9.0、`scan --url http://127.0.0.1:18080 --dry-run`（90 SKIPPED / 0 ERROR / 0 请求）通过。
+- 跨 Python 版本确定性：用最终 wheel 安装后的 CLI 在 Python 3.9 与 3.12 上对同一输入（`a/` 下 `x.txt` 与 `sub/p.json`）执行 `bundle`，两版 ZIP SHA256 均为 `14738f3b9aeaa6a68fa9578c0bced519613f93ef2aecec048587085d320c9e12`（`file_count=2`、`total_bytes=14`）。
+- 最终 wheel：`aigoat_ladder-1.9.0-py3-none-any.whl`，`128353` bytes，SHA256 `0b27964feee6097a45fcbe6710ba9ffd9ad7f217f13dc31e3c9fc02acf6f869a`；Windows CDN 下载后重新核对 SHA 与 `.whl.sha256` 一致并强装，`aigoat-ladder --version` 输出 `aigoat-ladder 1.9.0`。
+- Windows 实机（2026-12-30，最终 wheel）：对 `v1.8.0-final\policies`（19 文件）、`v1.8.0-final\diff-mixed`（3 文件）与 `v1.1.4-releaseull-90\scan.json`（1 文件）执行 `bundle ... --out evidence.zip --format json` 得 `file_count=23`、`total_bytes=242725`、ZIP `35545` bytes、SHA256 `5052bbe51adec5ab0bb8c839010dc1c2f7c794e4b0c19e8b1e52ada254718289`，并写出 `.sha256` 旁车；同输入重建 `evidence-rebuild.zip` 同样 35,545 bytes、SHA256 完全相同。`verify-bundle evidence.zip --sha256 5052bbe5…718289 --format json` 得 `ok=true`、`verified_files=23`、四项 checks 全 true、exit 0；文本输出 `result: OK`、`files: 23/23`、`archive_sha256=not-pinned`（未传锚定）exit 0。
+- Windows 篡改与错误路径：`tampered/` 6 个负向 ZIP（payload 首字节改写 / 追加未列出文件 / 删除 `scan.json` / 删除 `manifest.json` / 改写 `SHA256SUMS.txt` / `manifest.entries` 改为对象）均 `ok=false`、exit 1，`checks.payload` 或 `checks.manifest` / `checks.sha256sums` 正确置 false，`errors` 给出对应原因；对原包传全零 `--sha256` 仅 `archive_sha256=false`、exit 1。重复输出到已存在 `evidence.zip` 无 `--force` → exit 2（`bundle output already exists ... use --force to overwrite`），`--force` 重跑 exit 0 且整包 SHA256 保持 `5052bbe5…718289`；缺失输入 / 缺失 bundle 均 exit 2。
+- 证据：`aigoat-ladder-v1.9.0-evidence-bundle-windows.zip`（`391173` bytes，SHA256 `0e45bca93b71a540cc2bc12cd8d9b43ec79a4b26f465eb099042971d16f583ac`），46 文件（含 `SHA256SUMS.txt`）根级打包，含最终 wheel 与校验、确定性证据包 `evidence.zip` 与重建副本及旁车、6 个篡改样本、`tamper_cases.py`、全部 stdout/stderr 日志、README 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.8.0 — 2026-12-30
 
 ### Added / 新增

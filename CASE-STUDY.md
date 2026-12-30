@@ -217,16 +217,26 @@
 - **Windows 实机：产物、自包含与错误路径**：8 个输出目录均写出 `policy-diff.json` / `.md` / `.html`（`diff-mixed` 5,762 / 2,130 / 9,555 bytes；`diff-loosened` 22,392 / 3,710 / 22,157 bytes）；HTML 全部自包含（0 `<link>` / `<script src>` / `<img>`、0 未替换占位符、含动作 / 方向 / 搜索筛选控件）。非空目录无 `--force` 退出码 2、`--force` 重跑退出码 0；非法 JSON、未知字段 `max_vulnerabilty`、缺失策略文件均退出码 2。Edge headless 截图 `policy-diff-mixed.png`（1400×1690，142,304 bytes）、`policy-diff-loosened-example.png`（1400×1547，121,834 bytes）、`policy-diff-loosened.png`（1400×3570，425,569 bytes，完整 29 行）。
 - **证据**：`aigoat-ladder-v1.8.0-policy-drift-windows.zip`（`790336` bytes，SHA256 `261ea2e588032fefaf449355552f71b878ef072ae5f9e5b324a718e056b81771`）随 v1.8.0 Release 发布，含最终 wheel 与校验、策略变体、8 组 JSON / MD / HTML 输出、13 组 stdout/stderr 日志、3 张 PNG、README 与 `SHA256SUMS.txt`。
 
+### 3.18 生产工具 aigoat-ladder v1.9.0 — 确定性证据包 `bundle` 与离线校验 `verify-bundle`（2026-12-30）
+
+- **问题**：安全验收报告、策略文件和策略漂移输出需要作为证据交付给评审或审计方；手工打包 ZIP 会因时间戳、文件顺序和压缩参数不同而产生不同字节，也无法证明「交付后没有被改过」。需要把一次验收的多份输入打成确定性、可重建、可离线验真的证据包。
+- **新增 `bundle`**：`aigoat-ladder bundle INPUT [INPUT ...] --out ZIP [--force] [--format text|json]`。文件或目录都可作为输入（目录以自身 basename 为根路径，递归保留相对结构）；按包内路径排序写出固定元数据的 ZIP（固定时间戳、`create_system=3`、权限 0644、`ZIP_DEFLATED` level 9），包内写 `manifest.json`（`bundle_format: 1`、`tool` / `version` / `file_count` / `total_bytes` / 按路径排序的 `entries: [{path,size,sha256}]`）与 `SHA256SUMS.txt`，旁写 `<out>.sha256`。拒绝符号链接、非普通文件、空目录、重复路径、保留名与跨平台非法路径（`..`、绝对路径、反斜杠、冒号、控制字符等）；输出已存在且未加 `--force` 退出 2。
+- **新增 `verify-bundle`**：`aigoat-ladder verify-bundle BUNDLE [--sha256 HEX] [--format text|json]`。完全离线，拒绝坏 ZIP、目录项、加密项、符号链接项、重复条目与非法路径；校验 manifest 字段 / 类型 / 排序 / 计数 / 总体积、`SHA256SUMS.txt` 与 manifest 规范渲染逐字节一致、ZIP 文件集合无 missing / unlisted、逐文件 size 与 SHA256，以及可选整包 SHA256 锚定；结果 JSON 含 `ok` 与 `checks: {manifest, sha256sums, payload, archive_sha256}` / `errors`；退出码 0 通过 / 1 校验失败 / 2 输入或参数错误。
+- **工程**：新增 `src/aigoat_ladder/bundle.py` 与 3 项 `BundleTests`（64 → **67 项**），`pyproject.toml` / `__init__.py` 升至 **1.9.0**；VM 干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 67 项测试与 dry-run 通过，`reproduce.py` 17/17；最终 wheel 128,353 bytes，SHA256 `0b27964feee6097a45fcbe6710ba9ffd9ad7f217f13dc31e3c9fc02acf6f869a`；两版 Python 对同一输入生成的 bundle SHA256 均为 `14738f3b9aeaa6a68fa9578c0bced519613f93ef2aecec048587085d320c9e12`。
+- **Windows 实机：确定性与离线通过路径**：真实输入 `v1.8.0-final\policies`（19 文件）+ `diff-mixed`（3 文件）+ v1.1.4 全量 `scan.json`（1 文件）打成 `evidence.zip`：`file_count=23`、`total_bytes=242725`、ZIP `35545` bytes、SHA256 `5052bbe51adec5ab0bb8c839010dc1c2f7c794e4b0c19e8b1e52ada254718289`，并写出 `.sha256` 旁车；同输入以另一文件名重建得到完全相同的 35,545 bytes 与 SHA256。`verify-bundle --sha256 5052bbe5…718289 --format json` 得 `ok=true`、`verified_files=23`、四项 checks 全 true、`errors=[]`、退出码 0；文本输出 `result: OK`、`files: 23/23 payload_bytes=242725`、`archive_sha256=not-pinned`（未传锚定时）、退出码 0。
+- **Windows 实机：篡改与错误路径**：6 个负向 ZIP（同长度改写 `scan.json` 首字节 → `payload sha256 mismatch: scan.json`；追加未列出文件 → `unlisted bundle files: extra-unlisted.txt`；删除 `scan.json` → `missing bundle files: scan.json`；删除 `manifest.json` → `missing manifest.json`；改写 `SHA256SUMS.txt` → `SHA256SUMS.txt does not match manifest.json`；manifest `entries` 改为对象 → `manifest entries must be a list` 且 23 项 unlisted）均 `ok=false`、退出码 1；对原包传全零 `--sha256` 仅 `archive_sha256=false`、退出码 1。重复输出到已存在 `evidence.zip` 无 `--force` 退出码 2、`--force` 重跑退出码 0 且整包 SHA256 保持 `5052bbe5…718289`；缺失输入与缺失 bundle 均退出码 2。
+- **证据**：`aigoat-ladder-v1.9.0-evidence-bundle-windows.zip`（`391173` bytes，SHA256 `0e45bca93b71a540cc2bc12cd8d9b43ec79a4b26f465eb099042971d16f583ac`）随 v1.9.0 Release 发布，含最终 wheel 与校验、`evidence.zip` / `evidence-rebuild.zip` 与旁车、6 个篡改样本、`tamper_cases.py`、全部 stdout/stderr 日志、README 与 `SHA256SUMS.txt`。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.8.0**：`pip install aigoat_ladder-1.8.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略，以及两份策略的策略漂移审计与放宽门禁（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.9.0**：`pip install aigoat_ladder-1.9.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff / bundle / verify-bundle`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略、两份策略的策略漂移审计与放宽门禁，以及确定性证据包与离线完整性校验（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 64 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 67 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -248,7 +258,7 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.8.0-py3-none-any.whl
+# pip install aigoat_ladder-1.9.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
@@ -259,9 +269,11 @@ python3 scripts/reproduce.py
 # aigoat-ladder policy reports/latest/scan.json --policy policies/strict.json --out reports/policy-gate
 # aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --expires 2027-01-31
 # aigoat-ladder policy-diff policies/old.json policies/new.json --out reports/policy-drift --fail-on-looser
+# aigoat-ladder bundle policies/ reports/latest/ --out reports/evidence.zip
+# aigoat-ladder verify-bundle reports/evidence.zip --sha256 <expected-sha256>
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.8.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.9.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

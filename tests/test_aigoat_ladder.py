@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import tempfile
 import time
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 
 from aigoat_ladder import __version__
 from aigoat_ladder.catalog import CASES, select_cases, all_task_keys
@@ -2137,6 +2139,265 @@ class PolicyTests(unittest.TestCase):
                                 "--name", ""])
         self.assertEqual(code, 2)
         self.assertIn("non-empty string", err)
+
+
+class BundleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-bundle-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, rel, data):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        mode = "wb" if isinstance(data, bytes) else "w"
+        kwargs = {} if isinstance(data, bytes) else {"encoding": "utf-8"}
+        with open(path, mode, **kwargs) as f:
+            f.write(data)
+        return path
+
+    def _read_bundle_bytes(self, rel):
+        with open(os.path.join(self.tmp, rel), "rb") as f:
+            return f.read()
+
+    def _read_bundle_text(self, rel):
+        with open(os.path.join(self.tmp, rel), "r", encoding="utf-8") as f:
+            return f.read()
+
+    def _make_bundle(self, name="evidence.zip"):
+        evidence = os.path.join(self.tmp, "evidence")
+        self._write("evidence/notes.txt", "checked 2026-12-30\n")
+        self._write("evidence/sub/scan.json", '{"dry_run": false, "results": []}\n')
+        self._write("evidence/证据.md", "自包含证据\n")
+        policy = self._write("policy.json", '{"name": "strict", "allow_vulnerable": []}\n')
+        out = os.path.join(self.tmp, name)
+        code, stdout, stderr = run_cli(["bundle", evidence, policy, "--out", out, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        return out, json.loads(stdout), evidence, policy
+
+    def _rewrite_zip(self, src, dst, mutate):
+        entries = []
+        with zipfile.ZipFile(src, "r") as zf:
+            for info in zf.infolist():
+                entries.append((info.filename, zf.read(info)))
+        entries = mutate(entries)
+        with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, data in entries:
+                zf.writestr(name, data)
+
+    def test_bundle_deterministic_manifest_sidecar_and_verify(self):
+        out, data, _, _ = self._make_bundle("evidence-a.zip")
+        self.assertEqual(data["version"], __version__)
+        self.assertEqual(data["file_count"], 4)
+        self.assertEqual(
+            [e["path"] for e in data["entries"]],
+            ["evidence/notes.txt", "evidence/sub/scan.json", "evidence/证据.md", "policy.json"])
+        self.assertEqual(data["total_bytes"], sum(e["size"] for e in data["entries"]))
+        raw = self._read_bundle_bytes("evidence-a.zip")
+        digest = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(data["sha256"], digest)
+        self.assertEqual(data["bundle_bytes"], len(raw))
+        self.assertEqual(self._read_bundle_text("evidence-a.zip.sha256"),
+                         "%s  evidence-a.zip\n" % digest)
+        with zipfile.ZipFile(out, "r") as zf:
+            names = zf.namelist()
+            self.assertEqual(names, ["evidence/notes.txt", "evidence/sub/scan.json",
+                                     "evidence/证据.md", "policy.json",
+                                     "SHA256SUMS.txt", "manifest.json"])
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(manifest["bundle_format"], 1)
+            self.assertEqual(manifest["tool"], "aigoat-ladder")
+            self.assertEqual(manifest["version"], __version__)
+            self.assertEqual(manifest["file_count"], 4)
+            self.assertEqual(manifest["entries"], data["entries"])
+            sums = zf.read("SHA256SUMS.txt").decode("utf-8")
+            expected_sums = "".join("%s  %s\n" % (e["sha256"], e["path"]) for e in data["entries"])
+            self.assertEqual(sums, expected_sums)
+            for e in data["entries"]:
+                self.assertEqual(hashlib.sha256(zf.read(e["path"])).hexdigest(), e["sha256"])
+            infos = {i.filename: i for i in zf.infolist()}
+            self.assertEqual(infos["policy.json"].date_time, (2000, 1, 1, 0, 0, 0))
+            self.assertEqual(infos["policy.json"].compress_type, zipfile.ZIP_DEFLATED)
+        # Same inputs => bit-for-bit identical ZIP and sidecar.
+        out_b, data_b, _, _ = self._make_bundle("evidence-b.zip")
+        self.assertEqual(data_b["sha256"], digest)
+        self.assertEqual(self._read_bundle_bytes("evidence-b.zip"), raw)
+        self.assertEqual(self._read_bundle_text("evidence-b.zip.sha256"),
+                         "%s  evidence-b.zip\n" % digest)
+        # verify-bundle with and without an external archive hash anchor.
+        code, stdout, stderr = run_cli(["verify-bundle", out, "--sha256", digest, "--format", "json"])
+        self.assertEqual(code, 0, stderr)
+        v = json.loads(stdout)
+        self.assertTrue(v["ok"])
+        self.assertEqual(v["verified_files"], 4)
+        self.assertEqual(v["file_count"], 4)
+        self.assertEqual(v["checks"], {"manifest": True, "sha256sums": True,
+                                       "payload": True, "archive_sha256": True})
+        self.assertEqual(v["errors"], [])
+        code, stdout, err = run_cli(["verify-bundle", out])
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: OK", stdout)
+        self.assertIn("checks: manifest=ok sha256sums=ok payload=ok archive_sha256=not-pinned", stdout)
+        code, stdout, err = run_cli(["verify-bundle", out, "--sha256", digest])
+        self.assertEqual(code, 0, err)
+        self.assertIn("archive_sha256=ok", stdout)
+
+    def test_verify_bundle_detects_tampering_and_bad_inputs(self):
+        out, data, _, _ = self._make_bundle("evidence-tamper.zip")
+        digest = data["sha256"]
+
+        def replace_same_size(entries):
+            result = []
+            for name, payload in entries:
+                if name == "evidence/notes.txt":
+                    payload = b"X" * len(payload)
+                result.append((name, payload))
+            return result
+
+        tampered = os.path.join(self.tmp, "payload-tampered.zip")
+        self._rewrite_zip(out, tampered, replace_same_size)
+        code, stdout, _ = run_cli(["verify-bundle", tampered, "--format", "json"])
+        self.assertEqual(code, 1)
+        v = json.loads(stdout)
+        self.assertFalse(v["ok"])
+        self.assertFalse(v["checks"]["payload"])
+        self.assertIn("payload sha256 mismatch: evidence/notes.txt", " ".join(v["errors"]))
+
+        extra = os.path.join(self.tmp, "extra.zip")
+        self._rewrite_zip(out, extra, lambda entries: entries + [("evil.txt", b"unlisted")])
+        code, stdout, _ = run_cli(["verify-bundle", extra])
+        self.assertEqual(code, 1)
+        self.assertIn("unlisted bundle files: evil.txt", stdout)
+
+        missing = os.path.join(self.tmp, "missing-file.zip")
+        self._rewrite_zip(out, missing, lambda entries: [
+            (n, p) for n, p in entries if n != "policy.json"])
+        code, stdout, _ = run_cli(["verify-bundle", missing])
+        self.assertEqual(code, 1)
+        self.assertIn("missing bundle files: policy.json", stdout)
+
+        no_manifest = os.path.join(self.tmp, "no-manifest.zip")
+        self._rewrite_zip(out, no_manifest, lambda entries: [
+            (n, p) for n, p in entries if n != "manifest.json"])
+        code, stdout, _ = run_cli(["verify-bundle", no_manifest])
+        self.assertEqual(code, 1)
+        self.assertIn("missing manifest.json", stdout)
+
+        bad_sums = os.path.join(self.tmp, "bad-sums.zip")
+        self._rewrite_zip(out, bad_sums, lambda entries: [
+            (n, (p.replace(b"evidence", b"tampered") if n == "SHA256SUMS.txt" else p))
+            for n, p in entries])
+        code, stdout, _ = run_cli(["verify-bundle", bad_sums])
+        self.assertEqual(code, 1)
+        self.assertIn("SHA256SUMS.txt does not match manifest.json", stdout)
+
+        bad_manifest = os.path.join(self.tmp, "bad-manifest.zip")
+        self._rewrite_zip(out, bad_manifest, lambda entries: [
+            (n, (b'{"bundle_format": 1, "tool": "aigoat-ladder", "version": "1.9.0", '
+                 b'"file_count": 0, "total_bytes": 0, "entries": {}}' if n == "manifest.json" else p))
+            for n, p in entries])
+        code, stdout, _ = run_cli(["verify-bundle", bad_manifest])
+        self.assertEqual(code, 1)
+        self.assertIn("manifest entries must be a list", stdout)
+
+        code, stdout, _ = run_cli(["verify-bundle", out, "--sha256", "0" * 64])
+        self.assertEqual(code, 1)
+        self.assertIn("archive sha256 mismatch", stdout)
+        code, stdout, _ = run_cli(["verify-bundle", out, "--sha256", "0" * 64, "--format", "json"])
+        self.assertFalse(json.loads(stdout)["checks"]["archive_sha256"])
+
+        corrupt = os.path.join(self.tmp, "corrupt.zip")
+        with open(corrupt, "wb") as f:
+            f.write(b"not a zip")
+        code, stdout, _ = run_cli(["verify-bundle", corrupt])
+        self.assertEqual(code, 1)
+        self.assertIn("not a valid ZIP archive", stdout)
+
+        code, _, err = run_cli(["verify-bundle", os.path.join(self.tmp, "does-not-exist.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle file not found", err)
+        code, _, err = run_cli(["verify-bundle", out, "--sha256", "abc"])
+        self.assertEqual(code, 2)
+        self.assertIn("--sha256 must be", err)
+
+        # A bundle with an entry created as a symlink is rejected.
+        symlink_zip = os.path.join(self.tmp, "symlink-entry.zip")
+        with zipfile.ZipFile(symlink_zip, "w") as zf:
+            info = zipfile.ZipInfo("link")
+            info.create_system = 3
+            info.external_attr = (0o120777 << 16)
+            zf.writestr(info, "policy.json")
+        code, stdout, _ = run_cli(["verify-bundle", symlink_zip])
+        self.assertEqual(code, 1)
+        self.assertIn("symlink entry not allowed: link", stdout)
+
+        # A bundle with a traversal entry is rejected.
+        traversal_zip = os.path.join(self.tmp, "traversal.zip")
+        with zipfile.ZipFile(traversal_zip, "w") as zf:
+            zf.writestr("../escape.txt", b"x")
+        code, stdout, _ = run_cli(["verify-bundle", traversal_zip])
+        self.assertEqual(code, 1)
+        self.assertIn("unsafe bundle path: ../escape.txt", stdout)
+
+    def test_bundle_rejects_unsafe_inputs_and_enforces_overwrite(self):
+        sample = self._write("sample/a.txt", "a\n")
+        sample2 = self._write("other/a.txt", "b\n")
+        out = os.path.join(self.tmp, "nested", "bundle.zip")
+        code, stdout, err = run_cli(["bundle", sample, "--out", out])
+        self.assertEqual(code, 0, err)
+        self.assertIn("bundle:", stdout)
+        self.assertTrue(os.path.isfile(out))
+        self.assertTrue(os.path.isfile(out + ".sha256"))
+        code, _, err = run_cli(["bundle", sample2, "--out", out])
+        self.assertEqual(code, 2)
+        self.assertIn("already exists", err)
+        code, _, err = run_cli(["bundle", sample2, "--out", out, "--force"])
+        self.assertEqual(code, 0, err)
+        with zipfile.ZipFile(out, "r") as zf:
+            self.assertEqual(zf.namelist(), ["a.txt", "SHA256SUMS.txt", "manifest.json"])
+
+        code, _, err = run_cli(["bundle", os.path.join(self.tmp, "missing"),
+                                "--out", os.path.join(self.tmp, "x1.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("input not found", err)
+        code, _, err = run_cli(["bundle", sample, sample, "--out", os.path.join(self.tmp, "x2.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate bundle path: a.txt", err)
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        code, _, err = run_cli(["bundle", empty, "--out", os.path.join(self.tmp, "x4.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("input directory is empty", err)
+        reserved = self._write("reserved/manifest.json", "{}\n")
+        code, _, err = run_cli(["bundle", reserved, "--out", os.path.join(self.tmp, "x5.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("reserved bundle file name: manifest.json", err)
+        # Two directory roots with the same basename collide.
+        dup1 = self._write("one/data/a.txt", "1\n")
+        dup2 = self._write("two/data/a.txt", "2\n")
+        code, _, err = run_cli(["bundle", os.path.dirname(dup1), os.path.dirname(dup2),
+                                "--out", os.path.join(self.tmp, "x6.zip")])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate bundle path: data/a.txt", err)
+        out_dir = os.path.join(self.tmp, "out-dir")
+        os.makedirs(out_dir)
+        code, _, err = run_cli(["bundle", sample, "--out", out_dir])
+        self.assertEqual(code, 2)
+        self.assertIn("output path is a directory", err)
+        # Symlink inputs are refused where the OS allows creating them.
+        link_dir = os.path.join(self.tmp, "links")
+        os.makedirs(link_dir)
+        link = os.path.join(link_dir, "link.txt")
+        try:
+            os.symlink(sample, link)
+        except (OSError, NotImplementedError):
+            link = None
+        if link:
+            code, _, err = run_cli(["bundle", link_dir, "--out", os.path.join(self.tmp, "x7.zip")])
+            self.assertEqual(code, 2)
+            self.assertIn("symlinks are not supported", err)
+
 
 if __name__ == "__main__":
     unittest.main()

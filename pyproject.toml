@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aigoat-ladder"
-version = "1.8.0"
+version = "1.9.0"
 description = "Production CLI for running the AIGoat 45-lab defense-ladder evaluation against an AIGoat-compatible target"
 readme = "PRODUCTION.md"
 requires-python = ">=3.9"
