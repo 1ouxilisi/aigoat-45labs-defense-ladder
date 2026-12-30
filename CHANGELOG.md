@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.15.0 — 2026-12-30
+
+### Added / 新增
+
+- **`scan --bundle-audit` 一站式语义审计**：必须与 `--bundle` 同用；在 `scan --bundle` 完成确定性证据 ZIP 与 `verify-bundle` 自检后，立即调用 `audit-bundle` 的 7 项跨文件语义检查，固定写出 `<ZIP>.audit/audit-bundle.json` / `audit-bundle.md` / 自包含 `audit-bundle.html`。审计失败或异常记为 `bundle_audit_error` / `bundle_audit_result` 并返回退出码 2；审计 PASS 时保持原 scan 退出码（`policy` / `baseline` 门禁 FAIL 仍为 1）。
+- **扫描前预检（退出 2 且不创建 `--out` / ZIP）**：`--bundle-audit` 未配 `--bundle`（`--bundle-audit requires --bundle`）；`<ZIP>.audit` 已存在为非空目录且未加 `--bundle-force`（`bundle audit output directory is not empty ... (use --bundle-force to overwrite)`）；`<ZIP>.audit` 路径是普通文件（`bundle audit output path is not a directory`）。
+- **输出**：stdout 在 `bundle:` / `bundle: verified ...` 行后新增 `bundle audit: PASS|FAIL (checks=7 passed=7 failed=0)`；非 quiet 再打印 `bundle audit report: <audit-bundle.html>`；`--quiet` 只保留 `bundle audit:` 摘要行，不打印 report / sidecar / policy 路径。
+
+### Changed / 变更
+
+- **`--bundle-force` 覆写范围扩展**：同时允许覆写 ZIP、`.sha256` sidecar 与 `<ZIP>.audit/` 审计目录中已有报告。
+- 版本 `1.14.0` → **`1.15.0`**；`cli.py` 新增 `_audit_scan_bundle` 并接入 `cmd_scan` 的预检、执行、输出与退出码；`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步更新。
+- 单测 79 → **80 项**：`test_scan_bundle_one_shot_pass_fail_and_inputs` 扩展 `--bundle-audit` 正向 PASS / policy FAIL / `--quiet` / `--bundle-force` 覆写断言；新增 `test_scan_bundle_audit_flags_preflight_and_failure` 覆盖缺 `--bundle`、非空 `.audit` 无 force、`.audit` 为普通文件三类预检，以及 mock audit FAIL 时退出 2、stdout 摘要与 ZIP 仍完整可验证。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **80 tests OK**；`python3 scripts/reproduce.py` **17/17**；最终 wheel `aigoat_ladder-1.15.0-py3-none-any.whl`（161,135 bytes，SHA256 `e5814011186b9ea6828b87a03dd9e1bea99c1463da1cbb0d5c4db7b8991ed375`）在干净 Python 3.9.23 与 3.12.11 venv 安装后均为 `aigoat-ladder 1.15.0`、80 tests OK、dry-run `total=90 ... skipped=90`。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.16 + 最终 wheel）6 个正向场景全部 `bundle audit: PASS 7/7`：90 任务 `--resume` strict（退出 1，63,402 B）、allowlist PASS（退出 0，63,423 B）、`--baseline + --policy` 双 PASS（退出 0，84,120 B，14 文件）、真实单 lab `chat.cracky|llm04-1|L1` allowlist PASS（退出 0，16,873 B）与 strict + `--quiet`（退出 1，17,673 B，stdout 隐藏 report/sidecar/policy 路径）、同路径先 PASS 后 `--bundle-force` 覆写为 strict 终包（退出 1，63,432 B，ZIP 与 `.audit/` 同步更新）；6 个 ZIP 均 `verify-bundle --sha256` `ok=true`（12/12/14/12/12/12 文件）。
+- 3 类预检错误（缺 `--bundle`、非空 `.audit` 无 force、`.audit` 为普通文件）均退出 2 且未创建输出；离线 `verify_evidence.py` **158/158 PASS**（`verify_evidence.json`）；外层证据包 `evidence.zip`（542,383 bytes，SHA256 `f4117c689e723198ea7b637f1784135cbfebdab33486bb92f74840df220d7a57`，91 payload 文件 / 781,085 bytes）随 v1.15.0 Release 发布为 `aigoat-ladder-v1.15.0-bundle-audit-windows.zip`（伴 `.sha256`）；VM 下载后 `sha256sum -c` 与 `verify-bundle --sha256` 均通过（`ok=true`、`verified_files=91`）。
+
 ## aigoat-ladder v1.14.0 — 2026-12-30
 
 ### Added / 新增

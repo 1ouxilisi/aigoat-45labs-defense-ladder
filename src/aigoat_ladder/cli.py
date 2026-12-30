@@ -227,6 +227,12 @@ def _build_scan_bundle(out_dir, bundle_out, policy_path, baseline_path, force=Fa
     return result
 
 
+def _audit_scan_bundle(bundle_out, expected_sha256):
+    audit_result = audit_evidence_bundle(bundle_out, expected_sha256=expected_sha256)
+    audit_paths = write_audit(audit_result, bundle_out + ".audit", force=True)
+    return audit_result, audit_paths
+
+
 def cmd_scan(args):
     try:
         if args.baseline and args.dry_run:
@@ -237,6 +243,8 @@ def cmd_scan(args):
             raise ValueError("--bundle cannot be combined with --dry-run")
         if args.bundle_force and not args.bundle:
             raise ValueError("--bundle-force requires --bundle")
+        if args.bundle_audit and not args.bundle:
+            raise ValueError("--bundle-audit requires --bundle")
         if args.policy:
             load_policy(args.policy)
         baseline_obj = load_baseline(args.baseline) if args.baseline else None
@@ -286,6 +294,14 @@ def cmd_scan(args):
             for path, label in ((bundle_out, "bundle output"), (bundle_out + ".sha256", "bundle checksum sidecar")):
                 if os.path.exists(path) and not args.bundle_force:
                     raise ValueError("%s already exists: %s (use --bundle-force to overwrite)" % (label, args.bundle))
+            if args.bundle_audit:
+                audit_out = bundle_out + ".audit"
+                if os.path.exists(audit_out):
+                    if not os.path.isdir(audit_out):
+                        raise ValueError("bundle audit output path is not a directory: %s" % audit_out)
+                    if os.listdir(audit_out) and not args.bundle_force:
+                        raise ValueError(
+                            "bundle audit output directory is not empty: %s (use --bundle-force to overwrite)" % audit_out)
         except Exception as exc:
             print("error: %s" % exc, file=sys.stderr)
             return EXIT_ERROR
@@ -301,6 +317,9 @@ def cmd_scan(args):
     regression_path = None
     bundle_result = None
     bundle_error = None
+    bundle_audit_result = None
+    bundle_audit_paths = None
+    bundle_audit_error = None
     try:
         report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
                           checkpoint_path=(None if args.dry_run else checkpoint_path),
@@ -349,6 +368,13 @@ def cmd_scan(args):
                 out_dir, bundle_out, args.policy, args.baseline, force=bool(args.bundle_force))
         except Exception as exc:
             bundle_error = exc
+
+    if bundle_result is not None and args.bundle_audit:
+        try:
+            bundle_audit_result, bundle_audit_paths = _audit_scan_bundle(
+                bundle_out, bundle_result["sha256"])
+        except Exception as exc:
+            bundle_audit_error = exc
 
     c = report["summary"]["counts"]
     if not args.quiet:
@@ -400,10 +426,23 @@ def cmd_scan(args):
             bundle_result["file_count"], bundle_result["bundle_bytes"], bundle_result["sha256"]))
         if not args.quiet:
             print("bundle sidecar: %s" % bundle_result["sha256_path"])
+        if args.bundle_audit:
+            if bundle_audit_result is not None:
+                asum = bundle_audit_result["summary"]
+                print("bundle audit: %s (checks=%d passed=%d failed=%d)" % (
+                    bundle_audit_result["verdict"], asum["checks"], asum["passed"], asum["failed"]))
+                if not args.quiet and bundle_audit_paths:
+                    print("bundle audit report: %s" % bundle_audit_paths["html"])
+            elif bundle_audit_error is not None:
+                print("bundle audit error: %s" % bundle_audit_error, file=sys.stderr)
     elif bundle_error is not None:
         print("bundle error: %s" % bundle_error, file=sys.stderr)
 
     if bundle_error is not None:
+        return EXIT_ERROR
+    if bundle_audit_error is not None:
+        return EXIT_ERROR
+    if bundle_audit_result is not None and not bundle_audit_result.get("passed"):
         return EXIT_ERROR
     if not args.dry_run and c[ERROR] > 0:
         return EXIT_ERROR
@@ -780,7 +819,9 @@ def build_parser():
     sp.add_argument("--bundle", default=None, metavar="ZIP",
                     help="After scanning, package reports plus policy/baseline inputs into a verified deterministic evidence ZIP outside --out")
     sp.add_argument("--bundle-force", action="store_true",
-                    help="Overwrite an existing --bundle ZIP and checksum sidecar")
+                    help="Overwrite an existing --bundle ZIP, checksum sidecar and audit directory")
+    sp.add_argument("--bundle-audit", action="store_true",
+                    help="After --bundle, run audit-bundle semantic checks and write <ZIP>.audit/audit-bundle.{json,md,html}")
     sp.add_argument("--recheck-regressions", type=int, default=0, metavar="N",
                     help="Re-run each regression N times to distinguish CONFIRMED_REGRESSION from FLAKY (requires --baseline)")
     sp.add_argument("--allow-flaky", action="store_true",

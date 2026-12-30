@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -691,16 +692,26 @@ class CliIntegrationTests(unittest.TestCase):
         code, out, err = run_cli([
             "scan", "--url", self.mock.url, "--out", out_dir,
             "--lab", "llm01-1", "--levels", "1", "--policy", pass_policy,
-            "--bundle", bundle, "--backoff", "0"])
+            "--bundle", bundle, "--bundle-audit", "--backoff", "0"])
         self.assertEqual(code, 0, err)
         self.assertIn("bundle: ", out)
         self.assertIn("bundle: verified files=", out)
         self.assertIn("bundle sidecar: ", out)
+        self.assertIn("bundle audit: PASS (checks=7 passed=7 failed=0)", out)
+        self.assertIn("bundle audit report: ", out)
         self.assertTrue(os.path.exists(bundle))
         self.assertTrue(os.path.exists(bundle + ".sha256"))
         sidecar = read_text(bundle + ".sha256").split()
         self.assertEqual(len(sidecar), 2)
         self.assertEqual(sidecar[1], os.path.basename(bundle))
+        audit_dir = bundle + ".audit"
+        for name in ("audit-bundle.json", "audit-bundle.md", "audit-bundle.html"):
+            self.assertTrue(os.path.isfile(os.path.join(audit_dir, name)), name)
+        audit_json = read_json(os.path.join(audit_dir, "audit-bundle.json"))
+        self.assertEqual(audit_json["verdict"], "PASS")
+        self.assertEqual(audit_json["summary"], {"checks": 7, "passed": 7, "failed": 0})
+        self.assertEqual(audit_json["sha256"], sidecar[0])
+        self.assertIn("AIGoat Evidence Bundle Audit", read_text(os.path.join(audit_dir, "audit-bundle.html")))
         check = verify_bundle(bundle, expected_sha256=sidecar[0])
         self.assertTrue(check["ok"], check.get("errors"))
         with zipfile.ZipFile(bundle) as zf:
@@ -736,12 +747,14 @@ class CliIntegrationTests(unittest.TestCase):
             "scan", "--url", self.mock.url, "--out", fail_dir,
             "--lab", "llm01-1", "--levels", "1", "--policy", fail_policy,
             "--baseline", os.path.join(out_dir, "scan.json"),
-            "--bundle", bundle, "--bundle-force", "--backoff", "0", "--quiet"])
+            "--bundle", bundle, "--bundle-audit", "--bundle-force", "--backoff", "0", "--quiet"])
         self.assertEqual(code, 1, err)
         self.assertIn("policy: FAIL (bundle-strict, violations=2)", out)
         self.assertIn("gate: PASS", out)
         self.assertIn("bundle: verified files=", out)
+        self.assertIn("bundle audit: PASS (checks=7 passed=7 failed=0)", out)
         self.assertNotIn("bundle sidecar:", out)
+        self.assertNotIn("bundle audit report:", out)
         self.assertNotIn("policy report:", out)
         with zipfile.ZipFile(bundle) as zf:
             names = set(zf.namelist())
@@ -800,6 +813,59 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("bundle checksum sidecar already exists", err)
         self.assertFalse(os.path.exists(sidecar_out))
         self.assertEqual(read_text(existing_sidecar), "old\n")
+
+    def test_scan_bundle_audit_flags_preflight_and_failure(self):
+        code, _, err = run_cli(["scan", "--bundle-audit", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--bundle-audit requires --bundle", err)
+
+        conflict_bundle = os.path.join(self.tmp, "audit-conflict.zip")
+        conflict_dir = conflict_bundle + ".audit"
+        os.makedirs(conflict_dir)
+        keep = os.path.join(conflict_dir, "keep.txt")
+        with open(keep, "w", encoding="utf-8") as f:
+            f.write("keep\n")
+        conflict_out = os.path.join(self.tmp, "audit-conflict-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", conflict_out,
+            "--lab", "llm01-1", "--levels", "1", "--bundle", conflict_bundle,
+            "--bundle-audit", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle audit output directory is not empty", err)
+        self.assertFalse(os.path.exists(conflict_out))
+        self.assertFalse(os.path.exists(conflict_bundle))
+        self.assertEqual(read_text(keep), "keep\n")
+
+        file_bundle = os.path.join(self.tmp, "audit-file.zip")
+        with open(file_bundle + ".audit", "w", encoding="utf-8") as f:
+            f.write("x")
+        file_out = os.path.join(self.tmp, "audit-file-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", file_out,
+            "--lab", "llm01-1", "--levels", "1", "--bundle", file_bundle,
+            "--bundle-audit", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("bundle audit output path is not a directory", err)
+        self.assertFalse(os.path.exists(file_out))
+        self.assertFalse(os.path.exists(file_bundle))
+
+        # The bundle can be valid while the semantic audit reports FAIL: exit 2.
+        fail_bundle = os.path.join(self.tmp, "audit-fail.zip")
+        fail_out = os.path.join(self.tmp, "audit-fail-out")
+        fake_result = {
+            "verdict": "FAIL", "passed": False,
+            "summary": {"checks": 7, "passed": 6, "failed": 1},
+        }
+        fake_paths = {"html": fail_bundle + ".audit/audit-bundle.html"}
+        with mock.patch("aigoat_ladder.cli._audit_scan_bundle", return_value=(fake_result, fake_paths)):
+            code, out, err = run_cli([
+                "scan", "--url", self.mock.url, "--out", fail_out,
+                "--lab", "llm01-1", "--levels", "1", "--bundle", fail_bundle,
+                "--bundle-audit", "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 2, err)
+        self.assertIn("bundle audit: FAIL (checks=7 passed=6 failed=1)", out)
+        self.assertNotIn("bundle audit report:", out)
+        self.assertTrue(verify_bundle(fail_bundle)["ok"])
 
     def test_scan_recheck_argument_validation(self):
         code, _, err = run_cli(["scan", "--recheck-regressions", "2", "--quiet"])
