@@ -1,5 +1,27 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.8.0 — 2026-12-30
+
+### Added / 新增
+
+- **策略漂移审计 `policy-diff`**：`aigoat-ladder policy-diff LEFT RIGHT [--left-label L] [--right-label R] [--out DIR] [--format text|json|md|html] [--fail-on-drift] [--fail-on-looser] [--force] [--quiet]`。读取两份 `version: 1` 策略 JSON（复用 `policy.load_policy` 严格校验），按 `pattern` 对齐 waiver 并分为 `added`（looser）/ `removed`（tighter）/ `changed`（逐字段 `changes` 与聚合 `direction`）/ `unchanged_patterns`；`expires` 从无到有或缩短为 tighter、从有到无或延长为 looser，`owner` / `reason` 为 neutral；同时对比 `max_unallowed_vulnerable`、`max_vulnerable`、`max_vulnerable_l1`、`max_vulnerable_l2`、`max_errors`、`max_skipped`、`max_missing`、`max_unknown`、`max_vulnerable_by_surface.<surface>`（新增 / 降低 = tighter，移除 / 抬高 = looser），以及 `required_surfaces` / `required_tasks` 增删（增加 = tighter，移除 = looser）；`name` / `description` 变化仅记入 metadata，不算治理漂移。
+- **汇总与退出码**：`summary` 含 `verdict`（`UNCHANGED` / `METADATA_ONLY` / `TIGHTENED` / `LOOSENED` / `MIXED` / `CHANGED`）、`drift`、`direction`（none / looser / tighter / mixed / neutral）、`total_changes`、`looser_changes`、`tighter_changes`、`waivers_added` / `removed` / `changed` / `unchanged`、`cap_changes`、`requirement_changes`、`metadata_changed`。退出码 0 正常 / 1 门禁失败（`--fail-on-drift` 任意治理漂移，或 `--fail-on-looser` 任一 looser 变更）/ 2 输入或解析错误、非空输出目录未加 `--force`。
+- **产物**：`policy-diff.json`、`policy-diff.md`、自包含 `policy-diff.html`（Verdict / Looser / Tighter / Governance changes / Waivers Δ / Cap changes 卡片，Policy metadata、Document metadata、Waiver changes 表带 `data-action` / `data-direction` 与按动作 / 方向 / 关键字筛选、Cap changes 表、Requirement changes 表；无外部资源、动态文本全部 HTML 转义）；默认输出目录 `reports/policy-diff-<UTC>`；非空输出目录无 `--force` 拒绝。
+- 新增 `src/aigoat_ladder/policy_diff.py` 与 4 项 `PolicyDiffTests`（60 → **64 项**）：无变更 / 仅元数据 / 输出与 HTML 自包含 / 覆盖保护；waiver 全类分类与 HTML 注入转义；上限与 required 项方向、`--fail-on-drift` / `--fail-on-looser` 门禁（含 removed surface cap → `null`）；非法输入与错误输出路径退出码 2。
+
+### Changed / 变更
+
+- 版本 `1.7.0` → **`1.8.0`**；`src/aigoat_ladder/policy_diff.py`（新）、`cli.py`、`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步 `policy-diff`；单测计数 60 → 64。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **64 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 64 项测试、`catalog` 与 `scan --dry-run`（90 SKIPPED）通过。
+- 最终 wheel：`aigoat_ladder-1.8.0-py3-none-any.whl`，`120942` bytes，SHA256 `2b8a81f71995479b33899dc2a1e95efaf8d4c6ca6da3d40ef88183ab88a67dfa`。
+- Windows 实机（2026-12-30，最终 wheel）：基于 v1.7.0 真实 29-waiver 快照策略 `run4-snapshot.json` 验证：`unchanged` `UNCHANGED` / drift no / changes 0 / 29 waivers unchanged，`--fail-on-drift --fail-on-looser` 退出码 0；`metadata-only` `METADATA_ONLY` / drift no / changes 0，`--fail-on-drift` 退出码 0；`loosened`（过期 `2026-12-29` → 续期 `2027-01-31`）`LOOSENED` / changes 29（looser 29）/ 29 waivers changed，`--fail-on-looser` 退出码 1；`tightened`（`2027-01-31` → 当天 `2026-12-30`）`TIGHTENED` / changes 29（tighter 29），`--fail-on-drift` 退出码 1、同比较 `--fail-on-looser` 退出码 0。
+- Windows 混合漂移：`snapshot` → `candidate-mixed` 得 `MIXED` / drift yes / direction mixed / changes 8（looser 3 / tighter 4），waivers +1/-1/~3（=25）、caps 2、requirements 1；新增 `chat.cracky|llm99-*|L1`（looser）、移除 `agent.runner|llm03-1|L1`（tighter）、`asi02-1|L1` expires 延长（looser）、`asi06-1|L1` owner/reason 中性、`asi09-1|L1` expires 缩短（tighter）、`max_vulnerable` 29→30（looser）、`max_vulnerable_l1` 29→28（tighter）、`required_tasks` 新增（tighter）；`--fail-on-drift` 与 `--fail-on-looser` 均退出码 1。`strict.json` → `waivers-example.json` 得 `LOOSENED` / changes 6（looser 6；waivers +2；required_surfaces 移除 4），`--fail-on-looser` 退出码 1。
+- Windows 产物与错误路径：8 个输出目录均含 `policy-diff.json` / `.md` / `.html`；HTML 自包含（0 `<link>` / `<script src>` / `<img>`、0 未替换占位符、含 `#f-action` / `#f-direction` / `#f-search` 筛选）；`diff-mixed` JSON 5,762 / MD 2,130 / HTML 9,555 bytes，`diff-loosened` JSON 22,392 / MD 3,710 / HTML 22,157 bytes。非空目录无 `--force` 退出码 2、`--force` 重跑退出码 0；非法 JSON、未知字段 `max_vulnerabilty`、缺失策略文件均退出码 2。Edge headless 复核截图 `policy-diff-mixed.png`（1400×1690，142,304 bytes）、`policy-diff-loosened-example.png`（1400×1547，121,834 bytes）、`policy-diff-loosened.png`（1400×3570，425,569 bytes，完整 29 行）。
+- 证据：`aigoat-ladder-v1.8.0-policy-drift-windows.zip`（`790336` bytes，SHA256 `261ea2e588032fefaf449355552f71b878ef072ae5f9e5b324a718e056b81771`），77 文件（含 `SHA256SUMS.txt`）根级打包，含最终 wheel 与校验、策略变体、8 组 diff 输出（JSON / MD / HTML）、13 组 stdout/stderr 日志、3 张 PNG、README 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.7.0 — 2026-12-30
 
 ### Added / 新增

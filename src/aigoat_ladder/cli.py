@@ -14,6 +14,8 @@ from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff
 from .history import build_history, history_exit_code, render_history, write_history
 from .policy import (evaluate_policy, policy_exit_code, policy_from_report, render_policy,
                      write_policy, write_policy_snapshot)
+from .policy_diff import (compare_policy_files, policy_diff_exit_code, render_policy_diff,
+                          write_policy_diff)
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
@@ -462,6 +464,24 @@ def cmd_history(args):
                              require_complete=bool(args.require_complete))
 
 
+def cmd_policy_diff(args):
+    try:
+        result = compare_policy_files(
+            args.left, args.right, left_label=args.left_label, right_label=args.right_label)
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("policy-diff-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_policy_diff(result, out_dir, force=bool(args.force))
+        text = render_policy_diff(result, args.format)
+    except Exception as exc:
+        print("policy-diff error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    if not args.quiet:
+        print("policy-diff: %s" % paths["html"], file=sys.stderr)
+    return policy_diff_exit_code(result, fail_on_drift=bool(args.fail_on_drift),
+                                 fail_on_looser=bool(args.fail_on_looser))
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -655,6 +675,21 @@ def build_parser():
     pip.add_argument("--force", action="store_true", help="Overwrite an existing policy file")
     pip.add_argument("--format", choices=["text", "json"], default="text")
     pip.set_defaults(func=cmd_policy_init)
+
+    ppd = sub.add_parser("policy-diff", help="Compare two acceptance policies and audit governance drift")
+    ppd.add_argument("left", help="Left/older acceptance policy JSON")
+    ppd.add_argument("right", help="Right/newer acceptance policy JSON")
+    ppd.add_argument("--left-label", default=None, help="Display label for the left policy")
+    ppd.add_argument("--right-label", default=None, help="Display label for the right policy")
+    ppd.add_argument("--out", default=None, help="Output directory (default reports/policy-diff-<UTC>)")
+    ppd.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    ppd.add_argument("--fail-on-drift", action="store_true",
+                     help="Exit 1 if any waiver, cap or requirement changes (metadata-only edits pass)")
+    ppd.add_argument("--fail-on-looser", action="store_true",
+                     help="Exit 1 if any change loosens the policy (added/extended waiver, raised cap, removed requirement)")
+    ppd.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
+    ppd.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
+    ppd.set_defaults(func=cmd_policy_diff)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.7.0/aigoat_ladder-1.7.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.7.0/aigoat_ladder-1.7.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.7.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.7.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.8.0/aigoat_ladder-1.8.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.8.0/aigoat_ladder-1.8.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.8.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.8.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.7.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.8.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -213,6 +213,7 @@ aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out 
 - 策略字段详见 [PRODUCTION.md](PRODUCTION.md) 的 `policy` 小节；`max_vulnerable` 总数含已 accepted 项；`max_missing` 相对 `required_surfaces`（默认全部 5 surface = 90 任务）计算；`required_tasks` 只认完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`），`ERROR` / `SKIPPED` 不算完成。
 - 审计豁免（v1.7.0）：`allow_vulnerable` 可写对象 `{pattern, reason, owner, expires}`（`expires` 为 UTC 日期、含当天）；过期后不再接受并报 `expired_waiver` 违规；旧字符串条目保持兼容，示例见 `policies/waivers-example.json`。
 - 快照生成（v1.7.0）：`aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --reason 'reviewed baseline' --expires 2027-01-31` 会把当前报告的 VULNERABLE 任务固化为显式豁免并写入匹配的上限；已存在文件需 `--force`。
+- 策略漂移审计（v1.8.0）：`aigoat-ladder policy-diff policies/old.json policies/new.json --out reports/policy-drift --fail-on-looser` 对比两份验收策略，列出 waiver 增删与字段变化、上限与必选项收紧/放宽；`--fail-on-drift` 拦任何治理变更，`--fail-on-looser` 只拦放宽；非空输出目录无 `--force` 返回 2。
 - 退出码：0 通过；1 任一策略违规（含 `max_unallowed_vulnerable`、总数 / L1 / L2 / surface 上限、ERROR / SKIPPED / missing / unknown、`required_tasks`）；2 策略或报告解析/校验错误（未知字段、负数、非法 version、dry-run、重复任务键等）或输出目录非空未加 `--force`。
 - 2026-12-30 Windows 实测（v1.6.0 最终 wheel，SHA256 `cdddb1ae74edf6e923b55c9c2673ec42c65de1387bfe9fd7272126ff68bcef8c`）：严格策略对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）得 29 unaccepted → FAIL 退出码 1；按该报告 29 个 VULNERABLE 生成的 allowlist + 总数/L1/L2/分 surface 上限策略得 PASS、accepted 29 / unallowed 0 退出码 0；`chat-only` 面对 24 任务子报告（7 V / 17 B）空 allowlist FAIL、补 7 项后 PASS；收紧上限加不存在 `required_tasks` 的策略一次报 4 条违规退出码 1；四轮全量 strict 依次 31 / 32 / 30 / 29 unallowed 全部 FAIL；非空目录无 `--force`、未知字段、dry-run 与缺失报告均退出码 2。
 

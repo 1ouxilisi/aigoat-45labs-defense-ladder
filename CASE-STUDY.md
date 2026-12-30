@@ -206,16 +206,27 @@
 - **Windows 实测（兼容与错误路径）**：旧字符串策略 `run4-allowlist.json` 得 PASS accepted 29 退出码 0，`strict.json` 得 FAIL 29 unallowed 退出码 1；`policy-init` 已有输出无 `--force`、`--expires 2027-02-30`、dry-run 报告均退出码 2，`--force` 重跑退出码 0；`policy` 未知豁免字段 `approver`、非法日期、重复 pattern、缺失报告、非空输出目录无 `--force` 均退出码 2，`--force` 重跑退出码 0。
 - **证据**：`aigoat-ladder-v1.7.0-waivers-windows.zip`（`886512` bytes，SHA256 `6de569e8e005ae747a92dda3578f7cf3f4a76abc531c23cfb96eabd10bd4c7aa`）随 v1.7.0 Release 发布，含最终 wheel 与校验、源报告、`policy-init` 快照策略、过期 / 当天 / 不匹配过期 / 旧字符串兼容 / 错误用例日志、PASS 与过期 FAIL 的 JSON / MD / HTML、两张 1400×3000 PNG 截图与 `SHA256SUMS.txt`。
 
+### 3.17 生产工具 aigoat-ladder v1.8.0 — 策略漂移审计 `policy-diff` 与放宽门禁（2026-12-30）
+
+- **问题**：`policy` 能判断当前报告是否达到验收标准，`policy-init` 能把当前报告固化成带 owner / reason / expires 的豁免快照，但策略文件在评审和迭代中被修改后，团队还缺少一个可审计的回答：“这次改动到底放宽了哪些豁免、抬高或移除了哪些上限、删掉了哪些必选项？” 手工 diff 两份 JSON 容易漏掉 `expires` 延长、上限抬高、`required_surfaces` 删除这类治理变化，也难以接入 CI 防放宽门禁。
+- **新增 `policy-diff`**：`aigoat-ladder policy-diff LEFT RIGHT [--left-label L] [--right-label R] [--out DIR] [--format text|json|md|html] [--fail-on-drift] [--fail-on-looser] [--force] [--quiet]`。只读两份 `version: 1` 策略 JSON（复用 `policy.load_policy` 严格校验），按 `pattern` 对齐 waiver 并分类为 `added`（looser）/ `removed`（tighter）/ `changed` / `unchanged`；`changed` 记录逐字段 `changes` 与聚合方向：`expires` 从无到有或缩短为 tighter，从有到无或延长为 looser，`owner` / `reason` 为 neutral。同时对比全部上限字段（`max_unallowed_vulnerable`、`max_vulnerable`、`max_vulnerable_l1`、`max_vulnerable_l2`、`max_errors`、`max_skipped`、`max_missing`、`max_unknown`、`max_vulnerable_by_surface.<surface>`；新增 / 降低 = tighter，移除 / 抬高 = looser）以及 `required_surfaces` / `required_tasks` 增删（增加 = tighter，移除 = looser）；`name` / `description` 变化只记入文档元数据，不算治理漂移。
+- **判定与产物**：`summary` 给出 `verdict`（`UNCHANGED` / `METADATA_ONLY` / `TIGHTENED` / `LOOSENED` / `MIXED` / `CHANGED`）、`drift`、`direction`（none / looser / tighter / mixed / neutral）、变更计数、waiver 增量、上限 / 必选项变更数与 `metadata_changed`。写出 `policy-diff.json` / `policy-diff.md` / 自包含 `policy-diff.html`（Verdict / Looser / Tighter / Governance changes / Waivers Δ / Cap changes 卡片，Policy metadata、Document metadata、Waiver changes 表按动作 / 方向 / 关键字筛选、Cap changes 表、Requirement changes 表；无外部资源、动态文本全部转义）；默认输出目录 `reports/policy-diff-<UTC>`，非空目录需 `--force`。退出码 0 正常 / 1 门禁失败（`--fail-on-drift` 任意治理漂移，`--fail-on-looser` 任一 looser 变更）/ 2 输入或解析错误。
+- **工程**：新增 `src/aigoat_ladder/policy_diff.py` 与 4 项 `PolicyDiffTests`（60 → **64 项**），`pyproject.toml` / `__init__.py` 升至 **1.8.0**；VM 干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 64 项测试、`catalog` 与 dry-run 通过，`reproduce.py` 17/17；最终 wheel 120,942 bytes，SHA256 `2b8a81f71995479b33899dc2a1e95efaf8d4c6ca6da3d40ef88183ab88a67dfa`。
+- **Windows 实机：策略漂移全分类**：基于 v1.7.0 真实 29-waiver 快照 `run4-snapshot.json`：`unchanged` 得 **UNCHANGED**、drift=no、changes 0、29 waivers unchanged，双门禁退出码 0；`metadata-only` 得 **METADATA_ONLY**、changes 0，`--fail-on-drift` 退出码 0；`loosened`（过期 `2026-12-29` → 续期 `2027-01-31`）得 **LOOSENED**、changes 29（looser 29）、29 waivers changed，`--fail-on-looser` 退出码 1；`tightened`（`2027-01-31` → 当天 `2026-12-30`）得 **TIGHTENED**、changes 29（tighter 29），`--fail-on-drift` 退出码 1、同比较 `--fail-on-looser` 退出码 0。
+- **Windows 实机：混合漂移与示例**：`snapshot` → `candidate-mixed` 得 **MIXED**、direction=mixed、changes 8（looser 3 / tighter 4）、waivers +1/-1/~3（=25）、caps 2、requirements 1：新增 `chat.cracky|llm99-*|L1`（looser）、移除 `agent.runner|llm03-1|L1`（tighter）、`agent.runner|asi02-1|L1` expires 延长（looser）、`asi06-1|L1` owner/reason 中性、`asi09-1|L1` expires 缩短（tighter）、`max_vulnerable` 29→30（looser）、`max_vulnerable_l1` 29→28（tighter）、`required_tasks` 新增（tighter）；`--fail-on-drift` 与 `--fail-on-looser` 均退出码 1。`strict.json` → `waivers-example.json` 得 **LOOSENED**、changes 6（waivers +2；required_surfaces 移除 4），`--fail-on-looser` 退出码 1。
+- **Windows 实机：产物、自包含与错误路径**：8 个输出目录均写出 `policy-diff.json` / `.md` / `.html`（`diff-mixed` 5,762 / 2,130 / 9,555 bytes；`diff-loosened` 22,392 / 3,710 / 22,157 bytes）；HTML 全部自包含（0 `<link>` / `<script src>` / `<img>`、0 未替换占位符、含动作 / 方向 / 搜索筛选控件）。非空目录无 `--force` 退出码 2、`--force` 重跑退出码 0；非法 JSON、未知字段 `max_vulnerabilty`、缺失策略文件均退出码 2。Edge headless 截图 `policy-diff-mixed.png`（1400×1690，142,304 bytes）、`policy-diff-loosened-example.png`（1400×1547，121,834 bytes）、`policy-diff-loosened.png`（1400×3570，425,569 bytes，完整 29 行）。
+- **证据**：`aigoat-ladder-v1.8.0-policy-drift-windows.zip`（`790336` bytes，SHA256 `261ea2e588032fefaf449355552f71b878ef072ae5f9e5b324a718e056b81771`）随 v1.8.0 Release 发布，含最终 wheel 与校验、策略变体、8 组 JSON / MD / HTML 输出、13 组 stdout/stderr 日志、3 张 PNG、README 与 `SHA256SUMS.txt`。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.7.0**：`pip install aigoat_ladder-1.7.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告，以及从 live 报告生成快照策略（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.8.0**：`pip install aigoat_ladder-1.8.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略，以及两份策略的策略漂移审计与放宽门禁（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 60 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 64 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -237,7 +248,7 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.7.0-py3-none-any.whl
+# pip install aigoat_ladder-1.8.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
@@ -247,9 +258,10 @@ python3 scripts/reproduce.py
 # aigoat-ladder history reports/r1/scan.json reports/r2/scan.json reports/r3/scan.json --out reports/history
 # aigoat-ladder policy reports/latest/scan.json --policy policies/strict.json --out reports/policy-gate
 # aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --expires 2027-01-31
+# aigoat-ladder policy-diff policies/old.json policies/new.json --out reports/policy-drift --fail-on-looser
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.7.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.8.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

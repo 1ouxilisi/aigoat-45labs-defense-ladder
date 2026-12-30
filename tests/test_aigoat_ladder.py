@@ -1445,6 +1445,243 @@ class StabilityTests(unittest.TestCase):
         self.assertIn("not found", err)
 
 
+
+class PolicyDiffTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-policy-diff-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _policy(self, name, data):
+        path = os.path.join(self.tmp, name + ".json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return path
+
+    def test_policy_diff_unchanged_metadata_only_and_outputs(self):
+        base = {
+            "version": 1, "name": "baseline", "description": "reviewed snapshot",
+            "allow_vulnerable": [{
+                "pattern": "agent.runner|llm03-1|L1", "owner": "sec-team",
+                "reason": "ticket SEC-42", "expires": "2027-01-31",
+            }],
+            "max_vulnerable": 1,
+        }
+        left = self._policy("unchanged-left", base)
+        right = self._policy("unchanged-right", base)
+        out_dir = os.path.join(self.tmp, "out-unchanged")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", out_dir, "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["version"], __version__)
+        self.assertEqual(data["summary"]["verdict"], "UNCHANGED")
+        self.assertFalse(data["summary"]["drift"])
+        self.assertEqual(data["summary"]["direction"], "none")
+        self.assertEqual(data["summary"]["total_changes"], 0)
+        self.assertEqual(data["waivers"]["unchanged_patterns"], ["agent.runner|llm03-1|L1"])
+        self.assertIn("policy-diff.html", err)
+        for name in ("policy-diff.json", "policy-diff.md", "policy-diff.html"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, name)))
+        html = read_text(os.path.join(out_dir, "policy-diff.html"))
+        self.assertIn("AIGoat Policy Drift Report", html)
+        self.assertIn("UNCHANGED", html)
+        self.assertIn('id="f-action"', html)
+        self.assertIn('id="f-direction"', html)
+        self.assertNotIn("__VERDICT__", html)
+        self.assertNotIn("<link", html)
+        self.assertNotIn("<script src", html)
+        self.assertNotIn("<img", html)
+        md = read_text(os.path.join(out_dir, "policy-diff.md"))
+        self.assertIn("**Verdict:** `UNCHANGED`", md)
+        text = run_cli(["policy-diff", left, right, "--out", os.path.join(self.tmp, "out-unchanged-text"),
+                        "--fail-on-drift", "--fail-on-looser"])[1]
+        self.assertIn("verdict: UNCHANGED (drift=no, direction=none)", text)
+        self.assertIn("no governance drift", text)
+        # Metadata-only edits do not count as governance drift.
+        meta = dict(base, name="renamed", description="only docs changed")
+        left2 = self._policy("meta-left", base)
+        right2 = self._policy("meta-right", meta)
+        code, out, err = run_cli(["policy-diff", left2, right2, "--out", os.path.join(self.tmp, "out-meta"),
+                                  "--format", "json", "--fail-on-drift"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["verdict"], "METADATA_ONLY")
+        self.assertFalse(data["summary"]["drift"])
+        self.assertTrue(data["summary"]["metadata_changed"])
+        self.assertTrue(data["metadata"]["name"]["changed"])
+        self.assertTrue(data["metadata"]["description"]["changed"])
+        # Overwrite protection on a non-empty output directory.
+        code, _, err = run_cli(["policy-diff", left, right, "--out", out_dir])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", err)
+        code, _, err = run_cli(["policy-diff", left, right, "--out", out_dir, "--force"])
+        self.assertEqual(code, 0, err)
+
+    def test_policy_diff_waivers_classification_and_escaping(self):
+        left = self._policy("waiver-left", {
+            "name": "waiver-left",
+            "allow_vulnerable": [
+                {"pattern": "keep", "owner": "sec-team", "reason": "keep", "expires": "2027-01-31"},
+                {"pattern": "remove-me", "owner": "sec-team", "reason": "old", "expires": "2027-01-31"},
+                {"pattern": "extend", "owner": "a", "expires": "2027-01-31"},
+                {"pattern": "shorten", "owner": "a", "expires": "2027-12-31"},
+                {"pattern": "meta", "owner": "a", "reason": "old reason", "expires": "2027-06-30"},
+                "legacy|entry|L1",
+            ],
+        })
+        right = self._policy("waiver-right", {
+            "name": "waiver-right",
+            "allow_vulnerable": [
+                {"pattern": "keep", "owner": "sec-team", "reason": "keep", "expires": "2027-01-31"},
+                {"pattern": "extend", "owner": "a", "expires": "2027-06-30"},
+                {"pattern": "shorten", "owner": "a", "expires": "2027-01-31"},
+                {"pattern": "meta", "owner": "b", "reason": "new reason", "expires": "2027-06-30"},
+                "legacy|entry|L1",
+                {"pattern": "add-me", "owner": "sec-team", "reason": "<script>alert('xss')</script>",
+                 "expires": "2027-01-31"},
+            ],
+        })
+        out_dir = os.path.join(self.tmp, "out-waivers")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", out_dir, "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual(s["verdict"], "MIXED")
+        self.assertTrue(s["drift"])
+        self.assertEqual(s["direction"], "mixed")
+        self.assertEqual((s["waivers_added"], s["waivers_removed"], s["waivers_changed"],
+                          s["waivers_unchanged"]), (1, 1, 3, 2))
+        self.assertEqual(s["total_changes"], 5)
+        self.assertEqual((s["looser_changes"], s["tighter_changes"]), (2, 2))
+        self.assertEqual([w["pattern"] for w in data["waivers"]["added"]], ["add-me"])
+        self.assertEqual([w["pattern"] for w in data["waivers"]["removed"]], ["remove-me"])
+        changed = {w["pattern"]: w for w in data["waivers"]["changed"]}
+        self.assertEqual(changed["extend"]["direction"], "looser")
+        self.assertEqual(changed["shorten"]["direction"], "tighter")
+        self.assertEqual(changed["meta"]["direction"], "neutral")
+        self.assertEqual(changed["meta"]["changed_fields"], ["owner", "reason"])
+        self.assertEqual(changed["extend"]["changes"][0], {
+            "field": "expires", "left": "2027-01-31", "right": "2027-06-30", "direction": "looser",
+        })
+        self.assertEqual(changed["meta"]["left"]["owner"], "a")
+        self.assertEqual(changed["meta"]["right"]["owner"], "b")
+        html = read_text(os.path.join(out_dir, "policy-diff.html"))
+        self.assertIn("MIXED", html)
+        self.assertIn('data-action="added"', html)
+        self.assertIn('data-action="removed"', html)
+        self.assertIn('data-action="changed"', html)
+        self.assertIn("&lt;script&gt;alert", html)
+        self.assertNotIn("<script>alert('xss')</script>", html)
+        self.assertNotIn("__WAIVER_ROWS__", html)
+        md = read_text(os.path.join(out_dir, "policy-diff.md"))
+        self.assertIn("### Added (looser)", md)
+        self.assertIn("### Removed (tighter)", md)
+        self.assertIn("2027-01-31` → `2027-06-30` (looser)", md)
+        text = run_cli(["policy-diff", left, right, "--out", os.path.join(self.tmp, "out-waivers-text"),
+                        "--fail-on-drift"])[0]
+        self.assertEqual(text, 1)
+        code, out, err = run_cli(["policy-diff", left, right, "--out", os.path.join(self.tmp, "out-waivers-looser"),
+                                  "--fail-on-looser"])
+        self.assertEqual(code, 1)
+        self.assertIn("[ADDED] add-me", out)
+        self.assertIn("[REMOVED] remove-me", out)
+        self.assertIn("[CHANGED] extend [looser]", out)
+        self.assertIn("expires 2027-01-31 -> 2027-06-30 (looser)", out)
+
+    def test_policy_diff_caps_requirements_directions_and_gates(self):
+        base = {
+            "name": "caps",
+            "allow_vulnerable": ["chat.cracky|llm01-*|L1"],
+            "max_vulnerable": 5,
+            "max_vulnerable_by_surface": {"chat.cracky": 1},
+            "required_surfaces": ["chat.cracky"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        }
+        tighter = {
+            "name": "caps",
+            "allow_vulnerable": [],
+            "max_vulnerable": 3,
+            "max_vulnerable_by_surface": {"chat.cracky": 1, "rag.kb": 2},
+            "required_surfaces": ["chat.cracky", "rag.kb"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        }
+        left = self._policy("caps-left", base)
+        right = self._policy("caps-tight", tighter)
+        out_dir = os.path.join(self.tmp, "out-tighter")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", out_dir, "--format", "json",
+                                  "--fail-on-drift"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual(s["verdict"], "TIGHTENED")
+        self.assertEqual(s["direction"], "tighter")
+        self.assertEqual(s["waivers_removed"], 1)
+        self.assertEqual(s["cap_changes"], 2)
+        self.assertEqual(s["requirement_changes"], 1)
+        self.assertEqual(s["looser_changes"], 0)
+        self.assertEqual(s["tighter_changes"], 4)
+        caps = {c["field"]: c for c in data["cap_changes"]}
+        self.assertEqual(caps["max_vulnerable"]["direction"], "tighter")
+        self.assertEqual(caps["max_vulnerable_by_surface.rag.kb"], {
+            "field": "max_vulnerable_by_surface.rag.kb", "scope": "surface:rag.kb",
+            "left": None, "right": 2, "change": "added", "direction": "tighter",
+        })
+        self.assertEqual(data["requirement_changes"], [{
+            "kind": "required_surfaces", "value": "rag.kb", "change": "added",
+            "direction": "tighter",
+        }])
+        code, _, _ = run_cli(["policy-diff", left, right, "--out", os.path.join(self.tmp, "out-tighter-ok"),
+                              "--fail-on-looser"])
+        self.assertEqual(code, 0)
+        # Reverse comparison is looser, including removing a surface cap (value -> null).
+        code, out, err = run_cli(["policy-diff", right, left, "--out", os.path.join(self.tmp, "out-looser"),
+                                  "--format", "json", "--fail-on-looser"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual(s["verdict"], "LOOSENED")
+        self.assertEqual((s["looser_changes"], s["tighter_changes"]), (4, 0))
+        caps = {c["field"]: c for c in data["cap_changes"]}
+        self.assertEqual(caps["max_vulnerable_by_surface.rag.kb"]["change"], "removed")
+        self.assertIsNone(caps["max_vulnerable_by_surface.rag.kb"]["right"])
+        self.assertEqual(caps["max_vulnerable_by_surface.rag.kb"]["direction"], "looser")
+        self.assertEqual(data["requirement_changes"][0]["direction"], "looser")
+        # Mixed caps: one lowered, one raised.
+        mixed = dict(base, max_vulnerable=4, max_errors=1)
+        mixed_path = self._policy("caps-mixed", mixed)
+        code, out, err = run_cli(["policy-diff", left, mixed_path, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-mixed"), "--fail-on-looser"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["verdict"], "MIXED")
+        self.assertEqual(data["summary"]["direction"], "mixed")
+
+    def test_policy_diff_invalid_inputs_and_output_errors(self):
+        good = self._policy("good", {"name": "good"})
+        bad_json = os.path.join(self.tmp, "bad.json")
+        with open(bad_json, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        missing = os.path.join(self.tmp, "missing.json")
+        for left, right, needle in [
+            (missing, good, "policy file not found"),
+            (good, bad_json, "invalid JSON"),
+            (good, self._policy("unknown-field", {"max_vulnerabilty": 1}), "unknown policy field"),
+            (good, self._policy("bad-waiver-date", {"allow_vulnerable": [{
+                "pattern": "a", "expires": "2026-02-30"}]}), "not a valid calendar date"),
+        ]:
+            code, out, err = run_cli(["policy-diff", left, right,
+                                      "--out", os.path.join(self.tmp, "bad-out")])
+            self.assertEqual(code, 2, (left, right, err))
+            self.assertIn(needle, err)
+            self.assertEqual(out, "")
+        blocked = os.path.join(self.tmp, "not-a-dir")
+        with open(blocked, "w", encoding="utf-8") as f:
+            f.write("x")
+        code, _, err = run_cli(["policy-diff", good, good, "--out", blocked])
+        self.assertEqual(code, 2)
+        self.assertIn("not a directory", err)
+
 if __name__ == "__main__":
     unittest.main()
 
