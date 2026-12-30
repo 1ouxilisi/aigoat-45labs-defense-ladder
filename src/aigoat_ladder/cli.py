@@ -11,6 +11,7 @@ import time
 from . import __version__
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
+from .history import build_history, history_exit_code, render_history, write_history
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
@@ -392,6 +393,28 @@ def cmd_diff(args):
                           require_complete=bool(args.require_complete))
 
 
+def cmd_history(args):
+    try:
+        if int(args.max_regressions) < 0:
+            raise ValueError("--max-regressions must be >= 0")
+        result = build_history(
+            args.reports, labels=args.label,
+            allow_mixed_targets=bool(args.allow_mixed_targets))
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("history-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_history(result, out_dir, force=bool(args.force))
+        text = render_history(result, args.format)
+    except Exception as exc:
+        print("history error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    if not args.quiet:
+        print("history: %s" % paths["html"], file=sys.stderr)
+    return history_exit_code(result, fail_on_regressions=bool(args.fail_on_regressions),
+                             max_regressions=int(args.max_regressions),
+                             require_complete=bool(args.require_complete))
+
+
 def cmd_regression(args):
     try:
         with open(args.report, "r", encoding="utf-8") as f:
@@ -546,6 +569,24 @@ def build_parser():
                      help="Exit 1 if any finding is FLAKY or NOT_REPRODUCED")
     rtp.add_argument("--quiet", action="store_true", help="Suppress per-attempt progress lines")
     rtp.set_defaults(func=cmd_retest)
+
+    hp = sub.add_parser("history", help="Aggregate a chronological series of scan reports into a trend dashboard")
+    hp.add_argument("reports", nargs="+", help="Chronological scan.json files or report directories (at least two distinct live reports)")
+    hp.add_argument("--label", action="append", default=None,
+                    help="Display label per report (repeatable, one per report, in order)")
+    hp.add_argument("--out", default=None, help="Output directory (default reports/history-<UTC>)")
+    hp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    hp.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
+    hp.add_argument("--allow-mixed-targets", action="store_true", default=False,
+                    help="Allow combining reports collected from different target base URLs")
+    hp.add_argument("--fail-on-regressions", action="store_true",
+                    help="Exit 1 if regressions in the latest pair exceed --max-regressions")
+    hp.add_argument("--max-regressions", type=int, default=0,
+                    help="Allowed regressions in the latest pair with --fail-on-regressions (default 0)")
+    hp.add_argument("--require-complete", action="store_true",
+                    help="Exit 1 if the latest report is missing earlier tasks or has SKIPPED tasks")
+    hp.add_argument("--quiet", action="store_true", help="Suppress output paths on stderr")
+    hp.set_defaults(func=cmd_history)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

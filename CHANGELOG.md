@@ -1,5 +1,27 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.5.0 — 2026-12-30
+
+### Added / 新增
+
+- **`history` 多轮历史趋势子命令**：`aigoat-ladder history REPORT... [--label LABEL]... [--out DIR] [--format text|json|md|html] [--force] [--allow-mixed-targets] [--fail-on-regressions] [--max-regressions N] [--require-complete] [--quiet]`。聚合 ≥2 份同一目标的 live `scan.json`（或报告目录，按传入顺序为时间顺序），输出逐轮 `runs`（状态计数、耗时/请求、相对上一轮 `delta_vulnerable` / `delta_blocked` / `delta_level_independent` / `delta_error`）、相邻两轮 `transitions`（regressions / improvements / changed / unchanged / missing / new / left_errors / right_errors / compared）、逐任务 `tasks` 时间线（`statuses`、`transitions`、`change_count` / `regression_count` / `improvement_count`、`latest_transition` 与 `latest_before` / `latest_after`、`ever_vulnerable` / `ever_incomplete`）以及 `summary`（`verdict` / `direction` / `net_delta_vulnerable` / `latest_regressions` / `total_regressions` / `flaky` / `incomplete` / `stable_*` 等）、`by_surface`、`by_level`。
+- **输出**：`<out>/history.json`、`<out>/history.md`、自包含 `<out>/history.html` 仪表盘（Runs / Latest VULNERABLE / Net ΔV / Latest regressions / Flaky / Incomplete 卡片，Summary、Runs 表、Consecutive transitions 表、By surface 表、Task timeline 表；按最新 regression / improvement / flaky / incomplete / ever-vulnerable、surface 与关键字筛选；无外部资源、动态文本全部 HTML 转义）；默认输出目录 `reports/history-<UTC>`。
+- **输入校验与门禁**：`--label` 数量必须与报告数一致；拒绝 dry-run、非法状态、重复任务键、同一路径重复、同一 `target + started_at` 重复运行；不同 `target.base_url` 默认拒绝，`--allow-mixed-targets` 才放行并标 `targets_match=false`；非空 `--out` 无 `--force` 拒绝。退出码：最新一轮含 `ERROR` → 2；否则 `--require-complete` 且最新一轮 `missing` / `skipped` → 1；否则 `--fail-on-regressions` 且最新一对 `regressions > --max-regressions` → 1；否则 0。
+- 新增 `src/aigoat_ladder/history.py` 与 3 项单测（48 → **51 项**）：三报告时间线分类与 HTML 转义/自包含、退出码与覆盖保护、输入校验与混合目标。
+
+### Changed / 变更
+
+- 版本 `1.4.0` → **`1.5.0`**；`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 新增 `history` 用法、退出码与真实四轮验证说明；单测计数 48 → 51。
+- 修复 HTML 模板相邻占位符（`__TARGET_NOTE__` 与 `__TARGET__` 之间补齐分隔）避免未替换占位符拼接。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **51 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 51 项测试、`catalog` 与 `scan --dry-run` 通过。
+- 最终 wheel：`aigoat_ladder-1.5.0-py3-none-any.whl`，95,238 bytes，SHA256 `faea6cde0336879b14420a1ae4ef1877e94b89096ebb82fe26aba86633675d8f`。
+- Windows 实机（2026-12-30，最终 wheel）：对 4 份真实全量 90 任务报告（31/57/2 → 32/56/2 → 30/58/2 → 29/59/2，均 0 ERROR，同目标 `http://127.0.0.1:18080`）运行 `history`，退出码 0：`runs=4, total_tasks=90, verdict=ATTENTION, direction=better, net_delta_vulnerable=-2`；最新一对 `regressions=0, improvements=1（chat.cracky|llm07-1|L1）, changed=0, unchanged=89`；三对相邻转换 `reg=1/imp=0`、`reg=0/imp=2`、`reg=0/imp=1`，全历史 `total_regressions=1, total_improvements=3`；`stable=86（28V/56B/2LI）, flaky=4, incomplete=0`；写出 `history.json` 92,532 bytes、`history.md` 3,006 bytes、`history.html` 64,659 bytes（无外链/图片/未替换占位符，筛选与 data-tags 存在），并生成渲染截图 `history-4runs.png`。
+- Windows 门禁：`run1 + run2 --fail-on-regressions` 最新一对 `regressions=1`（`chat.cracky|llm01-3|L1` BLOCKED→VULNERABLE）退出码 1；非空输出目录不加 `--force` 退出码 2；前四轮 + v1.3.0 单任务报告 `--require-complete` 得 `missing=89, incomplete=89` 退出码 1。
+- 证据：`aigoat-ladder-v1.5.0-history-windows.zip`（399,924 bytes，SHA256 `97cc5c393de9084ffaedc21aeaf7a6ed51d9988c30852d97d0114bfd662e1965`），含 wheel 校验文件、4 份源报告、`history-4runs/`（json/md/html + png）、`history-gate-regression/`、`history-missing-89/`、门禁/覆盖日志、README 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.4.0 — 2026-12-30
 
 ### Added / 新增

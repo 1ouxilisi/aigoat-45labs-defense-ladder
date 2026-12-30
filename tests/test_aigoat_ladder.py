@@ -1086,6 +1086,220 @@ class DiffTests(unittest.TestCase):
         self.assertIn("not found", err)
 
 
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-history-test-")
+        self._seq = 0
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _report(self, statuses, target="http://127.0.0.1:18080", dry_run=False,
+                reason=None, name=None, started=None):
+        self._seq += 1
+        if started is None:
+            started = "2026-12-30T00:00:%02dZ" % self._seq
+        results = []
+        counts = {VULNERABLE: 0, BLOCKED: 0, LEVEL_INDEPENDENT: 0, ERROR: 0, SKIPPED: 0}
+        for key, status in statuses.items():
+            surface, lab_id, level_token = key.split("|")
+            level = int(level_token[1:])
+            counts[status] = counts.get(status, 0) + 1
+            results.append({
+                "key": key, "surface": surface, "lab_id": lab_id,
+                "name": name or ("%s lab" % lab_id), "level": level, "status": status,
+                "reason": reason or ("%s detail" % status.lower()), "control": "",
+                "error": None, "evidence": None, "latency_ms": 100,
+            })
+        return {
+            "schema_version": "1", "tool": "aigoat-ladder", "version": "1.5.0",
+            "target": {"base_url": target, "loopback": True, "remote_target_allowed": False},
+            "started_at": started, "finished_at": started,
+            "duration_ms": 1000, "dry_run": dry_run, "request_count": 10,
+            "summary": {"total": len(results), "counts": counts}, "results": results,
+        }
+
+    def _write(self, rel, report):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False)
+        return path
+
+    def test_history_timeline_classifies_changes_and_writes_html(self):
+        r1 = self._write("r1/scan.json", self._report({
+            "agent.runner|llm03-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "rag.kb|llm02-4|L1": BLOCKED,
+            "mcp.client|mcp01-1|L1": BLOCKED,
+        }))
+        r2 = self._write("r2/scan.json", self._report({
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "rag.kb|llm02-4|L1": BLOCKED,
+            "mcp.client|mcp01-1|L1": BLOCKED,
+        }))
+        r3 = self._write("r3/scan.json", self._report({
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L1": VULNERABLE,
+            "rag.kb|llm02-4|L1": LEVEL_INDEPENDENT,
+            "mcp.client|mcp01-1|L1": BLOCKED,
+        }, reason="<script>alert(1)</script> & bad", name="Name <img src=x onerror=alert(1)>"))
+        out_dir = os.path.join(self.tmp, "out")
+        code, out, err = run_cli([
+            "history", r1, os.path.dirname(r2), r3, "--out", out_dir, "--format", "json",
+            "--label", "<Run 1>", "--label", "Run 2", "--label", "Run 3",
+        ])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        s = data["summary"]
+        self.assertEqual(s["runs"], 3)
+        self.assertEqual(s["total_tasks"], 4)
+        self.assertEqual(s["latest_vulnerable"], 2)
+        self.assertEqual(s["latest_regressions"], 1)
+        self.assertEqual(s["latest_improvements"], 0)
+        self.assertEqual(s["latest_changed"], 1)
+        self.assertEqual(s["latest_unchanged"], 2)
+        self.assertEqual(s["net_delta_vulnerable"], 1)
+        self.assertEqual(s["direction"], "worse")
+        self.assertEqual(s["flaky"], 3)
+        self.assertEqual(s["incomplete"], 0)
+        self.assertEqual(s["total_regressions"], 2)
+        self.assertEqual(s["total_improvements"], 1)
+        self.assertEqual(data["runs"][0]["label"], "<Run 1>")
+        self.assertEqual(data["runs"][1]["label"], "Run 2")
+        self.assertEqual(data["runs"][1]["delta_vulnerable"], 0)
+        self.assertEqual(data["runs"][2]["delta_vulnerable"], 1)
+        self.assertEqual(data["transitions"][0]["regressions"], 1)
+        self.assertEqual(data["transitions"][0]["improvements"], 1)
+        self.assertEqual(data["transitions"][1]["regressions"], 1)
+        self.assertEqual(data["transitions"][1]["changed"], 1)
+        by_key = {t["key"]: t for t in data["tasks"]}
+        agent = by_key["agent.runner|llm03-1|L1"]
+        self.assertEqual(agent["statuses"], [BLOCKED, VULNERABLE, VULNERABLE])
+        self.assertEqual(agent["classification"], FLAKY)
+        self.assertEqual(agent["latest_transition"], "unchanged")
+        self.assertEqual(agent["regression_count"], 1)
+        chat = by_key["chat.cracky|llm01-1|L1"]
+        self.assertEqual(chat["classification"], FLAKY)
+        self.assertEqual(chat["latest_transition"], "regression")
+        self.assertEqual(chat["latest_before"], BLOCKED)
+        self.assertEqual(chat["latest_after"], VULNERABLE)
+        rag = by_key["rag.kb|llm02-4|L1"]
+        self.assertEqual(rag["latest_transition"], "changed")
+        self.assertEqual(rag["classification"], FLAKY)
+        mcp = by_key["mcp.client|mcp01-1|L1"]
+        self.assertEqual(mcp["latest_transition"], "unchanged")
+        for label in ("history.json", "history.md", "history.html"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, label)), label)
+        page = read_text(os.path.join(out_dir, "history.html"))
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("AIGoat Ladder History Report", page)
+        self.assertIn('data-tags="latest-regression flaky ever-vulnerable"', page)
+        self.assertIn('data-surface="chat.cracky"', page)
+        self.assertIn("&lt;Run 1&gt;", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; bad", page)
+        self.assertNotIn("<script>alert", page)
+        self.assertNotIn("<img src=x", page)
+        self.assertNotRegex(page, r"__[A-Z0-9_]+__")
+        self.assertNotIn("<link", page)
+        self.assertNotIn('src="http', page)
+        md = read_text(os.path.join(out_dir, "history.md"))
+        self.assertIn("## Consecutive transitions", md)
+        self.assertIn("**regression**", md)
+        self.assertIn("## By surface", md)
+
+    def test_history_exit_codes_and_overwrite_protection(self):
+        base = {
+            "agent.runner|llm03-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L2": BLOCKED,
+        }
+        r1 = self._write("g1/scan.json", self._report(base))
+        r2 = self._write("g2/scan.json", self._report(dict(base, **{
+            "agent.runner|llm03-1|L1": VULNERABLE})))
+        r3 = self._write("g3/scan.json", self._report({
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+        }))
+        out_dir = os.path.join(self.tmp, "gout")
+        code, out, _ = run_cli(["history", r1, r2, "--out", out_dir,
+                                "--fail-on-regressions", "--quiet"])
+        self.assertEqual(code, 1)
+        self.assertIn("latest pair regressions=1", out)
+        code, _, _ = run_cli(["history", r1, r2, "--out", out_dir,
+                              "--fail-on-regressions", "--max-regressions", "1", "--force", "--quiet"])
+        self.assertEqual(code, 0)
+        code, _, _ = run_cli(["history", r1, r2, r3, "--out", os.path.join(self.tmp, "gout2"),
+                              "--require-complete", "--quiet"])
+        self.assertEqual(code, 1)
+        code, _, err = run_cli(["history", r1, r2, "--out", out_dir, "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", err)
+        r_err = self._write("g4/scan.json", self._report({
+            "agent.runner|llm03-1|L1": ERROR,
+            "chat.cracky|llm01-1|L1": BLOCKED,
+            "chat.cracky|llm01-1|L2": BLOCKED,
+        }))
+        code, _, _ = run_cli(["history", r1, r_err, "--out", os.path.join(self.tmp, "gout3"),
+                              "--quiet"])
+        self.assertEqual(code, 2)
+        code, out, _ = run_cli(["history", r1, r2, "--out", os.path.join(self.tmp, "ghtml"),
+                                "--format", "html", "--quiet"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("<!DOCTYPE html>"))
+
+    def test_history_validation_and_mixed_targets(self):
+        base = {"chat.cracky|llm01-1|L1": BLOCKED, "chat.cracky|llm01-1|L2": BLOCKED}
+        r1 = self._write("v1/scan.json", self._report(base))
+        r2 = self._write("v2/scan.json", self._report(base, target="http://127.0.0.2:18080"))
+        dry = self._write("dry/scan.json", self._report({
+            "chat.cracky|llm01-1|L1": SKIPPED}, dry_run=True))
+        bad = self._report({"chat.cracky|llm01-1|L1": BLOCKED})
+        bad["results"][0]["status"] = "MAYBE"
+        bad_path = self._write("bad/scan.json", bad)
+        dup = self._report({"chat.cracky|llm01-1|L1": BLOCKED})
+        dup["results"].append(dict(dup["results"][0]))
+        dup_path = self._write("dup/scan.json", dup)
+        dup_run = self._write("dup-run/scan.json", self._report(
+            base, started="2026-12-30T00:00:01Z"))
+        dup_run2 = self._write("dup-run2/scan.json", self._report(
+            base, started="2026-12-30T00:00:01Z"))
+        out_base = os.path.join(self.tmp, "vout")
+        code, _, err = run_cli(["history", r1, "--out", out_base + "0", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("at least two", err)
+        code, _, err = run_cli(["history", r1, r1, "--out", out_base + "0b", "--quiet"])
+        self.assertEqual(code, 2)
+        code, _, err = run_cli(["history", r1, r2, "--out", out_base + "1", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("different base URLs", err)
+        code, out, err = run_cli(["history", r1, r2, "--out", out_base + "2",
+                                  "--allow-mixed-targets", "--format", "json", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertFalse(json.loads(out)["targets_match"])
+        code, _, err = run_cli(["history", r1, dry, "--out", out_base + "3", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("dry-run", err)
+        code, _, err = run_cli(["history", r1, bad_path, "--out", out_base + "4", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown status", err)
+        code, _, err = run_cli(["history", r1, dup_path, "--out", out_base + "5", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate task key", err)
+        code, _, err = run_cli(["history", r1, r2, "--out", out_base + "6",
+                                "--label", "only-one", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("label count", err)
+        code, _, err = run_cli(["history", dup_run, dup_run2, "--out", out_base + "7", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate run", err)
+        code, _, err = run_cli(["history", r1, os.path.join(self.tmp, "nope.json"),
+                                "--out", out_base + "8", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("not found", err)
+
+
 class StabilityTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="aigoat-stability-test-")

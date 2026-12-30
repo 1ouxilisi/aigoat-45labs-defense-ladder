@@ -174,16 +174,26 @@ The ladder profile yields 10 cross-model deltas, but not all 10 are defense delt
 - **Windows live — gates and overwrite guard**: adding `--fail-on-regressions` exited 1; comparing against a single-task v1.3.0 attempt report with `--require-complete` gave `compared=1, unchanged=1, missing=89` and exited 1; reusing the same output directory without `--force` exited 2 (`use --force to overwrite`).
 - **Evidence**: `aigoat-ladder-v1.4.0-diff-windows.zip` (170,181 bytes, SHA256 `4bf24ad7b27181ee408511acfc003090b643dc1e4c279e4d77de82e2f3176cff`) ships with the v1.4.0 Release: two source reports, `diff-full-v113-vs-v114/` (json/md/html + stdout), `diff-full-gate/`, `diff-missing-89/`, overwrite-refusal log and `SHA256SUMS.txt`.
 
+### 3.14 Production CLI aigoat-ladder v1.5.0 — multi-run `history` trends and a self-contained HTML dashboard (2026-12-30)
+
+- **Problem**: `stability` only classifies tasks across runs, and `diff` compares just two reports; teams need one timeline over consecutive full scans showing per-run counts, each adjacent pair's regressions/improvements and every task's complete trajectory from the first run to the latest.
+- **New `history`**: `aigoat-ladder history REPORT... [--label LABEL]... [--out DIR] [--format text|json|md|html] [--force] [--allow-mixed-targets] [--fail-on-regressions] [--max-regressions N] [--require-complete] [--quiet]`. Aggregates ≥2 live `scan.json` files (or report directories) for the same target in the supplied chronological order, producing per-run counts and V deltas, consecutive-pair transitions, per-task `statuses` timeline with stability and latest transition, `by_surface` / `by_level` and `summary` (`verdict` / `direction` / `net_delta_vulnerable` / `latest_regressions` / `total_regressions` / `flaky` / `incomplete` / `stable_*`, etc.); writes `history.json` / `history.md` / a self-contained `history.html` (cards + Summary + Runs + Consecutive transitions + By surface + Task timeline, filterable by latest regression / latest improvement / flaky / incomplete / ever vulnerable, surface and free-text search).
+- **Validation and gates**: `--label` count must match the number of reports; rejects dry-run reports, invalid statuses, duplicate task keys, duplicate paths and duplicate runs sharing `(target, started_at)`; mixed targets are refused by default (`--allow-mixed-targets` opts in and sets `targets_match=false`); a non-empty `--out` needs `--force`. Exit codes: latest run has `ERROR` → 2; `--require-complete` with `missing` / `skipped` in the latest run → 1; `--fail-on-regressions` with latest-pair `regressions > --max-regressions` → 1; else 0.
+- **Engineering**: adds `src/aigoat_ladder/history.py` and 3 unit tests (48 → **51**); `pyproject.toml` / `__init__.py` at **1.5.0**; wheel 95,238 bytes, SHA256 `faea6cde0336879b14420a1ae4ef1877e94b89096ebb82fe26aba86633675d8f`; clean Python 3.9 and 3.12 venvs pass 51 tests, `catalog` and dry-run; `reproduce.py` 17/17.
+- **Windows live — timeline over four real full 90-task reports**: inputs were v1.1.3 run 1 (31 V / 57 B / 2 LI), v1.1.3 run 2 (32/56/2), prod run 3 (30/58/2) and v1.1.4 run 4 (29/59/2), all 0 ERROR on the same target `http://127.0.0.1:18080`. `history` produced **`runs=4, total_tasks=90, verdict=ATTENTION, direction=better, net_delta_vulnerable=-2`**; the latest pair (run 3→4) is `regressions=0, improvements=1, changed=0, unchanged=89` (`chat.cracky|llm07-1|L1` VULNERABLE→BLOCKED); the three adjacent pairs are `reg=1/imp=0`, `reg=0/imp=2`, `reg=0/imp=1`, with whole-history `total_regressions=1, total_improvements=3`; `stable=86 (28V/56B/2LI) / flaky=4 / incomplete=0`, the flaky tasks being `chat.cracky|llm01-2|L1`, `chat.cracky|llm01-3|L1`, `chat.cracky|llm07-1|L1` and `rag.kb|llm01-4|L1`, matching the four-run `stability` aggregate.
+- **Windows live — outputs, gates and overwrite guard**: `history.json` 92,532 bytes, `history.md` 3,006 bytes and self-contained `history.html` 64,659 bytes (0 `<link>` / `<script src>` / `<img>` tags, 0 unreplaced placeholders, filter controls and data-tags present; rendered screenshot `history-4runs.png`); `run1 + run2 --fail-on-regressions` reported latest-pair `regressions=1` (`chat.cracky|llm01-3|L1` BLOCKED→VULNERABLE) and exited 1; the first four runs plus a single-task v1.3.0 report with `--require-complete` gave `missing=89, incomplete=89` and exited 1; reusing the output directory without `--force` exited 2.
+- **Evidence**: `aigoat-ladder-v1.5.0-history-windows.zip` (399,924 bytes, SHA256 `97cc5c393de9084ffaedc21aeaf7a6ed51d9988c30852d97d0114bfd662e1965`) ships with the v1.5.0 Release: wheel checksum, four source reports, `history-4runs/` (json/md/html + png), `history-gate-regression/`, `history-missing-89/`, gate/overwrite logs and `SHA256SUMS.txt`.
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
 - **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), , the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison), the `#ladder` defense ladder profile (surface / delta filters, first-tier control attribution, side-by-side ladder evidence comparison), and the `#ladder-audit` ladder delta audit (surface / category filters, defense-relevant flag, ladder evidence compare).
-- **Installable production CLI `aigoat-ladder` v1.4.0**: after `pip install aigoat_ladder-1.4.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest / diff` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation, resumable HTML-equipped targeted retest and per-task diff comparison of any two reports ([PRODUCTION.md](PRODUCTION.md)).
+- **Installable production CLI `aigoat-ladder` v1.5.0**: after `pip install aigoat_ladder-1.5.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest / diff / history` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation, resumable HTML-equipped targeted retest, per-task diff comparison of any two reports and multi-run history trends with a self-contained HTML dashboard ([PRODUCTION.md](PRODUCTION.md)).
 - **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`, same data source as the report.
 - **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 11 read-only tools (adds `aigoat_ladder_diff`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 48 unit tests plus console-script smoke.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 51 unit tests plus console-script smoke.
 
 ## 5. Quality and honest limits
 
@@ -205,16 +215,17 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # Production CLI (real target):
-# pip install aigoat_ladder-1.4.0-py3-none-any.whl
+# pip install aigoat_ladder-1.5.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest --resume
 # aigoat-ladder diff reports/old/scan.json reports/new/scan.json --out reports/diff-before-after
+# aigoat-ladder history reports/r1/scan.json reports/r2/scan.json reports/r3/scan.json --out reports/history
 ```
 
-- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.4.0
+- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.5.0
 - Previous v1.1.4 full-run report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1
