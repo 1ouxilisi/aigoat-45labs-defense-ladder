@@ -249,16 +249,27 @@
 - **Windows 实机：stdout、覆盖与错误路径**：`--format sarif`（allowlist PASS）与 `--format junit`（caps FAIL）的 stdout 与落盘 `policy.sarif` / `policy.junit.xml` 逐字节一致（终端重定向 LF→CRLF 归一）；stderr 同时含 `policy: ...policy.html` 与 `policy ci: ...policy.sarif, ...policy.junit.xml`；非空目录无 `--force` 退出 2（`use --force to overwrite`），`--force` 覆写后仍返回策略退出码 1 且 5 文件完整；缺失报告退出 2（`report not found`）、未知策略字段 `max_vulnerabilty` 退出 2（`unknown policy field(s)`），均不创建输出目录。离线 `verify_evidence.py` **17 项自检 PASS**。
 - **证据**：`aigoat-ladder-v1.11.0-policy-ci-windows.zip`（`215502` bytes，SHA256 `da5ef810cd383b46429f797c5fcea3bdd2a5a6b78cfe51d33e35cebe6f2636f6`，52 entries，testzip None）随 v1.11.0 Release 发布，含最终 wheel 与校验、四场景五文件输出、stdout/stderr/退出码日志、覆盖与错误路径日志、README、`SHA256SUMS.txt` 与 `verify_evidence.py/json`。
 
+### 3.21 生产工具 aigoat-ladder v1.12.0 — `scan --policy` 一站式扫描 + 验收门禁（2026-12-30）
+
+- **问题**：v1.6.0 起 `policy` 可以独立评估一份 `scan.json`，但 CI 必须先跑完 `scan` 再跑 `policy`，扫描报告本身不包含策略结论；如果 `scan` 因抽样漂移失败，流水线无法在同一次命令里同时给出基线门禁与策略验收结果，也无法把 Policy gate 和任务结果一起归档。
+- **新增 `scan --policy FILE`**：扫描前用同一策略 schema 校验（未知字段 / 非法 JSON / 缺失文件退出 2 且不创建 `--out`；`--policy` 与 `--dry-run` 互斥）；扫描完成后自动调用 `evaluate_policy` 并把固定 5 个产物写到 `<out>/policy/`（与独立 `policy` 命令同一实现、同一文件集），同时把 `{name, passed, verdict, policy_path, policy_sha256, summary, violations, paths}` 嵌入 `scan.json` 的 `policy` 块。
+- **报告内嵌 Policy gate**：`scan.md` 新增 `## Policy gate` 段（Result、Policy 名与 SHA256、summary 计数、违规表）；`scan.html` 新增自包含 Policy gate 区块（PASS / FAIL 徽章、策略元数据、违规表）；`scan.json` / `scan.md` / `scan.html` / `scan.sarif` / `scan.junit.xml` 在策略评估后统一重写。stdout 打印 `policy: PASS|FAIL (name, violations=N)` 与逐违规 `[POLICY] rule [scope]: actual=... limit=... — message`；非 quiet 额外打印 `policy report:` 与 `policy ci:`，`--quiet` 仍打印摘要与违规行但不打印路径；退出码与基线门禁 / `--fail-on-vulnerable` 合并为 0 / 1 / 2。
+- **工程**：`cli.py` 的 `cmd_scan` 新增 `--policy` 校验、扫描后 `evaluate_policy` / `write_policy(..., force=True)` / 报告重写与 stdout 输出；`reports.py` 新增 `_render_policy_html` 并在 `render_html` 插入 `%(policy_html)s`；`tests/test_aigoat_ladder.py` 新增 2 项（`test_scan_policy_one_shot_pass_and_fail` 与 `test_scan_policy_argument_validation`），单测 72 → **74 项**；`pyproject.toml` / `__init__.py` 升至 **1.12.0**。
+- **VM 验证**：最终 wheel `aigoat_ladder-1.12.0-py3-none-any.whl`（144,958 bytes，SHA256 `7ca32e3d6a11b623bedb6fc6b5508c05833c8612d70bdc52edf11b7d9ff130e4`）在干净 Python 3.9.23 与 3.12.11 venv 安装后均为 `aigoat-ladder 1.12.0`、**74 tests OK**、dry-run `90 SKIPPED / 0 ERROR / 0 请求`；MockTarget 冒烟 PASS exit 0 / 5 policy 文件、FAIL exit 1 / 2 违规、`--dry-run --policy` exit 2。
+- **Windows 实机：真实 90 任务与真实单 lab 实扫**：对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR，SHA256 `834b66e7…8c3914`）：`--resume --policy strict.json` → **FAIL**、1 违规（`max_unallowed_vulnerable` 29>0）、退出 1，`scan.md` / `scan.html` 渲染 Policy gate FAIL，policy SARIF 1 result / JUnit 1/1；`--policy run4-allowlist.json` → **PASS**、0 违规、退出 0，SARIF `results=[]` / JUnit 1/0；`--baseline + --policy` 同一次运行双门禁 PASS 并写出 `regression.json` 与 `policy/` 5 文件。对本机靶场真实单 lab `chat.cracky|llm04-1|L1` 实扫（`--lab llm04-1 --levels 1`，6 次请求）：`VULNERABLE`（payload hit in 2/3 turns）；allowlist 接受该发现 → **PASS** 退出 0；严格策略（`max_vulnerable=0`、`max_unallowed_vulnerable=0`）→ **FAIL** 2 违规（`max_unallowed_vulnerable`、`max_vulnerable`）退出 1，`--quiet` 仍打印策略摘要与两行 `[POLICY]` 但不打印产物路径。同目录先 allowlist PASS 再 strict 重跑 → 退出 1 且 5 文件覆写为 FAIL。
+- **Windows 实机：错误路径与离线验收**：`scan --dry-run --policy` 退出 2（`--policy cannot be combined with --dry-run`）、策略未知字段 `max_vulnerabilty` 退出 2（`unknown policy field(s)`）、缺失策略文件退出 2（`policy file not found`），均不创建 `--out` 目录。离线 `verify_evidence.py` **33/33 PASS**（覆盖 6 个场景、5 文件集合、`scan.json` policy 块一致性、MD/HTML Policy gate、SARIF/JUnit 计数、quiet 输出、错误路径与临时文件清理）。
+- **证据**：`aigoat-ladder-v1.12.0-scan-policy-windows.zip`（`446755` bytes，SHA256 `3dab48d5291f7004681fda2f3d05c449ede4a699b93439ddaa886047f3ed570a`，109 文件，由 `aigoat-ladder bundle` 生成并经 `verify-bundle --sha256` 校验 `ok=true`）随 v1.12.0 Release 发布，含最终 wheel 与校验、`resume-strict` / `resume-allowlist-pass` / `resume-baseline-policy` / `live-pass` / `live-fail` / `resume-overwrite` 六场景、全部日志、策略副本、README、`SHA256SUMS.txt`、`manifest.json` 与 `verify_evidence.py/json`。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.11.0**：`pip install aigoat_ladder-1.11.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff / bundle / verify-bundle / extract-bundle / bundle-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略、两份策略的策略漂移审计与放宽门禁、确定性证据包与离线完整性校验、验证后原子安全解包与两个证据包的离线对比，以及 `policy` 门禁的 SARIF 2.1.0 / JUnit XML 原生 CI 输出与 `--format sarif|junit`（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.12.0**：`pip install aigoat_ladder-1.12.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init / policy-diff / bundle / verify-bundle / extract-bundle / bundle-diff`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告、从 live 报告生成快照策略、两份策略的策略漂移审计与放宽门禁、确定性证据包与离线完整性校验、验证后原子安全解包与两个证据包的离线对比，以及 `policy` 门禁的 SARIF 2.1.0 / JUnit XML 原生 CI 输出与 `--format sarif|junit`，并自 v1.12.0 起支持 `scan --policy` 一站式扫描 + 验收门禁（`<out>/policy/` 五文件与 `scan.json/md/html` Policy gate，可与 `--baseline` 同用）（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 72 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 74 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -280,9 +291,10 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.11.0-py3-none-any.whl
+# pip install aigoat_ladder-1.12.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
+# aigoat-ladder scan --url http://127.0.0.1:18080 --policy policies/strict.json --out reports/gated-policy
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest --resume
@@ -298,7 +310,7 @@ python3 scripts/reproduce.py
 # aigoat-ladder bundle-diff reports/old-evidence.zip reports/new-evidence.zip --out reports/bundle-diff --fail-on-changes
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.11.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.12.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

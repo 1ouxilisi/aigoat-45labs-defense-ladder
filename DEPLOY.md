@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.11.0/aigoat_ladder-1.11.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.11.0/aigoat_ladder-1.11.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.11.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.11.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.12.0/aigoat_ladder-1.12.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.12.0/aigoat_ladder-1.12.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.12.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.12.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,19 +107,20 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.11.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.12.0-py3-none-any.whl
 
-# 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
-#    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
+# 3) 扫描并直接做基线门禁 + 策略验收（v1.12.0 起 --policy 一次完成）
+#    退出码：0=通过，1=门禁失败（真回归 / 未放行 flaky / 策略违规），2=执行错误 / INCONCLUSIVE / 策略校验错误
 #    如果团队接受把模型采样波动记为 flaky 并放行，再加 --allow-flaky
 OUT="reports/$(date -u +%Y%m%d-%H%M%S)"
 aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
   --out "$OUT" --baseline baselines/qwen3-8b-target-v1.json \
+  --policy policies/strict.json \
   --recheck-regressions 3 --workers 2 --rate-limit 4 --timeout 30 --retries 2
 
-# 4) 按声明式策略验收（0 通过 / 1 违规 / 2 输入错误）；可与基线门禁同时使用
+# 4) 需要单独复核策略或对已有报告重跑时，仍可独立执行 policy
 #    同时写出 policy.json / policy.md / policy.html / policy.sarif / policy.junit.xml（v1.11.0）
-aigoat-ladder policy "$OUT/scan.json" --policy policies/strict.json --out "$OUT/policy"
+aigoat-ladder policy "$OUT/scan.json" --policy policies/strict.json --out "$OUT/policy-standalone"
 
 # 5) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/ / policy/（含 policy.sarif 与 policy.junit.xml）
 ```
@@ -210,8 +211,9 @@ EOF
 aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out reports/policy-prod
 ```
 
+- v1.12.0 一站式用法：`aigoat-ladder scan --url ... --policy policies/strict.json --out reports/scan-policy` 在扫描前校验策略（错误退出 2 且不创建输出目录，`--policy` 与 `--dry-run` 互斥）、扫描后自动写出 `<out>/policy/` 5 文件并把 Policy gate 嵌入 `scan.json` / `scan.md` / `scan.html`；可与 `--baseline` 同时使用。
 - 产物（固定 5 个文件）：`policy.json` / `policy.md` / 自包含 `policy.html`（Unaccepted / Accepted / ERROR / SKIPPED / Missing 卡片、违规明细、配置规则、By surface、Vulnerable findings 与筛选）/ `policy.sarif` / `policy.junit.xml`；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 需 `--force`。
-- CI 原生输出（v1.11.0）：`policy.sarif` 为 SARIF 2.1.0（工具 `aigoat-ladder` 1.11.0，固定 11 条 `AIGOAT-POLICY-*` 规则；仅违规进入 `results`，每条带对齐的 `ruleIndex`、`partialFingerprints`、`logicalLocations` 与 actual/limit/scope/tasks，PASS 时 `results=[]`，invocation/run 带 `passed` / `verdict` / `policySha256` / `summary` / `counts`），可直接上传 GitHub code scanning 等 SARIF 消费方；`policy.junit.xml` 在 FAIL 时 `tests=failures=违规数`、逐违规一个 `<failure type="<rule>">` 测例，PASS 时单测例带 `PASS: verdict=PASS ...` 的 `system-out`。`--format sarif|junit` 将对应文档直接写到 stdout，与落盘文件逐字节一致；非 quiet 模式 stderr 额外打印 `policy ci: <sarif>, <junit>`；退出码仍为 0 通过 / 1 违规 / 2 输入错误。
+- CI 原生输出（v1.11.0 起）：`policy.sarif` 为 SARIF 2.1.0（工具 `aigoat-ladder` 1.12.0，固定 11 条 `AIGOAT-POLICY-*` 规则；仅违规进入 `results`，每条带对齐的 `ruleIndex`、`partialFingerprints`、`logicalLocations` 与 actual/limit/scope/tasks，PASS 时 `results=[]`，invocation/run 带 `passed` / `verdict` / `policySha256` / `summary` / `counts`），可直接上传 GitHub code scanning 等 SARIF 消费方；`policy.junit.xml` 在 FAIL 时 `tests=failures=违规数`、逐违规一个 `<failure type="<rule>">` 测例，PASS 时单测例带 `PASS: verdict=PASS ...` 的 `system-out`。`--format sarif|junit` 将对应文档直接写到 stdout，与落盘文件逐字节一致；非 quiet 模式 stderr 额外打印 `policy ci: <sarif>, <junit>`；退出码仍为 0 通过 / 1 违规 / 2 输入错误。
 - 策略字段详见 [PRODUCTION.md](PRODUCTION.md) 的 `policy` 小节；`max_vulnerable` 总数含已 accepted 项；`max_missing` 相对 `required_surfaces`（默认全部 5 surface = 90 任务）计算；`required_tasks` 只认完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`），`ERROR` / `SKIPPED` 不算完成。
 - 审计豁免（v1.7.0）：`allow_vulnerable` 可写对象 `{pattern, reason, owner, expires}`（`expires` 为 UTC 日期、含当天）；过期后不再接受并报 `expired_waiver` 违规；旧字符串条目保持兼容，示例见 `policies/waivers-example.json`。
 - 快照生成（v1.7.0）：`aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --reason 'reviewed baseline' --expires 2027-01-31` 会把当前报告的 VULNERABLE 任务固化为显式豁免并写入匹配的上限；已存在文件需 `--force`。
@@ -219,6 +221,7 @@ aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out 
 - 确定性证据包（v1.9.0）：`aigoat-ladder bundle policies/ reports/latest/ --out reports/evidence.zip` 生成确定性 ZIP（内写 `manifest.json` 与 `SHA256SUMS.txt`，旁写 `evidence.zip.sha256`）；`aigoat-ladder verify-bundle reports/evidence.zip --sha256 <hex>` 完全离线核对结构、manifest、校验和索引与逐文件哈希；校验失败退出 1、输入错误退出 2。
 - 证据包安全解包与对比（v1.10.0）：`aigoat-ladder extract-bundle reports/evidence.zip --out reports/evidence [--sha256 <hex>] [--force]` 先离线验证，失败不触碰目标目录；验证通过后在 staging 目录逐文件重算 size / SHA256 并原子替换输出目录；`aigoat-ladder bundle-diff old.zip new.zip --out reports/bundle-diff [--fail-on-changes]` 对比两个证据包并输出 JSON / MD / 自包含 HTML，`--fail-on-changes` 在非 `IDENTICAL` 时退出 1。
 - 退出码：0 通过；1 任一策略违规（含 `max_unallowed_vulnerable`、总数 / L1 / L2 / surface 上限、ERROR / SKIPPED / missing / unknown、`required_tasks`）；2 策略或报告解析/校验错误（未知字段、负数、非法 version、dry-run、重复任务键等）或输出目录非空未加 `--force`。
+- 2026-12-30 Windows 实测（v1.12.0 最终 wheel，SHA256 `7ca32e3d6a11b623bedb6fc6b5508c05833c8612d70bdc52edf11b7d9ff130e4`）：真实 90 任务 `--resume --policy` 下 `strict` FAIL（1 违规，退出 1）/ allowlist PASS（0 违规，退出 0）/ `--baseline + --policy` 双 PASS；真实单 lab `chat.cracky|llm04-1|L1` 实扫 6 请求得 `VULNERABLE`，allowlist 接受 PASS 退出 0，严格策略 2 违规 FAIL 退出 1（quiet 仍打印摘要与违规行），同目录 PASS → FAIL 覆写正常；`--dry-run --policy`、坏字段、缺失策略均退出 2 且不创建目录；`verify_evidence.py` 33/33 PASS。
 - 2026-12-30 Windows 实测（v1.6.0 最终 wheel，SHA256 `cdddb1ae74edf6e923b55c9c2673ec42c65de1387bfe9fd7272126ff68bcef8c`）：严格策略对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）得 29 unaccepted → FAIL 退出码 1；按该报告 29 个 VULNERABLE 生成的 allowlist + 总数/L1/L2/分 surface 上限策略得 PASS、accepted 29 / unallowed 0 退出码 0；`chat-only` 面对 24 任务子报告（7 V / 17 B）空 allowlist FAIL、补 7 项后 PASS；收紧上限加不存在 `required_tasks` 的策略一次报 4 条违规退出码 1；四轮全量 strict 依次 31 / 32 / 30 / 29 unallowed 全部 FAIL；非空目录无 `--force`、未知字段、dry-run 与缺失报告均退出码 2。
 
 ### 对已有报告的 VULNERABLE 发现做定向复测（`retest`）
@@ -259,10 +262,10 @@ aigoat-ladder retest reports/2026-12-30/scan.json --repeat 3 \
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 / 门禁通过 |
-| `1` | 门禁失败（`regression` 回归或缺失；`scan --baseline` 有 `CONFIRMED_REGRESSION`、未加 `--allow-flaky` 的 `FLAKY`，或 `scan --fail-on-vulnerable` 有漏洞；`stability --fail-on-flaky`、`retest --fail-on-unconfirmed` 命中未确认项，或 `diff` / `history` 的 `--fail-on-regressions` / `--require-complete` 门禁失败） |
-| `2` | 执行/配置/IO 错误（`ERROR` 任务、复测 `INCONCLUSIVE`、`stability` 含 `INCOMPLETE`、`diff` 右侧含 `ERROR`、`history` 最新一轮含 `ERROR` 或输入非法/目录非空未加 `--force`、登录失败、参数错误、报告或 checkpoint 写入失败） |
+| `1` | 门禁失败（`regression` 回归或缺失；`scan --baseline` 有 `CONFIRMED_REGRESSION`、未加 `--allow-flaky` 的 `FLAKY`，或 `scan --fail-on-vulnerable` 有漏洞，或 `scan --policy` 策略违规；`stability --fail-on-flaky`、`retest --fail-on-unconfirmed` 命中未确认项，或 `diff` / `history` 的 `--fail-on-regressions` / `--require-complete` 门禁失败） |
+| `2` | 执行/配置/IO 错误（`ERROR` 任务、`scan --policy` 策略校验错误（含与 `--dry-run` 同用）、复测 `INCONCLUSIVE`、`stability` 含 `INCOMPLETE`、`diff` 右侧含 `ERROR`、`history` 最新一轮含 `ERROR` 或输入非法/目录非空未加 `--force`、登录失败、参数错误、报告或 checkpoint 写入失败） |
 
-一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）；带 `--baseline` 时额外输出 `regression.json`，带 `--recheck-regressions` 时在 `recheck/<task>-r<i>/` 保存每次复测完整报告。
+一次 `scan` 输出：`scan.json`、`scan.md`、`scan.html`、`scan.junit.xml`、`scan.sarif`（SARIF 2.1.0，`AIGOAT-VULNERABLE` / `AIGOAT-ERROR` 两条 rule）与 `checkpoint.json`（仅非 dry-run）；带 `--baseline` 时额外输出 `regression.json`，带 `--policy` 时额外写出 `policy/` 5 文件并在 `scan.json` / `scan.md` / `scan.html` 嵌入 Policy gate，带 `--recheck-regressions` 时在 `recheck/<task>-r<i>/` 保存每次复测完整报告。
 
 ## 7. 运维边界与升级
 

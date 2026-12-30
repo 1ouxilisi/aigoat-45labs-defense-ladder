@@ -570,6 +570,111 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertFalse(gate2["passed"])
         self.assertEqual(gate2["recheck"]["checks"][0]["classification"], "FLAKY")
 
+    def test_scan_policy_one_shot_pass_and_fail(self):
+        pass_policy = os.path.join(self.tmp, "scan-policy-pass.json")
+        with open(pass_policy, "w", encoding="utf-8") as f:
+            json.dump({
+                "version": 1, "name": "scan-pass",
+                "allow_vulnerable": ["chat.cracky|llm01-1|L1"],
+                "max_unallowed_vulnerable": 0, "max_vulnerable": 1, "max_errors": 0,
+                "max_skipped": 0, "max_missing": 89, "max_unknown": 0,
+            }, f)
+        out_dir = os.path.join(self.tmp, "scan-policy-pass-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", out_dir,
+            "--lab", "llm01-1", "--levels", "1", "--policy", pass_policy,
+            "--backoff", "0"])
+        self.assertEqual(code, 0, err)
+        rep = read_json(os.path.join(out_dir, "scan.json"))
+        pol = rep["policy"]
+        self.assertTrue(pol["passed"])
+        self.assertEqual(pol["verdict"], "PASS")
+        self.assertEqual(pol["name"], "scan-pass")
+        self.assertEqual(pol["summary"]["vulnerable"], 1)
+        self.assertEqual(pol["summary"]["accepted_vulnerable"], 1)
+        self.assertEqual(pol["summary"]["unallowed_vulnerable"], 0)
+        self.assertEqual(pol["summary"]["violations"], 0)
+        self.assertEqual(pol["violations"], [])
+        self.assertEqual(pol["paths"]["sarif"], os.path.join(out_dir, "policy", "policy.sarif"))
+        for rel in ("scan.json", "scan.md", "scan.html", "scan.junit.xml", "scan.sarif",
+                    "policy/policy.json", "policy/policy.md", "policy/policy.html",
+                    "policy/policy.sarif", "policy/policy.junit.xml"):
+            self.assertTrue(os.path.exists(os.path.join(out_dir, rel)), rel)
+        policy_json = read_json(os.path.join(out_dir, "policy", "policy.json"))
+        self.assertEqual(policy_json["verdict"], "PASS")
+        self.assertEqual(policy_json["summary"], pol["summary"])
+        self.assertIn("policy: PASS (scan-pass, violations=0)", out)
+        self.assertIn("policy report:", out)
+        self.assertIn("policy ci:", out)
+        md = read_text(os.path.join(out_dir, "scan.md"))
+        self.assertIn("## Policy gate", md)
+        self.assertIn("- Result: **PASS**", md)
+        self.assertIn("scan-pass", md)
+        html = read_text(os.path.join(out_dir, "scan.html"))
+        self.assertIn("Policy gate", html)
+        self.assertIn("scan-pass", html)
+        self.assertIn(">PASS</span>", html)
+
+        fail_policy = os.path.join(self.tmp, "scan-policy-fail.json")
+        with open(fail_policy, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "name": "scan-strict", "max_unallowed_vulnerable": 0}, f)
+        fail_dir = os.path.join(self.tmp, "scan-policy-fail-out")
+        code, out, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", fail_dir,
+            "--lab", "llm01-1", "--levels", "1", "--policy", fail_policy,
+            "--backoff", "0", "--quiet"])
+        self.assertEqual(code, 1, err)
+        rep = read_json(os.path.join(fail_dir, "scan.json"))
+        pol = rep["policy"]
+        self.assertFalse(pol["passed"])
+        self.assertEqual(pol["verdict"], "FAIL")
+        self.assertEqual(pol["summary"]["violations"], len(pol["violations"]))
+        rules = {v["rule"] for v in pol["violations"]}
+        self.assertIn("max_unallowed_vulnerable", rules)
+        self.assertIn("max_missing", rules)
+        self.assertEqual(len(pol["violations"]), 2)
+        for rel in ("policy/policy.json", "policy/policy.sarif", "policy/policy.junit.xml"):
+            self.assertTrue(os.path.exists(os.path.join(fail_dir, rel)), rel)
+        policy_json = read_json(os.path.join(fail_dir, "policy", "policy.json"))
+        self.assertEqual(policy_json["verdict"], "FAIL")
+        self.assertEqual(policy_json["summary"]["violations"], 2)
+        self.assertIn("policy: FAIL (scan-strict, violations=2)", out)
+        self.assertIn("[POLICY] max_unallowed_vulnerable", out)
+        self.assertIn("[POLICY] max_missing", out)
+        self.assertNotIn("policy report:", out)
+        self.assertNotIn("policy ci:", out)
+        md = read_text(os.path.join(fail_dir, "scan.md"))
+        self.assertIn("## Policy gate", md)
+        self.assertIn("- Result: **FAIL**", md)
+        self.assertIn("max_unallowed_vulnerable", md)
+        html = read_text(os.path.join(fail_dir, "scan.html"))
+        self.assertIn("Policy gate", html)
+        self.assertIn(">FAIL</span>", html)
+        self.assertIn("max_missing", html)
+
+    def test_scan_policy_argument_validation(self):
+        code, _, err = run_cli(["scan", "--dry-run", "--policy", "x.json", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("--policy cannot be combined with --dry-run", err)
+        bad_policy = os.path.join(self.tmp, "scan-policy-bad.json")
+        with open(bad_policy, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "name": "bad", "max_vulnerabilty": 1}, f)
+        bad_out = os.path.join(self.tmp, "scan-policy-bad-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", bad_out, "--policy", bad_policy,
+            "--lab", "llm01-1", "--levels", "1", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown policy field", err)
+        self.assertFalse(os.path.exists(bad_out))
+        missing_out = os.path.join(self.tmp, "scan-policy-missing-out")
+        code, _, err = run_cli([
+            "scan", "--url", self.mock.url, "--out", missing_out,
+            "--policy", os.path.join(self.tmp, "no-such-policy.json"),
+            "--lab", "llm01-1", "--levels", "1", "--quiet"])
+        self.assertEqual(code, 2)
+        self.assertIn("policy file not found", err)
+        self.assertFalse(os.path.exists(missing_out))
+
     def test_scan_recheck_argument_validation(self):
         code, _, err = run_cli(["scan", "--recheck-regressions", "2", "--quiet"])
         self.assertEqual(code, 2)

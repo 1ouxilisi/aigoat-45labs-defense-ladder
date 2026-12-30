@@ -126,6 +126,26 @@ def render_markdown(report):
                     chk.get("key"), "no" if chk.get("classification") == "FLAKY" else "yes",
                     _md(chk.get("baseline") or "—"), chk.get("classification"),
                     " → ".join(chk.get("statuses") or [])))
+    policy = report.get("policy")
+    if policy:
+        ps = policy.get("summary") or {}
+        lines += [
+            "", "## Policy gate", "",
+            "- Result: **%s**" % ("PASS" if policy.get("passed") else "FAIL"),
+            "- Policy: `%s` (SHA256 `%s`)" % (
+                _md(policy.get("name") or ""), _md(policy.get("policy_sha256") or "")),
+            "- Summary: vulnerable=%d accepted=%d unallowed=%d missing=%d unknown=%d violations=%d" % (
+                int(ps.get("vulnerable", 0)), int(ps.get("accepted_vulnerable", 0)),
+                int(ps.get("unallowed_vulnerable", 0)), int(ps.get("missing", 0)),
+                int(ps.get("unknown", 0)), int(ps.get("violations", 0))),
+        ]
+        violations = policy.get("violations") or []
+        if violations:
+            lines += ["", "| Rule | Scope | Actual | Limit | Message |", "|---|---|---:|---:|---|"]
+            for v in violations:
+                lines.append("| `%s` | %s | %s | %s | %s |" % (
+                    _md(v.get("rule") or ""), _md(v.get("scope") or "—"),
+                    v.get("actual"), v.get("limit"), _md(v.get("message") or "")))
     lines += ["", "## Results", "", "| Key | Lab | Level | Status | Control | Reason |", "|---|---|---:|---|---|---|"]
     for r in report.get("results", []):
         lines.append("| `%s` | %s | L%d | **%s** | %s | %s |" % (
@@ -167,6 +187,30 @@ def _render_gate_html(gate):
                     e(str(chk.get("initial") or "—")), e(str(chk.get("classification"))),
                     e(" → ".join(chk.get("statuses") or []))))
             out.append("</tbody></table>")
+    out.append("</section>")
+    return "".join(out)
+
+
+def _render_policy_html(policy):
+    if not policy:
+        return ""
+    e = html.escape
+    ps = policy.get("summary") or {}
+    badge = "good" if policy.get("passed") else "bad"
+    out = ['<section><h2>Policy gate</h2><p><span class="badge %s">%s</span> ' % (
+        badge, "PASS" if policy.get("passed") else "FAIL")]
+    out.append("policy <code>%s</code> · SHA256 <code>%s</code> · violations=%d · unallowed=%d · accepted=%d · missing=%d</p>" % (
+        e(str(policy.get("name") or "")), e(str(policy.get("policy_sha256") or "")),
+        int(ps.get("violations", 0)), int(ps.get("unallowed_vulnerable", 0)),
+        int(ps.get("accepted_vulnerable", 0)), int(ps.get("missing", 0))))
+    violations = policy.get("violations") or []
+    if violations:
+        out.append("<table><thead><tr><th>Rule</th><th>Scope</th><th>Actual</th><th>Limit</th><th>Message</th></tr></thead><tbody>")
+        for v in violations:
+            out.append("<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                e(str(v.get("rule") or "")), e(str(v.get("scope") or "—")),
+                e(str(v.get("actual"))), e(str(v.get("limit"))), e(str(v.get("message") or ""))))
+        out.append("</tbody></table>")
     out.append("</section>")
     return "".join(out)
 
@@ -224,6 +268,7 @@ table{border-collapse:collapse;width:100%%}th,td{border-bottom:1px solid var(--l
 <div class="card"><div class="n">%(total)d</div><div class="l">Total</div></div>
 </div>
 %(gate_html)s
+%(policy_html)s
 <section><h2>By surface</h2><table><thead><tr><th>Surface</th><th>Total</th><th>Vulnerable</th><th>Blocked</th><th>Level independent</th><th>Error</th><th>Skipped</th></tr></thead><tbody>%(surf_rows)s</tbody></table>
 <p class="foot">Requests sent: %(requests)s · ERROR means an execution/transport failure and is never counted as defended.</p>%(exec_note)s</section>
 <section><h2>Results</h2>
@@ -249,6 +294,7 @@ for(const id of ['f-status','f-surface','f-search'])document.getElementById(id).
                        % len(report.get("execution_history") or []))
                       if len(report.get("execution_history") or []) > 1 else ""),
         "gate_html": _render_gate_html(report.get("gate")),
+        "policy_html": _render_policy_html(report.get("policy")),
     }
 
 

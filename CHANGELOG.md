@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.12.0 — 2026-12-30
+
+### Added / 新增
+
+- **`scan --policy FILE` 一站式验收门禁**：把「先 `scan` 再 `policy`」两步 CI 流程合并为一次命令。扫描前用与 `policy` 相同的 schema 校验策略：未知字段、非法 JSON、缺失文件退出 2 且不创建 `--out` 目录；`--policy` 与 `--dry-run` 互斥。
+- **扫描后自动评估与落盘**：扫描与 `write_reports` 完成后调用 `evaluate_policy`，写出 `<out>/policy/` 固定 5 个文件（`policy.json` / `policy.md` / `policy.html` / `policy.sarif` / `policy.junit.xml`，覆写已有目录），并把 `{name, passed, verdict, policy_path, policy_sha256, summary, violations, paths}` 写入 `scan.json` 的 `policy` 块，再重写 `scan.md` / `scan.html` / `scan.sarif` / `scan.junit.xml`。
+- **报告集成 Policy gate**：`scan.md` 新增 `## Policy gate` 段（Result、Policy 名与策略 SHA256、summary 计数、违规表 Rule/Scope/Actual/Limit/Message）；`scan.html` 新增自包含 Policy gate 区块（PASS / FAIL 徽章、策略元数据、违规表），未传 `--policy` 时输出保持不变。
+- **stdout / 退出码**：打印 `policy: PASS|FAIL (name, violations=N)` 与逐违规 `[POLICY] rule [scope]: actual=... limit=... — message`；非 quiet 额外打印 `policy report: <policy.html>` 与 `policy ci: <policy.sarif>, <policy.junit.xml>`，`--quiet` 仍保留策略摘要与违规行但不打印产物路径。退出码：扫描 ERROR 或策略校验错误 2；基线门禁失败 / 策略违规 / `--fail-on-vulnerable` 1；全部通过 0。可与 `--baseline` 同用。
+
+### Changed / 变更
+
+- 版本 `1.11.0` → **`1.12.0`**；`cli.py` 引入 `load_policy` / `evaluate_policy` / `write_policy` 并接入 `cmd_scan`，`reports.py` 新增 `_render_policy_html` 及 `scan.md` / `scan.html` 的 Policy gate 渲染；`pyproject.toml`、`__init__.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CHANGELOG.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 与一页中英文 Case Study 同步。
+- 单测 72 → **74 项**：`test_scan_policy_one_shot_pass_and_fail`（allowlist PASS：exit 0、5 个 policy 文件、`scan.json` policy 块、md/html Policy gate、stdout 摘要；严格 FAIL：exit 1、2 违规、quiet 不打印路径）与 `test_scan_policy_argument_validation`（`--dry-run --policy`、未知策略字段、缺失策略文件均 exit 2 且不创建 out 目录）。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **74 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel `aigoat_ladder-1.12.0-py3-none-any.whl`（144,958 bytes，SHA256 `7ca32e3d6a11b623bedb6fc6b5508c05833c8612d70bdc52edf11b7d9ff130e4`）后均 `aigoat-ladder 1.12.0`、74 tests OK、dry-run `total=90 skipped=90 errors=0 requests=0`；MockTarget 冒烟 PASS / FAIL / 参数错误均符合预期。
+- 2026-12-30 Windows 实机（PowerShell 7.6.4 + Python 3.13.16 + 发布 wheel）：真实 90 任务 `--resume` 下 `strict` FAIL（1 违规 `max_unallowed_vulnerable` 29>0，退出 1）、allowlist PASS（0 违规，退出 0）、`--baseline + --policy` 双 PASS 并写 `regression.json`；真实单 lab `chat.cracky|llm04-1|L1` 实时扫描 6 次请求得 `VULNERABLE`（payload hit in 2/3 turns），allowlist 接受该发现 PASS 退出 0，严格策略报 `max_unallowed_vulnerable` + `max_vulnerable` 2 违规 FAIL 退出 1（quiet 仍打印摘要与违规行）；同目录 PASS → FAIL 覆写 5 文件；`--dry-run --policy`、坏字段 `max_vulnerabilty`、缺失策略文件均退出 2 且不创建输出目录；`scan.junit.xml` 仍覆盖 90 任务，strict 场景 policy SARIF 1 result / JUnit 1/1，allowlist 场景 SARIF `results=[]` / JUnit 1/0，live-fail 场景 SARIF 2 results / JUnit 2/2。离线 `verify_evidence.py` **33/33 PASS**。
+- 证据包 `aigoat-ladder-v1.12.0-scan-policy-windows.zip`（446,755 bytes，SHA256 `3dab48d5291f7004681fda2f3d05c449ede4a699b93439ddaa886047f3ed570a`，109 文件，由 `aigoat-ladder bundle` 生成并经 `verify-bundle --sha256` 校验 `ok=true`）随 v1.12.0 Release 发布，含最终 wheel 与校验、6 个场景目录、全部 stdout/stderr/退出码日志、策略副本、README、`SHA256SUMS.txt`、`manifest.json` 与 `verify_evidence.py/json`。
+
 ## aigoat-ladder v1.11.0 — 2026-12-30
 
 ### Added / 新增

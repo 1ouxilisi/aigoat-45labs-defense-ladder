@@ -16,8 +16,8 @@ from .bundle_diff import (bundle_diff_exit_code, compare_bundle_files, render_bu
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
-from .policy import (evaluate_policy, policy_exit_code, policy_from_report, render_policy,
-                     write_policy, write_policy_snapshot)
+from .policy import (evaluate_policy, load_policy, policy_exit_code, policy_from_report,
+                     render_policy, write_policy, write_policy_snapshot)
 from .policy_diff import (compare_policy_files, policy_diff_exit_code, render_policy_diff,
                           write_policy_diff)
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
@@ -206,6 +206,10 @@ def cmd_scan(args):
     try:
         if args.baseline and args.dry_run:
             raise ValueError("--baseline cannot be combined with --dry-run")
+        if args.policy and args.dry_run:
+            raise ValueError("--policy cannot be combined with --dry-run")
+        if args.policy:
+            load_policy(args.policy)
         if int(args.recheck_regressions) < 0:
             raise ValueError("--recheck-regressions must be >= 0")
         if args.recheck_regressions and not args.baseline:
@@ -244,6 +248,8 @@ def cmd_scan(args):
                   flush=True)
 
     gate_result = None
+    policy_result = None
+    policy_paths = None
     regression_path = None
     try:
         report = run_scan(cases, levels, settings, out_dir, dry_run=args.dry_run,
@@ -268,6 +274,21 @@ def cmd_scan(args):
             with open(regression_path, "w", encoding="utf-8") as f:
                 json.dump(gate_result, f, ensure_ascii=False, indent=2)
                 f.write("\n")
+        if args.policy:
+            policy_result = evaluate_policy(paths["json"], args.policy)
+            policy_paths = write_policy(
+                policy_result, os.path.join(out_dir, "policy"), force=True)
+            report["policy"] = {
+                "name": policy_result["name"],
+                "passed": policy_result["passed"],
+                "verdict": policy_result["verdict"],
+                "policy_path": policy_result["policy_path"],
+                "policy_sha256": policy_result["policy_sha256"],
+                "summary": policy_result["summary"],
+                "violations": policy_result["violations"],
+                "paths": policy_paths,
+            }
+            paths = write_reports(report, out_dir)
     except (TargetError, ValueError, OSError) as exc:
         print("scan error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
@@ -303,6 +324,19 @@ def cmd_scan(args):
             print("[REGRESSION] %s: %s -> %s — %s" % (
                 item["key"], item["baseline"], item["current"], item["reason"]))
 
+    if policy_result is not None:
+        ps = policy_result["summary"]
+        print("policy: %s (%s, violations=%d)" % (
+            policy_result["verdict"], policy_result["name"], ps["violations"]))
+        for violation in policy_result["violations"]:
+            scope = " [%s]" % violation["scope"] if violation.get("scope") else ""
+            print("[POLICY] %s%s: actual=%s limit=%s — %s" % (
+                violation["rule"], scope, violation["actual"], violation["limit"],
+                violation["message"]))
+        if not args.quiet:
+            print("policy report: %s" % policy_paths["html"])
+            print("policy ci: %s, %s" % (policy_paths["sarif"], policy_paths["junit"]))
+
     if not args.dry_run and c[ERROR] > 0:
         return EXIT_ERROR
     if gate_result is not None:
@@ -311,6 +345,8 @@ def cmd_scan(args):
             return EXIT_ERROR
         if not gate_result["passed"]:
             return EXIT_GATE_FAILED
+    if policy_result is not None and not policy_result["passed"]:
+        return EXIT_GATE_FAILED
     if args.fail_on_vulnerable and c[VULNERABLE] > 0:
         return EXIT_GATE_FAILED
     return EXIT_OK
@@ -655,6 +691,8 @@ def build_parser():
     sp.add_argument("--out", default=None, help="Report output directory")
     sp.add_argument("--baseline", default=None,
                     help="After scanning, compare with this baseline and gate regressions (scan.json also accepted)")
+    sp.add_argument("--policy", default=None,
+                    help="After scanning, evaluate this JSON acceptance policy and write five files under <out>/policy/ (exit 1 on violation)")
     sp.add_argument("--recheck-regressions", type=int, default=0, metavar="N",
                     help="Re-run each regression N times to distinguish CONFIRMED_REGRESSION from FLAKY (requires --baseline)")
     sp.add_argument("--allow-flaky", action="store_true",
