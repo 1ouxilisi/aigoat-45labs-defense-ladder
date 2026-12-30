@@ -8,11 +8,13 @@ surfaces and tasks added / removed, plus metadata-only edits.
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 
 from . import __version__
 from .diff import _write_text_atomic
@@ -299,6 +301,392 @@ def compare_policy_files(left_path, right_path, left_label=None, right_label=Non
     left = load_policy(left_path)
     right = load_policy(right_path)
     return _compare_policies(left, right, left_label=left_label, right_label=right_label)
+
+
+_POLICY_DIFF_SARIF_RULES = [
+    ("waiver_added", "AIGOAT-POLICY-DIFF-WAIVER-ADDED", "PolicyDiffWaiverAdded",
+     "A waiver was added to the acceptance policy"),
+    ("waiver_removed", "AIGOAT-POLICY-DIFF-WAIVER-REMOVED", "PolicyDiffWaiverRemoved",
+     "A waiver was removed from the acceptance policy"),
+    ("waiver_changed", "AIGOAT-POLICY-DIFF-WAIVER-CHANGED", "PolicyDiffWaiverChanged",
+     "An existing waiver was changed"),
+    ("cap_changed", "AIGOAT-POLICY-DIFF-CAP-CHANGED", "PolicyDiffCapChanged",
+     "An acceptance threshold cap was changed"),
+    ("requirement_changed", "AIGOAT-POLICY-DIFF-REQUIREMENT-CHANGED", "PolicyDiffRequirementChanged",
+     "An acceptance requirement was added or removed"),
+]
+_POLICY_DIFF_SARIF_RULE_MAP = {r[0]: (i, r[1]) for i, r in enumerate(_POLICY_DIFF_SARIF_RULES)}
+
+
+def _policy_diff_mode(fail_on_drift, fail_on_looser):
+    if fail_on_drift and fail_on_looser:
+        return "drift+looser"
+    if fail_on_drift:
+        return "drift"
+    if fail_on_looser:
+        return "looser"
+    return "report-only"
+
+
+def policy_diff_violations(result, fail_on_drift=None, fail_on_looser=None):
+    """Return itemized policy-diff gate violations for the enabled gate mode.
+
+    With ``--fail-on-drift`` every waiver/cap/requirement change is a violation.
+    With ``--fail-on-looser`` only changes whose direction is looser (or mixed)
+    are violations. With neither flag the report is informational and yields no
+    gate violations.
+    """
+    gate = result.get("gate") if isinstance(result.get("gate"), dict) else {}
+    if fail_on_drift is None:
+        fail_on_drift = bool(gate.get("fail_on_drift"))
+    if fail_on_looser is None:
+        fail_on_looser = bool(gate.get("fail_on_looser"))
+    items = []
+    waivers = result.get("waivers") or {}
+    for waiver in waivers.get("added") or []:
+        pattern = str(waiver.get("pattern") or "")
+        summary = waiver.get("summary") or _waiver_detail(waiver)
+        items.append({
+            "category": "waiver_added",
+            "key": "waiver:%s" % pattern,
+            "direction": "looser",
+            "message": "waiver added: %s — %s" % (pattern, summary),
+            "detailText": "pattern=%s owner=%s expires=%s reason=%s" % (
+                pattern, waiver.get("owner") or "", waiver.get("expires") or "",
+                waiver.get("reason") or ""),
+            "properties": {
+                "pattern": pattern,
+                "summary": summary,
+                "owner": waiver.get("owner") or "",
+                "expires": waiver.get("expires") or "",
+                "reason": waiver.get("reason") or "",
+            },
+        })
+    for waiver in waivers.get("removed") or []:
+        pattern = str(waiver.get("pattern") or "")
+        summary = waiver.get("summary") or _waiver_detail(waiver)
+        items.append({
+            "category": "waiver_removed",
+            "key": "waiver:%s" % pattern,
+            "direction": "tighter",
+            "message": "waiver removed: %s — %s" % (pattern, summary),
+            "detailText": "pattern=%s owner=%s expires=%s reason=%s" % (
+                pattern, waiver.get("owner") or "", waiver.get("expires") or "",
+                waiver.get("reason") or ""),
+            "properties": {
+                "pattern": pattern,
+                "summary": summary,
+                "owner": waiver.get("owner") or "",
+                "expires": waiver.get("expires") or "",
+                "reason": waiver.get("reason") or "",
+            },
+        })
+    for waiver in waivers.get("changed") or []:
+        pattern = str(waiver.get("pattern") or "")
+        bits = ["%s %s -> %s (%s)" % (
+            c["field"], c["left"] or "(empty)", c["right"] or "(empty)", c["direction"])
+            for c in waiver.get("changes") or []]
+        detail_text = "; ".join(bits)
+        direction = str(waiver.get("direction") or "neutral")
+        items.append({
+            "category": "waiver_changed",
+            "key": "waiver:%s" % pattern,
+            "direction": direction,
+            "message": "waiver changed: %s [%s] — %s" % (pattern, direction, detail_text),
+            "detailText": "pattern=%s changes=%s" % (pattern, detail_text),
+            "properties": {
+                "pattern": pattern,
+                "changedFields": list(waiver.get("changed_fields") or []),
+                "changes": [dict(c) for c in waiver.get("changes") or []],
+            },
+        })
+    for cap in result.get("cap_changes") or []:
+        field = str(cap.get("field") or "")
+        direction = str(cap.get("direction") or "neutral")
+        detail_text = "field=%s scope=%s left=%s right=%s change=%s direction=%s" % (
+            field, cap.get("scope") or "", _fmt_value(cap.get("left")),
+            _fmt_value(cap.get("right")), cap.get("change") or "", direction)
+        items.append({
+            "category": "cap_changed",
+            "key": "cap:%s" % field,
+            "direction": direction,
+            "message": "cap %s: %s -> %s (%s, %s)" % (
+                field, _fmt_value(cap.get("left")), _fmt_value(cap.get("right")),
+                cap.get("change") or "", direction),
+            "detailText": detail_text,
+            "properties": {
+                "field": field,
+                "scope": cap.get("scope") or "",
+                "left": cap.get("left"),
+                "right": cap.get("right"),
+                "change": cap.get("change") or "",
+                "direction": direction,
+            },
+        })
+    for req in result.get("requirement_changes") or []:
+        kind = str(req.get("kind") or "")
+        value = str(req.get("value") or "")
+        direction = str(req.get("direction") or "neutral")
+        detail_text = "kind=%s value=%s change=%s direction=%s" % (
+            kind, value, req.get("change") or "", direction)
+        items.append({
+            "category": "requirement_changed",
+            "key": "requirement:%s:%s" % (kind, value),
+            "direction": direction,
+            "message": "requirement %s: %s %s" % (
+                kind, req.get("change") or "", value),
+            "detailText": detail_text,
+            "properties": {
+                "kind": kind,
+                "value": value,
+                "change": req.get("change") or "",
+                "direction": direction,
+            },
+        })
+    if fail_on_drift:
+        return items
+    if fail_on_looser:
+        return [item for item in items if item["direction"] in ("looser", "mixed")]
+    return []
+
+
+def prepare_policy_diff_result(result, fail_on_drift=False, fail_on_looser=False):
+    """Attach schema_version and the CI gate classification to a drift report copy."""
+    prepared = copy.deepcopy(result)
+    prepared["schema_version"] = "1"
+    summary = prepared.get("summary") or {}
+    prepared["gate"] = {
+        "schema_version": "1",
+        "tool": "aigoat-ladder",
+        "version": prepared.get("version") or __version__,
+        "mode": _policy_diff_mode(bool(fail_on_drift), bool(fail_on_looser)),
+        "required": bool(fail_on_drift or fail_on_looser),
+        "fail_on_drift": bool(fail_on_drift),
+        "fail_on_looser": bool(fail_on_looser),
+        "report_verdict": summary.get("verdict") or "",
+        "drift": bool(summary.get("drift")),
+        "direction": summary.get("direction") or "none",
+        "generated_at": prepared.get("generated_at") or "",
+        "passed": True,
+        "verdict": "PASS",
+        "violations": 0,
+    }
+    violations = policy_diff_violations(prepared)
+    prepared["gate"]["violations"] = len(violations)
+    prepared["gate"]["passed"] = len(violations) == 0
+    prepared["gate"]["verdict"] = "PASS" if prepared["gate"]["passed"] else "FAIL"
+    return prepared
+
+
+def _policy_diff_gate_info(result):
+    gate = result.get("gate") if isinstance(result.get("gate"), dict) else {}
+    mode = str(gate.get("mode") or "report-only")
+    passed = bool(gate.get("passed", True))
+    verdict = str(gate.get("verdict") or ("PASS" if passed else "FAIL"))
+    return gate, mode, passed, verdict
+
+
+def render_policy_diff_sarif(result):
+    """Render policy-diff gate violations as SARIF 2.1.0."""
+    violations = policy_diff_violations(result)
+    gate, mode, passed, verdict = _policy_diff_gate_info(result)
+    rules = []
+    for category, rule_id, name, description in _POLICY_DIFF_SARIF_RULES:
+        rules.append({
+            "id": rule_id,
+            "name": name,
+            "shortDescription": {"text": description},
+            "fullDescription": {"text": (
+                "An aigoat-ladder policy drift gate failure (%s). Only itemized "
+                "gate-failing changes are emitted; a PASS gate produces zero results." % category
+            )},
+            "helpUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/blob/main/PRODUCTION.md",
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "aigoat", "policy-diff", category]},
+        })
+    left = result.get("left") or {}
+    right = result.get("right") or {}
+    summary = result.get("summary") or {}
+    sarif_results = []
+    for violation in violations:
+        category = str(violation.get("category") or "cap_changed")
+        if category in _POLICY_DIFF_SARIF_RULE_MAP:
+            idx, rule_id = _POLICY_DIFF_SARIF_RULE_MAP[category]
+        else:
+            idx, rule_id = 0, "AIGOAT-POLICY-DIFF-UNKNOWN"
+        key = str(violation.get("key") or "")
+        props = {
+            "category": category,
+            "key": key,
+            "direction": violation.get("direction") or "neutral",
+            "gateMode": mode,
+            "leftName": left.get("name") or "",
+            "rightName": right.get("name") or "",
+            "leftSha256": left.get("sha256") or "",
+            "rightSha256": right.get("sha256") or "",
+        }
+        props.update(violation.get("properties") or {})
+        sarif_results.append({
+            "ruleId": rule_id,
+            "ruleIndex": idx,
+            "kind": "fail",
+            "level": "error",
+            "message": {"text": "policy-diff: %s" % (violation.get("message") or "")},
+            "locations": [{
+                "logicalLocations": [{
+                    "name": "policy-diff: %s" % key,
+                    "fullyQualifiedName": "policy-diff:%s->%s#%s" % (
+                        left.get("name") or "", right.get("name") or "", key),
+                    "kind": "aigoat-policy-diff-item",
+                }]
+            }],
+            "partialFingerprints": {
+                "aigoatPolicyDiffViolation/v1": "%s:%s" % (category, key),
+            },
+            "properties": props,
+        })
+    common_props = {
+        "passed": passed,
+        "verdict": verdict,
+        "gateMode": mode,
+        "reportVerdict": summary.get("verdict") or "",
+        "drift": bool(summary.get("drift")),
+        "direction": summary.get("direction") or "none",
+        "leftName": left.get("name") or "",
+        "leftSha256": left.get("sha256") or "",
+        "rightName": right.get("name") or "",
+        "rightSha256": right.get("sha256") or "",
+        "summary": copy.deepcopy(summary),
+        "generatedAt": result.get("generated_at") or "",
+    }
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "aigoat-ladder",
+                    "version": str(result.get("version") or __version__),
+                    "semanticVersion": str(result.get("version") or __version__),
+                    "informationUri": "https://github.com/1ouxilisi/aigoat-45labs-defense-ladder",
+                    "rules": rules,
+                }
+            },
+            "invocations": [{
+                "executionSuccessful": True,
+                "properties": dict(common_props),
+            }],
+            "automationDetails": {"id": "aigoat-ladder/policy-diff"},
+            "properties": dict(common_props),
+            "results": sarif_results,
+        }],
+    }
+    return json.dumps(sarif, ensure_ascii=False, indent=2) + "\n"
+
+
+def render_policy_diff_junit(result):
+    """Render policy-diff gate violations as JUnit XML for CI test panels."""
+    violations = policy_diff_violations(result)
+    gate, mode, passed, verdict = _policy_diff_gate_info(result)
+    summary = result.get("summary") or {}
+    left = result.get("left") or {}
+    right = result.get("right") or {}
+    if violations:
+        tests = len(violations)
+        failures = len(violations)
+    elif passed:
+        tests = 1
+        failures = 0
+    else:
+        tests = 1
+        failures = 1
+    suite = ET.Element("testsuite", {
+        "name": "aigoat-ladder.policy-diff",
+        "tests": str(tests),
+        "failures": str(failures),
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.000",
+        "timestamp": str(result.get("generated_at") or ""),
+    })
+    props = ET.SubElement(suite, "properties")
+    for k, v in (
+        ("tool", result.get("tool") or "aigoat-ladder"),
+        ("version", result.get("version") or __version__),
+        ("schema_version", result.get("schema_version") or "1"),
+        ("left_name", left.get("name") or ""),
+        ("left_sha256", left.get("sha256") or ""),
+        ("right_name", right.get("name") or ""),
+        ("right_sha256", right.get("sha256") or ""),
+        ("verdict", verdict),
+        ("report_verdict", summary.get("verdict") or ""),
+        ("gate_mode", mode),
+        ("passed", "true" if passed else "false"),
+        ("fail_on_drift", "true" if gate.get("fail_on_drift") else "false"),
+        ("fail_on_looser", "true" if gate.get("fail_on_looser") else "false"),
+        ("drift", "true" if summary.get("drift") else "false"),
+        ("direction", summary.get("direction") or "none"),
+        ("total_changes", summary.get("total_changes", 0)),
+        ("looser_changes", summary.get("looser_changes", 0)),
+        ("tighter_changes", summary.get("tighter_changes", 0)),
+        ("waivers_added", summary.get("waivers_added", 0)),
+        ("waivers_removed", summary.get("waivers_removed", 0)),
+        ("waivers_changed", summary.get("waivers_changed", 0)),
+        ("cap_changes", summary.get("cap_changes", 0)),
+        ("requirement_changes", summary.get("requirement_changes", 0)),
+        ("metadata_changed", "true" if summary.get("metadata_changed") else "false"),
+        ("generated_at", result.get("generated_at") or ""),
+    ):
+        ET.SubElement(props, "property", {"name": str(k), "value": str(v)})
+    if violations:
+        for violation in violations:
+            category = str(violation.get("category") or "cap_changed")
+            key = str(violation.get("key") or "")
+            tc = ET.SubElement(suite, "testcase", {
+                "classname": "aigoat-ladder.policy-diff",
+                "name": "policy-diff.%s[%s]" % (category, key),
+                "time": "0.000",
+            })
+            failure = ET.SubElement(tc, "failure", {
+                "type": category,
+                "message": str(violation.get("message") or ""),
+            })
+            failure.text = "key=%s direction=%s left=%s right=%s gate_mode=%s; %s" % (
+                key, violation.get("direction") or "neutral",
+                left.get("name") or "", right.get("name") or "", mode,
+                violation.get("detailText") or "")
+    elif passed:
+        tc = ET.SubElement(suite, "testcase", {
+            "classname": "aigoat-ladder.policy-diff",
+            "name": "policy-diff.gate",
+            "time": "0.000",
+        })
+        ET.SubElement(tc, "system-out").text = (
+            "PASS: verdict=%s gate_mode=%s changes=%d looser=%d tighter=%d "
+            "waivers=+%d/-%d/~%d caps=%d requirements=%d" % (
+                summary.get("verdict") or "", mode,
+                int(summary.get("total_changes", 0) or 0),
+                int(summary.get("looser_changes", 0) or 0),
+                int(summary.get("tighter_changes", 0) or 0),
+                int(summary.get("waivers_added", 0) or 0),
+                int(summary.get("waivers_removed", 0) or 0),
+                int(summary.get("waivers_changed", 0) or 0),
+                int(summary.get("cap_changes", 0) or 0),
+                int(summary.get("requirement_changes", 0) or 0)))
+    else:
+        tc = ET.SubElement(suite, "testcase", {
+            "classname": "aigoat-ladder.policy-diff",
+            "name": "policy-diff.gate",
+            "time": "0.000",
+        })
+        failure = ET.SubElement(tc, "failure", {
+            "type": "gate",
+            "message": "policy-diff gate failed without itemized violations",
+        })
+        failure.text = "verdict=%s" % verdict
+    if hasattr(ET, "indent"):
+        ET.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
 
 
 def _render_text(result):
@@ -630,11 +1018,15 @@ def render_policy_diff(result, fmt="text"):
         return _render_html(result)
     if fmt == "text":
         return _render_text(result)
+    if fmt == "sarif":
+        return render_policy_diff_sarif(result)
+    if fmt == "junit":
+        return render_policy_diff_junit(result)
     raise ValueError("unknown policy-diff format: %r" % fmt)
 
 
 def write_policy_diff(result, out_dir, force=False):
-    """Write policy-diff.json, policy-diff.md and policy-diff.html atomically."""
+    """Write policy-diff.json/.md/.html/.sarif/.junit.xml atomically into out_dir."""
     if os.path.exists(out_dir):
         if not os.path.isdir(out_dir):
             raise ValueError("policy-diff output path exists and is not a directory: %s" % out_dir)
@@ -646,10 +1038,14 @@ def write_policy_diff(result, out_dir, force=False):
         "json": os.path.join(out_dir, "policy-diff.json"),
         "md": os.path.join(out_dir, "policy-diff.md"),
         "html": os.path.join(out_dir, "policy-diff.html"),
+        "sarif": os.path.join(out_dir, "policy-diff.sarif"),
+        "junit": os.path.join(out_dir, "policy-diff.junit.xml"),
     }
     _write_text_atomic(paths["json"], render_policy_diff(result, "json"))
     _write_text_atomic(paths["md"], render_policy_diff(result, "md"))
     _write_text_atomic(paths["html"], render_policy_diff(result, "html"))
+    _write_text_atomic(paths["sarif"], render_policy_diff(result, "sarif"))
+    _write_text_atomic(paths["junit"], render_policy_diff(result, "junit"))
     return paths
 
 

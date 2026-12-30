@@ -40,6 +40,10 @@ def run_cli(argv):
     return code, out.getvalue(), err.getvalue()
 
 
+def normalize_newlines(text):
+    return str(text).replace("\r\n", "\n")
+
+
 def read_json(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -2033,7 +2037,8 @@ class PolicyDiffTests(unittest.TestCase):
         self.assertEqual(data["summary"]["total_changes"], 0)
         self.assertEqual(data["waivers"]["unchanged_patterns"], ["agent.runner|llm03-1|L1"])
         self.assertIn("policy-diff.html", err)
-        for name in ("policy-diff.json", "policy-diff.md", "policy-diff.html"):
+        for name in ("policy-diff.json", "policy-diff.md", "policy-diff.html",
+                     "policy-diff.sarif", "policy-diff.junit.xml"):
             self.assertTrue(os.path.isfile(os.path.join(out_dir, name)))
         html = read_text(os.path.join(out_dir, "policy-diff.html"))
         self.assertIn("AIGoat Policy Drift Report", html)
@@ -2208,6 +2213,305 @@ class PolicyDiffTests(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data["summary"]["verdict"], "MIXED")
         self.assertEqual(data["summary"]["direction"], "mixed")
+
+    def _gate_fixture_policies(self):
+        left = self._policy("gate-left", {
+            "name": "baseline-policy",
+            "allow_vulnerable": [
+                {"pattern": "waiver-extend", "owner": "sec-team", "reason": "ticket SEC-1",
+                 "expires": "2027-01-31"},
+                {"pattern": "waiver-remove", "owner": "sec-team", "reason": "old",
+                 "expires": "2027-01-31"},
+                {"pattern": "waiver-meta", "owner": "a", "reason": "old reason",
+                 "expires": "2027-06-30"},
+            ],
+            "max_vulnerable": 5,
+            "max_vulnerable_by_surface": {"chat.cracky": 1},
+            "required_surfaces": ["chat.cracky", "rag.kb"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        })
+        right = self._policy("gate-right", {
+            "name": "candidate-policy",
+            "allow_vulnerable": [
+                {"pattern": "waiver-extend", "owner": "sec-team", "reason": "ticket SEC-1",
+                 "expires": "2027-06-30"},
+                {"pattern": "waiver-meta", "owner": "b", "reason": "new reason",
+                 "expires": "2027-06-30"},
+                {"pattern": "waiver-add", "owner": "sec-team",
+                 "reason": "<script>alert('xss')</script> & drift", "expires": "2027-01-31"},
+            ],
+            "max_vulnerable": 7,
+            "required_surfaces": ["chat.cracky"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        })
+        return left, right
+
+    def test_policy_diff_ci_report_pack_sarif_junit(self):
+        left, right = self._gate_fixture_policies()
+        out_dir = os.path.join(self.tmp, "ci-looser")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", out_dir,
+                                  "--format", "json", "--fail-on-looser"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], "1")
+        gate = data["gate"]
+        self.assertEqual(gate["schema_version"], "1")
+        self.assertEqual(gate["tool"], "aigoat-ladder")
+        self.assertEqual(gate["version"], __version__)
+        self.assertEqual(gate["mode"], "looser")
+        self.assertTrue(gate["required"])
+        self.assertFalse(gate["passed"])
+        self.assertEqual(gate["verdict"], "FAIL")
+        self.assertEqual(gate["report_verdict"], "MIXED")
+        self.assertEqual(gate["violations"], 5)
+        self.assertEqual(data["summary"]["total_changes"], 7)
+        self.assertEqual(data["summary"]["looser_changes"], 5)
+        self.assertIn("policy-diff.sarif", err)
+        self.assertIn("policy-diff.junit.xml", err)
+        for name in ("policy-diff.json", "policy-diff.md", "policy-diff.html",
+                     "policy-diff.sarif", "policy-diff.junit.xml"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, name)), name)
+        sarif = read_json(os.path.join(out_dir, "policy-diff.sarif"))
+        self.assertEqual(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json")
+        self.assertEqual(sarif["version"], "2.1.0")
+        self.assertEqual(len(sarif["runs"]), 1)
+        run = sarif["runs"][0]
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["name"], "aigoat-ladder")
+        self.assertEqual(driver["version"], __version__)
+        self.assertEqual(driver["semanticVersion"], __version__)
+        self.assertEqual([r["id"] for r in driver["rules"]], [
+            "AIGOAT-POLICY-DIFF-WAIVER-ADDED",
+            "AIGOAT-POLICY-DIFF-WAIVER-REMOVED",
+            "AIGOAT-POLICY-DIFF-WAIVER-CHANGED",
+            "AIGOAT-POLICY-DIFF-CAP-CHANGED",
+            "AIGOAT-POLICY-DIFF-REQUIREMENT-CHANGED",
+        ])
+        self.assertEqual(run["automationDetails"], {"id": "aigoat-ladder/policy-diff"})
+        self.assertEqual(run["properties"]["passed"], False)
+        self.assertEqual(run["properties"]["verdict"], "FAIL")
+        self.assertEqual(run["properties"]["gateMode"], "looser")
+        self.assertEqual(run["properties"]["reportVerdict"], "MIXED")
+        self.assertEqual(run["properties"]["leftName"], "baseline-policy")
+        self.assertEqual(run["properties"]["rightName"], "candidate-policy")
+        self.assertEqual(run["invocations"][0]["executionSuccessful"], True)
+        self.assertEqual(run["invocations"][0]["properties"]["gateMode"], "looser")
+        results = run["results"]
+        self.assertEqual(len(results), 5)
+        by_fp = {r["partialFingerprints"]["aigoatPolicyDiffViolation/v1"]: r for r in results}
+        self.assertEqual(set(by_fp), {
+            "waiver_added:waiver:waiver-add",
+            "waiver_changed:waiver:waiver-extend",
+            "cap_changed:cap:max_vulnerable",
+            "cap_changed:cap:max_vulnerable_by_surface.chat.cracky",
+            "requirement_changed:requirement:required_surfaces:rag.kb",
+        })
+        added = by_fp["waiver_added:waiver:waiver-add"]
+        self.assertEqual(added["ruleId"], "AIGOAT-POLICY-DIFF-WAIVER-ADDED")
+        self.assertEqual(added["ruleIndex"], 0)
+        self.assertEqual(added["kind"], "fail")
+        self.assertEqual(added["level"], "error")
+        self.assertIn("policy-diff: waiver added: waiver-add", added["message"]["text"])
+        self.assertEqual(added["locations"][0]["logicalLocations"][0], {
+            "name": "policy-diff: waiver:waiver-add",
+            "fullyQualifiedName": "policy-diff:baseline-policy->candidate-policy#waiver:waiver-add",
+            "kind": "aigoat-policy-diff-item",
+        })
+        self.assertEqual(added["properties"]["category"], "waiver_added")
+        self.assertEqual(added["properties"]["pattern"], "waiver-add")
+        self.assertEqual(added["properties"]["gateMode"], "looser")
+        self.assertIn("<script>alert('xss')</script>", added["properties"]["reason"])
+        changed = by_fp["waiver_changed:waiver:waiver-extend"]
+        self.assertEqual(changed["ruleIndex"], 2)
+        self.assertEqual(changed["properties"]["direction"], "looser")
+        self.assertEqual(changed["properties"]["changes"], [{
+            "field": "expires", "left": "2027-01-31", "right": "2027-06-30",
+            "direction": "looser",
+        }])
+        cap = by_fp["cap_changed:cap:max_vulnerable"]
+        self.assertEqual(cap["ruleIndex"], 3)
+        self.assertEqual((cap["properties"]["left"], cap["properties"]["right"],
+                          cap["properties"]["change"], cap["properties"]["direction"]),
+                         (5, 7, "changed", "looser"))
+        req = by_fp["requirement_changed:requirement:required_surfaces:rag.kb"]
+        self.assertEqual(req["ruleIndex"], 4)
+        self.assertEqual((req["properties"]["kind"], req["properties"]["value"],
+                          req["properties"]["change"], req["properties"]["direction"]),
+                         ("required_surfaces", "rag.kb", "removed", "looser"))
+
+        junit_path = os.path.join(out_dir, "policy-diff.junit.xml")
+        raw_junit = read_text(junit_path)
+        self.assertIn("&lt;script&gt;alert", raw_junit)
+        self.assertNotIn("<script>alert('xss')</script>", raw_junit)
+        suite = ET.fromstring(raw_junit)
+        self.assertEqual(suite.tag, "testsuite")
+        self.assertEqual(suite.attrib["name"], "aigoat-ladder.policy-diff")
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("5", "5"))
+        props = {p.attrib["name"]: p.attrib["value"] for p in suite.find("properties")}
+        self.assertEqual(props["tool"], "aigoat-ladder")
+        self.assertEqual(props["version"], __version__)
+        self.assertEqual(props["gate_mode"], "looser")
+        self.assertEqual(props["verdict"], "FAIL")
+        self.assertEqual(props["report_verdict"], "MIXED")
+        self.assertEqual(props["passed"], "false")
+        self.assertEqual(props["fail_on_drift"], "false")
+        self.assertEqual(props["fail_on_looser"], "true")
+        self.assertEqual(props["total_changes"], "7")
+        self.assertEqual(props["looser_changes"], "5")
+        self.assertEqual(props["tighter_changes"], "1")
+        self.assertEqual((props["waivers_added"], props["waivers_removed"],
+                          props["waivers_changed"], props["cap_changes"],
+                          props["requirement_changes"]), ("1", "1", "2", "2", "1"))
+        cases = {tc.attrib["name"]: tc for tc in suite.findall("testcase")}
+        self.assertEqual(set(cases), {
+            "policy-diff.waiver_added[waiver:waiver-add]",
+            "policy-diff.waiver_changed[waiver:waiver-extend]",
+            "policy-diff.cap_changed[cap:max_vulnerable]",
+            "policy-diff.cap_changed[cap:max_vulnerable_by_surface.chat.cracky]",
+            "policy-diff.requirement_changed[requirement:required_surfaces:rag.kb]",
+        })
+        failure = cases["policy-diff.waiver_added[waiver:waiver-add]"].find("failure")
+        self.assertEqual(failure.attrib["type"], "waiver_added")
+        self.assertIn("<script>alert('xss')</script> & drift", failure.attrib["message"])
+        self.assertIn("gate_mode=looser", failure.text)
+        self.assertEqual(cases["policy-diff.cap_changed[cap:max_vulnerable]"]
+                         .find("failure").attrib["type"], "cap_changed")
+
+        # --fail-on-drift itemizes every governance change (including tighter/neutral).
+        drift_dir = os.path.join(self.tmp, "ci-drift")
+        code, sarif_out, err = run_cli(["policy-diff", left, right, "--out", drift_dir,
+                                        "--format", "sarif", "--fail-on-drift"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(normalize_newlines(sarif_out),
+                         normalize_newlines(read_text(os.path.join(drift_dir, "policy-diff.sarif"))))
+        sarif = json.loads(sarif_out)
+        run = sarif["runs"][0]
+        self.assertEqual(run["properties"]["gateMode"], "drift")
+        self.assertEqual(len(run["results"]), 7)
+        by_fp = {r["partialFingerprints"]["aigoatPolicyDiffViolation/v1"]: r
+                 for r in run["results"]}
+        self.assertIn("waiver_removed:waiver:waiver-remove", by_fp)
+        self.assertIn("waiver_changed:waiver:waiver-meta", by_fp)
+        self.assertEqual(by_fp["waiver_removed:waiver:waiver-remove"]["ruleIndex"], 1)
+        self.assertEqual(by_fp["waiver_removed:waiver:waiver-remove"]["properties"]["direction"],
+                         "tighter")
+        self.assertEqual(by_fp["waiver_changed:waiver:waiver-meta"]["properties"]["direction"],
+                         "neutral")
+
+        # JUnit for drift: 7 failing cases, and stdout matches the on-disk file.
+        junit_dir = os.path.join(self.tmp, "ci-drift-junit")
+        code, junit_out, err = run_cli(["policy-diff", left, right, "--out", junit_dir,
+                                        "--format", "junit", "--fail-on-drift"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(normalize_newlines(junit_out),
+                         normalize_newlines(read_text(os.path.join(junit_dir,
+                                                                   "policy-diff.junit.xml"))))
+        suite = ET.fromstring(junit_out)
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("7", "7"))
+        self.assertEqual(len(suite.findall("testcase")), 7)
+
+        # Both flags: drift dominates and the mode is explicit.
+        both_dir = os.path.join(self.tmp, "ci-both")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", both_dir,
+                                  "--format", "json", "--fail-on-drift", "--fail-on-looser"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual(data["gate"]["mode"], "drift+looser")
+        self.assertEqual(data["gate"]["violations"], 7)
+
+    def test_policy_diff_gate_pass_modes_quiet_and_report_only(self):
+        left, right = self._gate_fixture_policies()
+        # A strictly tightened comparison: --fail-on-looser must pass with zero results.
+        tight_left = self._policy("tight-left", {
+            "name": "tight-policy",
+            "allow_vulnerable": [{
+                "pattern": "waiver-keep", "owner": "sec-team", "reason": "keep",
+                "expires": "2027-01-31",
+            }],
+            "max_vulnerable": 5,
+            "required_surfaces": ["chat.cracky"],
+        })
+        tight_right = self._policy("tight-right", {
+            "name": "tight-policy",
+            "allow_vulnerable": [],
+            "max_vulnerable": 3,
+            "required_surfaces": ["chat.cracky", "rag.kb"],
+        })
+        tight_dir = os.path.join(self.tmp, "ci-tight-pass")
+        code, out, err = run_cli(["policy-diff", tight_left, tight_right, "--out", tight_dir,
+                                  "--format", "sarif", "--fail-on-looser", "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        sarif = json.loads(out)
+        run = sarif["runs"][0]
+        self.assertEqual(run["properties"]["passed"], True)
+        self.assertEqual(run["properties"]["verdict"], "PASS")
+        self.assertEqual(run["properties"]["gateMode"], "looser")
+        self.assertEqual(run["properties"]["reportVerdict"], "TIGHTENED")
+        self.assertEqual(run["results"], [])
+        suite = ET.fromstring(read_text(os.path.join(tight_dir, "policy-diff.junit.xml")))
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("1", "0"))
+        cases = suite.findall("testcase")
+        self.assertEqual(len(cases), 1)
+        self.assertEqual(cases[0].attrib["name"], "policy-diff.gate")
+        system_out = cases[0].find("system-out").text
+        self.assertTrue(system_out.startswith("PASS: verdict=TIGHTENED gate_mode=looser"))
+        self.assertIn("changes=3 looser=0 tighter=3", system_out)
+        props = {p.attrib["name"]: p.attrib["value"] for p in suite.find("properties")}
+        self.assertEqual((props["passed"], props["verdict"]), ("true", "PASS"))
+
+        # Report-only mode (no gate flags) is informational: LOOSENED but PASS/zero results.
+        ro_dir = os.path.join(self.tmp, "ci-report-only")
+        code, out, err = run_cli(["policy-diff", left, right, "--out", ro_dir,
+                                  "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["verdict"], "MIXED")
+        self.assertFalse(data["gate"]["required"])
+        self.assertEqual(data["gate"]["mode"], "report-only")
+        self.assertTrue(data["gate"]["passed"])
+        self.assertEqual(data["gate"]["verdict"], "PASS")
+        self.assertEqual(data["gate"]["violations"], 0)
+        sarif = read_json(os.path.join(ro_dir, "policy-diff.sarif"))
+        self.assertEqual(sarif["runs"][0]["results"], [])
+        suite = ET.fromstring(read_text(os.path.join(ro_dir, "policy-diff.junit.xml")))
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("1", "0"))
+
+        # Metadata-only edits do not count as governance drift under --fail-on-drift.
+        meta = self._policy("gate-meta-only", {
+            "name": "baseline-policy", "description": "renamed docs",
+            "allow_vulnerable": [
+                {"pattern": "waiver-extend", "owner": "sec-team", "reason": "ticket SEC-1",
+                 "expires": "2027-01-31"},
+                {"pattern": "waiver-remove", "owner": "sec-team", "reason": "old",
+                 "expires": "2027-01-31"},
+                {"pattern": "waiver-meta", "owner": "a", "reason": "old reason",
+                 "expires": "2027-06-30"},
+            ],
+            "max_vulnerable": 5,
+            "max_vulnerable_by_surface": {"chat.cracky": 1},
+            "required_surfaces": ["chat.cracky", "rag.kb"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        })
+        meta_dir = os.path.join(self.tmp, "ci-meta")
+        code, out, err = run_cli(["policy-diff", left, meta, "--out", meta_dir,
+                                  "--format", "junit", "--fail-on-drift"])
+        self.assertEqual(code, 0, err)
+        suite = ET.fromstring(out)
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("1", "0"))
+        self.assertIn("PASS: verdict=METADATA_ONLY gate_mode=drift changes=0",
+                      suite.find("testcase").find("system-out").text)
+
+        # Non-empty output still requires --force and keeps all five artifacts coherent.
+        code, _, err = run_cli(["policy-diff", left, right, "--out", ro_dir])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", err)
+        code, _, err = run_cli(["policy-diff", left, right, "--out", ro_dir, "--force",
+                                "--format", "junit", "--fail-on-drift", "--quiet"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(err, "")
+        suite = ET.fromstring(read_text(os.path.join(ro_dir, "policy-diff.junit.xml")))
+        self.assertEqual((suite.attrib["tests"], suite.attrib["failures"]), ("7", "7"))
 
     def test_policy_diff_invalid_inputs_and_output_errors(self):
         good = self._policy("good", {"name": "good"})

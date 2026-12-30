@@ -21,8 +21,8 @@ from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff
 from .history import build_history, history_exit_code, render_history, write_history
 from .policy import (evaluate_policy, load_policy, policy_exit_code, policy_from_report,
                      render_policy, write_policy, write_policy_snapshot)
-from .policy_diff import (compare_policy_files, policy_diff_exit_code, render_policy_diff,
-                          write_policy_diff)
+from .policy_diff import (compare_policy_files, policy_diff_exit_code,
+                          prepare_policy_diff_result, render_policy_diff, write_policy_diff)
 from .gate import (baseline_from_report, compare, default_baseline_path, load_baseline,
                    prepare_gate_result, render_gate, write_baseline, write_gate)
 from .http import TargetClient, TargetError
@@ -629,6 +629,9 @@ def cmd_policy_diff(args):
     try:
         result = compare_policy_files(
             args.left, args.right, left_label=args.left_label, right_label=args.right_label)
+        result = prepare_policy_diff_result(
+            result, fail_on_drift=bool(args.fail_on_drift),
+            fail_on_looser=bool(args.fail_on_looser))
         out_dir = args.out or os.path.join(
             "reports", time.strftime("policy-diff-%Y%m%dT%H%M%SZ", time.gmtime()))
         paths = write_policy_diff(result, out_dir, force=bool(args.force))
@@ -639,6 +642,7 @@ def cmd_policy_diff(args):
     sys.stdout.write(text)
     if not args.quiet:
         print("policy-diff: %s" % paths["html"], file=sys.stderr)
+        print("policy-diff ci: %s, %s" % (paths["sarif"], paths["junit"]), file=sys.stderr)
     return policy_diff_exit_code(result, fail_on_drift=bool(args.fail_on_drift),
                                  fail_on_looser=bool(args.fail_on_looser))
 
@@ -911,7 +915,8 @@ def build_parser():
     ppd.add_argument("--left-label", default=None, help="Display label for the left policy")
     ppd.add_argument("--right-label", default=None, help="Display label for the right policy")
     ppd.add_argument("--out", default=None, help="Output directory (default reports/policy-diff-<UTC>)")
-    ppd.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    ppd.add_argument("--format", choices=["text", "json", "md", "html", "sarif", "junit"],
+                     default="text")
     ppd.add_argument("--fail-on-drift", action="store_true",
                      help="Exit 1 if any waiver, cap or requirement changes (metadata-only edits pass)")
     ppd.add_argument("--fail-on-looser", action="store_true",
