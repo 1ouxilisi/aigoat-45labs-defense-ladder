@@ -1445,3 +1445,247 @@ class StabilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aigoat-policy-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _scan(self, name, statuses=None, dry_run=False, omit=(), extra_rows=()):
+        statuses = statuses or {}
+        results = []
+        for key in all_task_keys():
+            if key in omit:
+                continue
+            surface, lab_id, level_token = key.split("|")
+            status = statuses.get(key, BLOCKED)
+            results.append({
+                "key": key, "surface": surface, "lab_id": lab_id,
+                "name": "Probe <b>%s</b>" % key, "level": int(level_token[1:]),
+                "status": status,
+                "reason": "<script>alert('xss')</script>" if status == VULNERABLE else "controlled",
+                "control": "", "error": None, "evidence": None, "latency_ms": 1,
+            })
+        results.extend(extra_rows)
+        report = {
+            "tool": "aigoat-ladder", "version": "1.6.0", "dry_run": dry_run,
+            "target": {"base_url": "http://127.0.0.1:18080"},
+            "started_at": "2026-12-30T08:00:00Z", "finished_at": "2026-12-30T08:02:00Z",
+            "duration_ms": 120000, "request_count": 380, "results": results,
+            "summary": {},
+        }
+        path = os.path.join(self.tmp, name, "scan.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f)
+        return path
+
+    def _policy(self, name, data):
+        path = os.path.join(self.tmp, name + ".json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return path
+
+    def test_policy_pass_with_allowlist_outputs_and_escaping(self):
+        scan = self._scan("pass", {
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-2|L1": VULNERABLE,
+            "rag.kb|llm02-4|L2": LEVEL_INDEPENDENT,
+        })
+        policy = self._policy("pass-policy", {
+            "version": 1, "name": "prod <acceptance>", "description": "Allow two reviewed findings",
+            "allow_vulnerable": ["agent.runner|llm03-*|L1", "chat.cracky|llm01-*|L1"],
+            "max_vulnerable": 2, "max_vulnerable_l1": 2, "max_vulnerable_l2": 0,
+            "max_vulnerable_by_surface": {"agent.runner": 1, "chat.cracky": 1},
+        })
+        out_dir = os.path.join(self.tmp, "out-pass")
+        code, out, err = run_cli(["policy", scan, "--policy", policy, "--out", out_dir,
+                                  "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertTrue(data["passed"])
+        self.assertEqual(data["verdict"], "PASS")
+        self.assertEqual(data["summary"]["vulnerable"], 2)
+        self.assertEqual(data["summary"]["accepted_vulnerable"], 2)
+        self.assertEqual(data["summary"]["unallowed_vulnerable"], 0)
+        self.assertEqual(data["summary"]["level_independent"], 1)
+        self.assertEqual(data["summary"]["violations"], 0)
+        self.assertEqual(data["counts"]["BLOCKED"], 87)
+        self.assertEqual(len(data["policy_sha256"]), 64)
+        self.assertEqual(data["policy"]["required_surfaces"], SURFACES)
+        self.assertEqual(len(data["required_tasks"]), 0)
+        self.assertIn("policy.html", err)
+        for name in ("policy.json", "policy.md", "policy.html"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, name)))
+        html = read_text(os.path.join(out_dir, "policy.html"))
+        self.assertIn("Policy Gate Report", html)
+        self.assertIn('id="f-view"', html)
+        self.assertIn('data-tags="accepted"', html)
+        self.assertNotIn("<script>alert('xss')</script>", html)
+        self.assertNotIn("<b>Probe", html)
+        self.assertIn("&lt;script&gt;alert", html)
+        self.assertNotIn("__VERDICT__", html)
+        self.assertNotIn("<link", html)
+        self.assertNotIn("<script src", html)
+        self.assertNotIn("<img", html)
+        md = read_text(os.path.join(out_dir, "policy.md"))
+        self.assertIn("# Policy gate: prod <acceptance>", md)
+        self.assertIn("**Verdict: PASS**", md)
+        self.assertIn("| Accepted VULNERABLE | 2 |", md)
+        self.assertIn("agent.runner|llm03-*|L1", json.dumps(data["accepted"]))
+        code, out, _ = run_cli(["policy", scan, "--policy", policy, "--out", out_dir])
+        self.assertEqual(code, 2)
+        self.assertIn("not empty", _)
+        code, out, _ = run_cli(["policy", scan, "--policy", policy, "--out", out_dir, "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("policy: prod <acceptance> -> PASS", out)
+
+    def test_policy_fail_collects_all_threshold_violations(self):
+        scan = self._scan("fail", {
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "agent.runner|llm03-1|L2": VULNERABLE,
+            "rag.kb|llm09-3|L1": VULNERABLE,
+            "rag.kb|llm09-3|L2": VULNERABLE,
+            "mcp.client|mcp08-1|L1": ERROR,
+            "mcp.host|mcp10-1|L1": SKIPPED,
+        }, omit=("chat.cracky|llm01-1|L2",), extra_rows=[{
+            "key": "bogus|lab|L1", "name": "Unknown probe", "status": BLOCKED, "reason": "x"}])
+        policy = self._policy("fail-policy", {
+            "name": "fail-closed", "allow_vulnerable": ["agent.runner|llm03-1|L1"],
+            "max_unallowed_vulnerable": 0, "max_vulnerable": 3, "max_vulnerable_l1": 1,
+            "max_vulnerable_l2": 0, "max_vulnerable_by_surface": {"rag.kb": 1},
+            "max_errors": 0, "max_skipped": 0, "max_missing": 0, "max_unknown": 0,
+            "required_tasks": ["chat.cracky|llm01-1|L2", "chat.cracky|llm99-*"],
+        })
+        code, out, err = run_cli(["policy", scan, "--policy", policy, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-fail")])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertFalse(data["passed"])
+        self.assertEqual(data["verdict"], "FAIL")
+        s = data["summary"]
+        self.assertEqual((s["tasks"], s["expected_tasks"], s["missing"], s["unknown"]), (90, 90, 1, 1))
+        self.assertEqual((s["vulnerable"], s["accepted_vulnerable"], s["unallowed_vulnerable"]), (4, 1, 3))
+        self.assertEqual((s["errors"], s["skipped"]), (1, 1))
+        rules = [v["rule"] for v in data["violations"]]
+        self.assertEqual(rules, [
+            "max_unallowed_vulnerable", "max_vulnerable", "max_vulnerable_l1",
+            "max_vulnerable_l2", "max_vulnerable_by_surface", "max_errors", "max_skipped",
+            "max_missing", "max_unknown", "required_tasks"])
+        by_rule = {v["rule"]: v for v in data["violations"]}
+        self.assertEqual(by_rule["max_unallowed_vulnerable"]["actual"], 3)
+        self.assertEqual(by_rule["max_vulnerable_by_surface"]["scope"], "rag.kb")
+        self.assertEqual(by_rule["max_unallowed_vulnerable"]["tasks"], [
+            "agent.runner|llm03-1|L2", "rag.kb|llm09-3|L1", "rag.kb|llm09-3|L2"])
+        self.assertEqual(by_rule["required_tasks"]["tasks"],
+                         ["chat.cracky|llm01-1|L2", "chat.cracky|llm99-*"])
+        self.assertEqual(data["by_level"]["L1"], {"vulnerable": 2, "accepted": 1, "unallowed": 1})
+        self.assertEqual(data["by_surface"]["rag.kb"]["unallowed"], 2)
+        self.assertEqual(data["by_surface"]["mcp.host"]["skipped"], 1)
+        html = read_text(os.path.join(self.tmp, "out-fail", "policy.html"))
+        self.assertIn("UNACCEPTED", html)
+        self.assertIn('data-tags="unaccepted violation"', html)
+        self.assertNotIn("<b>Probe", html)
+        self.assertNotIn("__FINDING_ROWS__", html)
+        code, text, _ = run_cli(["policy", scan, "--policy", policy, "--format", "text",
+                                 "--out", os.path.join(self.tmp, "out-fail-text")])
+        self.assertEqual(code, 1)
+        self.assertIn("policy: fail-closed -> FAIL", text)
+        self.assertIn("max_unallowed_vulnerable", text)
+        self.assertIn("[ACCEPTED] agent.runner|llm03-1|L1", text)
+        self.assertIn("[UNACCEPTED] rag.kb|llm09-3|L2", text)
+
+    def test_policy_surface_scope_required_tasks_and_report_errors(self):
+        chat_keys = [k for k in all_task_keys() if k.startswith("chat.cracky|")]
+        results = [{"key": k, "name": k, "status": BLOCKED, "reason": "ok"} for k in chat_keys]
+        scan = os.path.join(self.tmp, "scope", "scan.json")
+        os.makedirs(os.path.dirname(scan), exist_ok=True)
+        with open(scan, "w", encoding="utf-8") as f:
+            json.dump({"dry_run": False, "target": "http://127.0.0.1:18080", "results": results}, f)
+        policy = self._policy("scope-policy", {
+            "name": "chat-only", "required_surfaces": ["chat.cracky"],
+            "required_tasks": ["chat.cracky|llm01-*|L1"],
+        })
+        code, out, err = run_cli(["policy", scan, "--policy", policy, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-scope")])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["expected_tasks"], 24)
+        self.assertEqual(data["summary"]["missing"], 0)
+        self.assertEqual(data["required_tasks"][0]["completed"], 3)
+        self.assertEqual(data["by_surface"]["chat.cracky"]["missing"], 0)
+        self.assertEqual(data["by_surface"]["rag.kb"]["expected"], 0)
+
+        broken = [dict(r) for r in results]
+        broken[0]["status"] = ERROR
+        scan_error = os.path.join(self.tmp, "scope-error", "scan.json")
+        os.makedirs(os.path.dirname(scan_error), exist_ok=True)
+        with open(scan_error, "w", encoding="utf-8") as f:
+            json.dump({"dry_run": False, "results": broken}, f)
+        policy_error = self._policy("scope-error-policy", {
+            "name": "allow-one-error", "required_surfaces": ["chat.cracky"], "max_errors": 1,
+            "required_tasks": ["chat.cracky|llm04-1|L1", "chat.cracky|llm01-1|L1"],
+        })
+        code, out, err = run_cli(["policy", scan_error, "--policy", policy_error, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-scope-error")])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual([v["rule"] for v in data["violations"]], ["required_tasks"])
+        self.assertEqual(data["violations"][0]["tasks"], ["chat.cracky|llm04-1|L1"])
+
+        bad_cases = {
+            "dry.json": {"dry_run": True, "results": results},
+            "empty.json": {"dry_run": False, "results": []},
+            "dup.json": {"dry_run": False, "results": results + results[:1]},
+            "badstatus.json": {"dry_run": False, "results": [dict(results[0], status="WON")]},
+            "nokey.json": {"dry_run": False, "results": [{"status": BLOCKED}]},
+        }
+        for name, payload in bad_cases.items():
+            path = os.path.join(self.tmp, name)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            code, _, err = run_cli(["policy", path, "--policy", policy,
+                                    "--out", os.path.join(self.tmp, "bad-" + name)])
+            self.assertEqual(code, 2, name)
+            self.assertIn("policy error:", err, name)
+        code, _, err = run_cli(["policy", scan, "--policy", os.path.join(self.tmp, "nope.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("policy file not found", err)
+
+    def test_policy_schema_validation_errors(self):
+        scan = self._scan("validation")
+        valid = {"name": "base"}
+        bad = [
+            ({"unknown_field": 1}, "unknown policy field"),
+            ({"version": 2}, "unsupported policy version"),
+            ({"max_errors": -1}, "must be >= 0"),
+            ({"max_errors": True}, "non-negative integer"),
+            ({"max_vulnerable": "0"}, "non-negative integer"),
+            ({"allow_vulnerable": "agent.runner|llm03-1|L1"}, "list of strings"),
+            ({"allow_vulnerable": [""]}, "non-empty strings"),
+            ({"allow_vulnerable": ["a", "a"]}, "duplicate"),
+            ({"required_surfaces": []}, "must not be empty"),
+            ({"required_surfaces": ["nope"]}, "unknown surface"),
+            ({"max_vulnerable_by_surface": {"nope": 1}}, "unknown surface"),
+            ({"max_vulnerable_by_surface": {"rag.kb": -1}}, "must be >= 0"),
+            ({"name": ""}, "non-empty string"),
+        ]
+        for idx, (payload, needle) in enumerate(bad):
+            data = dict(valid)
+            data.update(payload)
+            policy = self._policy("bad-schema-%d" % idx, data)
+            code, _, err = run_cli(["policy", scan, "--policy", policy,
+                                    "--out", os.path.join(self.tmp, "bad-out-%d" % idx)])
+            self.assertEqual(code, 2, (payload, err))
+            self.assertIn(needle, err, payload)
+        malformed = os.path.join(self.tmp, "malformed.json")
+        with open(malformed, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        code, _, err = run_cli(["policy", scan, "--policy", malformed])
+        self.assertEqual(code, 2)
+        self.assertIn("invalid JSON", err)
+
+if __name__ == "__main__":
+    unittest.main()

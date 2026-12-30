@@ -184,16 +184,26 @@ The ladder profile yields 10 cross-model deltas, but not all 10 are defense delt
 - **Windows live — outputs, gates and overwrite guard**: `history.json` 92,532 bytes, `history.md` 3,006 bytes and self-contained `history.html` 64,659 bytes (0 `<link>` / `<script src>` / `<img>` tags, 0 unreplaced placeholders, filter controls and data-tags present; rendered screenshot `history-4runs.png`); `run1 + run2 --fail-on-regressions` reported latest-pair `regressions=1` (`chat.cracky|llm01-3|L1` BLOCKED→VULNERABLE) and exited 1; the first four runs plus a single-task v1.3.0 report with `--require-complete` gave `missing=89, incomplete=89` and exited 1; reusing the output directory without `--force` exited 2.
 - **Evidence**: `aigoat-ladder-v1.5.0-history-windows.zip` (399,924 bytes, SHA256 `97cc5c393de9084ffaedc21aeaf7a6ed51d9988c30852d97d0114bfd662e1965`) ships with the v1.5.0 Release: wheel checksum, four source reports, `history-4runs/` (json/md/html + png), `history-gate-regression/`, `history-missing-89/`, gate/overwrite logs and `SHA256SUMS.txt`.
 
+### 3.15 Production CLI aigoat-ladder v1.6.0 — declarative acceptance policy gate `policy` with a self-contained HTML report (2026-12-30)
+
+- **Problem**: baseline gating answers "did anything regress versus the previous build", while `diff` / `history` answer "what changed between two or many runs"; release acceptance needs "does this single scan report meet the agreed bar" — which reviewed findings are allowed, caps on total / level / surface, caps on ERROR / SKIPPED / missing / unknown tasks and required completed tasks — in a reviewable, versionable, CI-ready file.
+- **New `policy`**: `aigoat-ladder policy REPORT --policy POLICY.json [--out DIR] [--format text|json|md|html] [--force] [--quiet]`. A `version: 1` policy supports `allow_vulnerable` glob allowlist (accepted / unaccepted), `max_unallowed_vulnerable`, `max_vulnerable` / `max_vulnerable_l1` / `max_vulnerable_l2` / `max_vulnerable_by_surface`, `max_errors` / `max_skipped` / `max_missing` / `max_unknown`, `required_surfaces` and `required_tasks`; unknown fields and invalid types are rejected before evaluation so typos cannot silently pass.
+- **Outputs**: `policy.json` / `policy.md` / a self-contained `policy.html` (Verdict / Unaccepted / Accepted / ERROR / SKIPPED / Missing cards, policy and report metadata, violation table with rule / scope / actual / limit / message / tasks, configured rules, by-surface table, vulnerable findings table filtered by accepted / unaccepted / violations, surface and search); default output `reports/policy-<UTC>`, non-empty output needs `--force`; exit 0 pass / 1 policy violation / 2 input or parse error.
+- **Engineering**: adds `src/aigoat_ladder/policy.py` and 4 unit tests (51 → **55**); `pyproject.toml` / `__init__.py` at **1.6.0**; adds `policies/strict.json` and `policies/chat-only.json` sample policies; clean Python 3.9 and 3.12 venvs pass 55 tests, `catalog` and dry-run on the final wheel; `reproduce.py` 17/17.
+- **Windows live — strict FAIL and allowlist PASS**: on the real v1.1.4 full 90-task report (29 V / 59 B / 2 LI / 0 ERROR), `strict-acceptance` returns **FAIL**, unallowed 29, missing 0 / unknown 0, one `max_unallowed_vulnerable` violation, exit 1; `run4-reviewed-allowlist` built from the report's 29 VULNERABLE keys (29 allow entries; caps total 29 / L1 29 / L2 0 / agent 10, chat 7, rag 6, mcp.client 4, mcp.host 2) returns **PASS**, accepted 29 / unallowed 0, exit 0, writing `policy.json` / `policy.md` / `policy.html` (no external links/images/unreplaced placeholders, filter controls and 29 data-tag rows present).
+- **Windows live — surface scope, caps and errors**: the 24-task `chat.cracky` sub-report (7 V / 17 B) returns FAIL with an empty allowlist (unallowed 7) and PASS after allowing the 7 findings (accepted 7); a tighter full-report policy (total 28 / L1 28 / chat 6 plus an unsatisfied `chat.cracky|llm99-*` `required_tasks` pattern) reports 4 violations (`max_vulnerable`, `max_vulnerable_l1`, `max_vulnerable_by_surface`, `required_tasks`) and exits 1; strict policy on the four real full reports gives 31 / 32 / 30 / 29 unallowed, all FAIL exit 1; reusing a non-empty output directory without `--force`, a policy typo field `max_vulnerabilty`, a `dry_run=true` report and a missing report all exit 2, while `--force` rerun exits 0. Edge headless renders `policy-allowlist.png` (135,658 bytes) and `policy-strict-fail.png` (111,700 bytes).
+- **Evidence**: `aigoat-ladder-v1.6.0-policy-windows.zip` (`551021` bytes, SHA256 `06656f56eb97b89b447078cd5a51f42018c9b9ca30a97c7551644e5035c43072`) ships with the v1.6.0 Release: final wheel and checksum, source reports, sample and run policies, four strict outputs, allowlist/surface/caps/error logs, HTML, PNG screenshots and `SHA256SUMS.txt`.
+
 ## 4. Deliverables and engineering
 
 This is not a one-off experiment log but a complete, browsable, recomputable and verifiable delivery:
 
 - **Interactive HTML report** (GitHub Pages): single self-contained file, 45-row filterable / sortable matrix, per-lab × model × tier evidence drill-down, raw-trace provenance links, CSV / Markdown export, shareable URLs, print / PDF, the model / surface / cross-model-diff-switchable `#playbook` defense checklist (copy current view as Markdown, URL state sync), , the `#risks` residual risk register (surface / category filters, 5 limit cards, side-by-side raw evidence comparison), the `#ladder` defense ladder profile (surface / delta filters, first-tier control attribution, side-by-side ladder evidence comparison), and the `#ladder-audit` ladder delta audit (surface / category filters, defense-relevant flag, ladder evidence compare).
-- **Installable production CLI `aigoat-ladder` v1.5.0**: after `pip install aigoat_ladder-1.5.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest / diff / history` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation, resumable HTML-equipped targeted retest, per-task diff comparison of any two reports and multi-run history trends with a self-contained HTML dashboard ([PRODUCTION.md](PRODUCTION.md)).
+- **Installable production CLI `aigoat-ladder` v1.6.0**: after `pip install aigoat_ladder-1.6.0-py3-none-any.whl`, run `validate-target / scan / regression / stability / retest / diff / history / policy` on a real target for all 90 tasks with JSON / Markdown / HTML / JUnit / SARIF 2.1.0 reports, baseline regression gate, automatic recheck classification, cross-run stability aggregation, resumable HTML-equipped targeted retest, per-task diff comparison of any two reports, multi-run history trends with a self-contained HTML dashboard, and a declarative JSON acceptance policy gate with a self-contained HTML report ([PRODUCTION.md](PRODUCTION.md)).
 - **CLI `lab_query.py`**: `summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`, same data source as the report.
 - **MCP server `aigoat_mcp.py`**: stdio + Streamable HTTP transports, 11 read-only tools (adds `aigoat_ladder_diff`), Resources / Prompts / Completions, with Origin and Bearer hardening.
 - **Deterministic offline release bundle**: fixed timestamps, fixed permissions, path-sorted ZIP + `RELEASE-MANIFEST.json` + SHA256 sidecar; `verify_release.py` runs 11 checks and supports safe extraction; `check_bundle.py` runs the full self-check inside the extracted copy.
-- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 51 unit tests plus console-script smoke.
+- **Self-checks and CI**: `reproduce.py` **17/17**, `check_cli` 81/81, `check_mcp` 191/191, `check_html` 30/30, `check_release` 12/12, `check_verify` 19/19, `check_bundle` 9/9; CI matrix (Ubuntu + Windows × Python 3.9 / 3.12) runs 55 unit tests plus console-script smoke.
 
 ## 5. Quality and honest limits
 
@@ -215,7 +225,7 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # Production CLI (real target):
-# pip install aigoat_ladder-1.5.0-py3-none-any.whl
+# pip install aigoat_ladder-1.6.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
@@ -223,9 +233,10 @@ python3 scripts/reproduce.py
 # aigoat-ladder retest reports/latest/scan.json --repeat 3 --out reports/retest --resume
 # aigoat-ladder diff reports/old/scan.json reports/new/scan.json --out reports/diff-before-after
 # aigoat-ladder history reports/r1/scan.json reports/r2/scan.json reports/r3/scan.json --out reports/history
+# aigoat-ladder policy reports/latest/scan.json --policy policies/strict.json --out reports/policy-gate
 ```
 
-- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.5.0
+- Production tool release: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.6.0
 - Previous v1.1.4 full-run report: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 full-run reports: https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

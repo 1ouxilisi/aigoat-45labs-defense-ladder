@@ -1,5 +1,29 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.6.0 — 2026-12-30
+
+### Added / 新增
+
+- **`policy` 声明式验收策略门禁**：`aigoat-ladder policy REPORT --policy POLICY.json [--out DIR] [--format text|json|md|html] [--force] [--quiet]`。读取单份 live `scan.json`（或报告目录），按 `version: 1` 的 JSON 策略评估：`allow_vulnerable` glob 白名单（匹配 `surface|lab|Llevel` 任务键，分为 accepted / unaccepted）、`max_unallowed_vulnerable`、可选 `max_vulnerable` / `max_vulnerable_l1` / `max_vulnerable_l2` / `max_vulnerable_by_surface`、`max_errors`、`max_skipped`、`max_missing`（相对 `required_surfaces`，默认全部 5 surface = 90 任务）、`max_unknown`、`required_tasks`（glob，要求匹配任务处于完成状态而非 ERROR / SKIPPED）。
+- **输出**：`<out>/policy.json`（`passed` / `verdict`、规范化策略副本与 `policy_sha256`、报告元数据、`summary`、`counts`、`by_level`、`by_surface`、逐条 `violations`（`rule` / `scope` / `actual` / `limit` / `message` / `tasks`）、`accepted`、`vulnerable_tasks`、`missing_tasks`、`unknown_tasks`、`required_tasks`）、`<out>/policy.md`、自包含 `<out>/policy.html`（Verdict / Unaccepted VULNERABLE / Accepted VULNERABLE / ERROR / SKIPPED / Missing 卡片，策略元数据、违规明细、配置规则、By surface 表、Vulnerable findings 表；按 accepted / unaccepted / violations、surface 与关键字筛选；无外部资源、动态文本全部 HTML 转义）；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 无 `--force` 拒绝。
+- **输入校验与退出码**：策略 JSON 未知字段、非法 version、负数、布尔冒充整数、未知 surface、重复条目、非字符串列表均返回 2；报告拒绝 dry-run、空 `results`、无任务键、非法状态、重复任务键。退出码 `0` 通过 / `1` 任一策略违规 / `2` 策略或报告解析/校验错误、输出目录不可写。
+- **示例策略**：`policies/strict.json`（全量严格验收：0 未放行漏洞、0 ERROR/SKIPPED/缺失/未知）、`policies/chat-only.json`（chat.cracky 面级验收）。
+- 新增 `src/aigoat_ladder/policy.py` 与 4 项单测（51 → **55 项**）：白名单与上限 PASS + 输出/HTML 转义、全类阈值违规 FAIL、surface 级 scope / `required_tasks` / 报告校验错误、策略 schema 校验。
+
+### Changed / 变更
+
+- 版本 `1.5.0` → **`1.6.0`**；`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 新增 `policy` 用法、策略字段、退出码与真实 Windows 验证；单测计数 51 → 55。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **55 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9.23 与 3.12.11 venv 安装最终 wheel 后 55 项测试、`catalog` 与 `scan --dry-run` 通过。
+- 最终 wheel：`aigoat_ladder-1.6.0-py3-none-any.whl`，`107296` bytes，SHA256 `cdddb1ae74edf6e923b55c9c2673ec42c65de1387bfe9fd7272126ff68bcef8c`。
+- Windows 实机（2026-12-30，最终 wheel）：对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）运行 `strict-acceptance`：`FAIL`、`29v/59b/2li/0e/0s`、accepted 0 / unallowed 29 / missing 0 / unknown 0、1 条 `max_unallowed_vulnerable` 违规、退出码 1；写出 `policy.json` / `policy.md` / `policy.html`（0 个 `<link>` / `<script src>` / `<img>`、0 个未替换占位符、筛选控件与 29 行 data-tags 完整）。
+- Windows allowlist：按该报告 29 个 VULNERABLE 键生成 `run4-reviewed-allowlist`（29 项 allow + 总数 29 / L1 29 / L2 0 / 分 surface agent 10、chat 7、rag 6、mcp.client 4、mcp.host 2 上限）：`PASS`、accepted 29 / unallowed 0 / violations 0、退出码 0。
+- Windows 面级与违规：`chat.cracky` 24 任务子报告（7 V / 17 B）空 allowlist `FAIL`（unallowed 7），补 7 项 allowlist 后 `PASS`（accepted 7）；收紧为总数 28 / L1 28 / chat 6 并加 `chat.cracky|llm99-*` required_tasks 后一次报出 4 条违规、退出码 1；四轮全量报告 strict 结果为 31 / 32 / 30 / 29 unallowed，均 `FAIL` 退出码 1。
+- Windows 错误与覆盖保护：重复非空输出目录无 `--force` 退出码 2、`--force` 退出码 0；策略拼写错误字段 `max_vulnerabilty` 退出码 2；`dry_run=true` 报告退出码 2；缺失报告退出码 2。Edge headless 渲染 `policy-allowlist.png`（135,658 bytes）与 `policy-strict-fail.png`（111,700 bytes）。
+- 证据：`aigoat-ladder-v1.6.0-policy-windows.zip`（`551021` bytes，SHA256 `06656f56eb97b89b447078cd5a51f42018c9b9ca30a97c7551644e5035c43072`），含最终 wheel 与校验、源报告、示例与运行策略、四轮 strict 输出、allowlist/面级/上限违规/错误用例日志、自包含 HTML、PNG 截图、README 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.5.0 — 2026-12-30
 
 ### Added / 新增

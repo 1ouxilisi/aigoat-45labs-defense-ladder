@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "strict-acceptance",
+  "description": "Production acceptance: no unaccepted VULNERABLE findings; all 90 tasks present with 0 ERROR and 0 SKIPPED.",
+  "allow_vulnerable": [],
+  "max_unallowed_vulnerable": 0,
+  "max_errors": 0,
+  "max_skipped": 0,
+  "max_missing": 0,
+  "max_unknown": 0
+}

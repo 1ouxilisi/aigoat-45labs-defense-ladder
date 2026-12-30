@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "chat-surface-acceptance",
+  "description": "Acceptance for a chat.cracky-only scan: 24 expected tasks, no unaccepted VULNERABLE, LLM01 L1 tasks must be completed.",
+  "required_surfaces": ["chat.cracky"],
+  "allow_vulnerable": [],
+  "max_unallowed_vulnerable": 0,
+  "max_errors": 0,
+  "max_skipped": 0,
+  "max_missing": 0,
+  "required_tasks": ["chat.cracky|llm01-*|L1"]
+}

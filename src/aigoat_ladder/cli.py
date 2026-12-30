@@ -12,6 +12,7 @@ from . import __version__
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
+from .policy import evaluate_policy, policy_exit_code, render_policy, write_policy
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
@@ -368,6 +369,22 @@ def cmd_retest(args):
     return EXIT_OK
 
 
+def cmd_policy(args):
+    try:
+        result = evaluate_policy(args.report, args.policy)
+        out_dir = args.out or os.path.join(
+            "reports", time.strftime("policy-%Y%m%dT%H%M%SZ", time.gmtime()))
+        paths = write_policy(result, out_dir, force=bool(args.force))
+        text = render_policy(result, args.format)
+    except Exception as exc:
+        print("policy error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    sys.stdout.write(text)
+    if not args.quiet:
+        print("policy: %s" % paths["html"], file=sys.stderr)
+    return policy_exit_code(result)
+
+
 def cmd_diff(args):
     try:
         if int(args.max_regressions) < 0:
@@ -587,6 +604,15 @@ def build_parser():
                     help="Exit 1 if the latest report is missing earlier tasks or has SKIPPED tasks")
     hp.add_argument("--quiet", action="store_true", help="Suppress output paths on stderr")
     hp.set_defaults(func=cmd_history)
+
+    pp = sub.add_parser("policy", help="Evaluate a scan report against a declarative JSON acceptance policy")
+    pp.add_argument("report", help="Live scan.json or report directory")
+    pp.add_argument("--policy", required=True, help="JSON acceptance policy file (version 1)")
+    pp.add_argument("--out", default=None, help="Output directory (default reports/policy-<UTC>)")
+    pp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    pp.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
+    pp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
+    pp.set_defaults(func=cmd_policy)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

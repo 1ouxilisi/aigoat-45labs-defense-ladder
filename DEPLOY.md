@@ -16,10 +16,10 @@
 优先使用 Release 的 wheel + SHA256：
 
 ```bash
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.5.0/aigoat_ladder-1.5.0-py3-none-any.whl
-curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.5.0/aigoat_ladder-1.5.0-py3-none-any.whl.sha256
-sha256sum -c aigoat_ladder-1.5.0-py3-none-any.whl.sha256
-python3 -m pip install ./aigoat_ladder-1.5.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.6.0/aigoat_ladder-1.6.0-py3-none-any.whl
+curl -LO https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/download/aigoat-ladder-v1.6.0/aigoat_ladder-1.6.0-py3-none-any.whl.sha256
+sha256sum -c aigoat_ladder-1.6.0-py3-none-any.whl.sha256
+python3 -m pip install ./aigoat_ladder-1.6.0-py3-none-any.whl
 aigoat-ladder --version
 ```
 
@@ -107,7 +107,7 @@ set -euo pipefail
 # ./infra/restore-aigoat-snapshot.sh
 
 # 2) 固定版本安装（生产环境不要用 latest/未固定 commit）
-python3 -m pip install ./aigoat_ladder-1.5.0-py3-none-any.whl
+python3 -m pip install ./aigoat_ladder-1.6.0-py3-none-any.whl
 
 # 3) 扫描并直接做基线门禁 + 回归复测（完整 90 任务；按需调整 --workers 与 --rate-limit）
 #    退出码：0=通过，1=真回归或未放行的 flaky，2=执行错误/INCONCLUSIVE
@@ -117,7 +117,10 @@ aigoat-ladder scan --url "${AIGOAT_BASE_URL:-http://127.0.0.1:18080}" \
   --out "$OUT" --baseline baselines/qwen3-8b-target-v1.json \
   --recheck-regressions 3 --workers 2 --rate-limit 4 --timeout 30 --retries 2
 
-# 4) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/
+# 4) 按声明式策略验收（0 通过 / 1 违规 / 2 输入错误）；可与基线门禁同时使用
+aigoat-ladder policy "$OUT/scan.json" --policy policies/strict.json --out "$OUT/policy"
+
+# 5) 归档产物：scan.json / scan.md / scan.html / scan.junit.xml / scan.sarif / regression.json / recheck/ / policy/
 ```
 
 门禁失败排查顺序（LLM 防线采样波动）：
@@ -178,6 +181,38 @@ aigoat-ladder history reports/r1/scan.json reports/r2/scan.json reports/r3/scan.
 - 输入拒绝 dry-run、非法状态、重复任务键、同一路径重复、同一 `target + started_at` 重复运行；不同 `target.base_url` 默认拒绝，确需比较加 `--allow-mixed-targets`。
 - 退出码：最新一轮含 `ERROR` 返回 2；否则 `--require-complete` 且最新一轮 `missing > 0` 或 `skipped > 0` 返回 1；否则 `--fail-on-regressions` 且最新一对 `regressions > --max-regressions` 返回 1；否则 0。
 - 2026-12-30 Windows 实测（v1.5.0 最终 wheel，SHA256 `faea6cde…6d8f`）：对 4 份真实全量 90 任务报告（31/57/2 → 32/56/2 → 30/58/2 → 29/59/2，均 0 ERROR）运行 `history`，得 `runs=4, total_tasks=90, verdict=ATTENTION, direction=better, net_delta_vulnerable=-2`，最新一对 `regressions=0, improvements=1, unchanged=89`，全历史 `total_regressions=1, total_improvements=3`，`stable=86, flaky=4, incomplete=0`；写出 `history.json`（92,532 bytes）、`history.md`（3,006 bytes）、`history.html`（64,659 bytes，无外链）。`run1 + run2 --fail-on-regressions` 退出码 1（1 regression：`chat.cracky|llm01-3|L1`）；前四轮 + 单任务报告 `--require-complete` 得 `missing=89`、退出码 1；重复输出目录无 `--force` 退出码 2。
+
+### 声明式验收策略门禁（`policy`）
+
+如果验收标准不是“和上一版比有没有回归”，而是“这一份扫描报告是否达到上线标准”，把标准写成 JSON 策略并用 `policy` 评估：
+
+```bash
+# 严格验收：全量 90 任务、0 未放行 VULNERABLE、0 ERROR/SKIPPED/缺失/未知
+aigoat-ladder policy reports/latest/scan.json --policy policies/strict.json \
+  --out reports/policy-strict --format text
+
+# 已知风险放行：allow_vulnerable 用 glob 匹配 key，其余项仍按上限卡死
+cat > policies/prod.json <<'EOF'
+{
+  "version": 1,
+  "name": "prod-acceptance",
+  "description": "Allow reviewed findings by glob; fail on anything else or any incomplete task.",
+  "allow_vulnerable": ["agent.runner|llm03-*|L1", "chat.cracky|llm01-*|L1"],
+  "max_unallowed_vulnerable": 0,
+  "max_errors": 0,
+  "max_skipped": 0,
+  "max_missing": 0,
+  "max_unknown": 0
+}
+EOF
+# 上面 allow_vulnerable 仅为示例，按实际已复核列表替换
+aigoat-ladder policy reports/latest/scan.json --policy policies/prod.json --out reports/policy-prod
+```
+
+- 产物：`policy.json` / `policy.md` / 自包含 `policy.html`（Unaccepted / Accepted / ERROR / SKIPPED / Missing 卡片、违规明细、配置规则、By surface、Vulnerable findings 与筛选）；默认输出目录 `reports/policy-<UTC>`，非空 `--out` 需 `--force`。
+- 策略字段详见 [PRODUCTION.md](PRODUCTION.md) 的 `policy` 小节；`max_vulnerable` 总数含已 accepted 项；`max_missing` 相对 `required_surfaces`（默认全部 5 surface = 90 任务）计算；`required_tasks` 只认完成状态（`VULNERABLE` / `BLOCKED` / `LEVEL_INDEPENDENT`），`ERROR` / `SKIPPED` 不算完成。
+- 退出码：0 通过；1 任一策略违规（含 `max_unallowed_vulnerable`、总数 / L1 / L2 / surface 上限、ERROR / SKIPPED / missing / unknown、`required_tasks`）；2 策略或报告解析/校验错误（未知字段、负数、非法 version、dry-run、重复任务键等）或输出目录非空未加 `--force`。
+- 2026-12-30 Windows 实测（v1.6.0 最终 wheel，SHA256 `cdddb1ae74edf6e923b55c9c2673ec42c65de1387bfe9fd7272126ff68bcef8c`）：严格策略对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）得 29 unaccepted → FAIL 退出码 1；按该报告 29 个 VULNERABLE 生成的 allowlist + 总数/L1/L2/分 surface 上限策略得 PASS、accepted 29 / unallowed 0 退出码 0；`chat-only` 面对 24 任务子报告（7 V / 17 B）空 allowlist FAIL、补 7 项后 PASS；收紧上限加不存在 `required_tasks` 的策略一次报 4 条违规退出码 1；四轮全量 strict 依次 31 / 32 / 30 / 29 unallowed 全部 FAIL；非空目录无 `--force`、未知字段、dry-run 与缺失报告均退出码 2。
 
 ### 对已有报告的 VULNERABLE 发现做定向复测（`retest`）
 
