@@ -142,7 +142,7 @@
 
 - **问题**：v1.1.3 同一 Windows 靶场的三份完整 90 任务报告总 V 数分别为 31 / 32 / 30，说明单次总数无法区分“稳定防线”与“LLM 采样翻转”。
 - **新增 `stability`**：读取 ≥2 份 live `scan.json` / 报告目录，逐任务分为 `STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` / `FLAKY` / `INCOMPLETE`；`ERROR` / `SKIPPED` / 缺失归 `INCOMPLETE` 并返回退出码 2，`--fail-on-flaky` 有 `FLAKY` 返回 1；支持 text / json / md 与 `--out`，拒绝 dry-run、重复路径、同一 `target + started_at` 副本与混合目标（除非 `--allow-mixed-targets`）。
-- **实测**：三份 v1.1.3 全量报告聚合 → 90 任务中 87 稳定（29 V + 56 B + 2 LI）、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；`agent.runner` 22/22、`mcp.client` 16/16、`mcp.host` 10/10 全部跨轮一致。36 项单测通过。
+- **实测**：三份 v1.1.3 全量报告聚合 → 90 任务中 87 稳定（29 V + 56 B + 2 LI）、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；`agent.runner` 22/22、`mcp.client` 16/16、`mcp.host` 10/10 全部跨轮一致。36 项单测通过。2026-12-30 发布版 wheel 再跑一轮全量 90 任务（29 V / 59 B / 2 LI / 0 ERROR，367,731 ms / 380 请求），四轮聚合为 86 稳定、4 FLAKY（新增 `chat.cracky|llm07-1|L1`）、0 INCOMPLETE，四轮 V 总数 29–32 的差异全部来自 LLM 判分任务。
 
 ## 4. 交付物与工程实现
 

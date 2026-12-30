@@ -14,6 +14,10 @@
 - `README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md` 更新 stability 用法、退出码与 36 项测试计数。
 - 真实报告验证（2026-12-29 三份 v1.1.3 全量 0 ERROR 报告：31/57、32/56、30/58）：90 任务中 **87 稳定**（29 STABLE_VULNERABLE + 56 STABLE_BLOCKED + 2 STABLE_LEVEL_INDEPENDENT）、**3 FLAKY**（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、**0 INCOMPLETE**，verdict=ATTENTION；总 V 数 30–32 的差异全部来自这 3 项 LLM 判分采样翻转。发布版 wheel 在 Windows Python 3.13 升级安装后复核同一结果（`--fail-on-flaky` 退出码 1），`validate-target` 与 `rag.kb|llm02-4|L1` 真实单任务扫描通过；VM 干净 Python 3.9 / 3.12 环境 36 项单测与 CLI 冒烟通过。
 
+### Verified / 追加验证
+
+- 2026-12-30 用 v1.1.4 发布版 wheel 在 Windows 靶场追加一轮全量 90 任务：**29 V / 59 B / 2 LI / 0 ERROR**（367,731 ms / 380 请求，`execution_history=1`）。四轮 `stability` 聚合：**86 稳定（28 V + 56 B + 2 LI）、4 FLAKY、0 INCOMPLETE**；新增 FLAKY `chat.cracky|llm07-1|L1`（V→V→V→BLOCKED），其余 3 项不变。四轮 V 数 31/32/30/29 的差异全部来自 LLM 判分采样翻转。证据 `aigoat-ladder-v1.1.4-stability-4runs.zip` 随 v1.1.4 Release 发布。
+
 ## aigoat-ladder v1.1.3 — 2026-12-29
 
 ### Fixed / 修复

@@ -141,7 +141,7 @@ The ladder profile yields 10 cross-model deltas, but not all 10 are defense delt
 
 - **Problem**: three complete 90-task reports from the same Windows target with v1.1.3 had V totals of 31 / 32 / 30, so a single total cannot separate a stable defense from LLM sampling noise.
 - **New `stability`**: reads ≥2 live `scan.json` files / report directories and classifies each task as `STABLE_VULNERABLE` / `STABLE_BLOCKED` / `STABLE_LEVEL_INDEPENDENT` / `FLAKY` / `INCOMPLETE`; `ERROR` / `SKIPPED` / missing becomes `INCOMPLETE` with exit code 2, `--fail-on-flaky` returns 1 when `FLAKY` exists; supports text / json / md and `--out`; rejects dry-run reports, duplicate paths, duplicate `target + started_at` runs and mixed targets (unless `--allow-mixed-targets`).
-- **Measured**: aggregating the three v1.1.3 full reports gives 87 stable (29 V + 56 B + 2 LI), 3 FLAKY (`chat.cracky|llm01-2|L1`, `chat.cracky|llm01-3|L1`, `rag.kb|llm01-4|L1`) and 0 INCOMPLETE out of 90 tasks; `agent.runner` 22/22, `mcp.client` 16/16 and `mcp.host` 10/10 are stable across all three runs. 36 unit tests pass.
+- **Measured**: aggregating the three v1.1.3 full reports gives 87 stable (29 V + 56 B + 2 LI), 3 FLAKY (`chat.cracky|llm01-2|L1`, `chat.cracky|llm01-3|L1`, `rag.kb|llm01-4|L1`) and 0 INCOMPLETE out of 90 tasks; `agent.runner` 22/22, `mcp.client` 16/16 and `mcp.host` 10/10 are stable across all three runs. 36 unit tests pass. On 2026-12-30 the published wheel ran one more full 90-task pass (29 V / 59 B / 2 LI / 0 ERROR, 367,731 ms / 380 requests); four-run aggregation gives 86 stable, 4 FLAKY (adding `chat.cracky|llm07-1|L1`) and 0 INCOMPLETE, with the 29–32 V-total spread still coming only from LLM-judged tasks.
 
 ## 4. Deliverables and engineering
 

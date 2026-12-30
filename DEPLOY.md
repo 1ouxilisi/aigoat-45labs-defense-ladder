@@ -140,6 +140,7 @@ aigoat-ladder stability reports/2026-12-29-a reports/2026-12-29-b reports/2026-1
 - 输入必须全部是 live 非 dry-run 报告，且目标 base_url 一致；同一路径重复或同一 `target + started_at` 的副本（如 `--resume` 前后的两份）会被拒绝。不同目标确需比较时加 `--allow-mixed-targets`。
 - 退出码：含 `INCOMPLETE` 返回 2；否则有 `FLAKY` 且加 `--fail-on-flaky` 返回 1；否则 0。建议在 CI 中将多轮 `stability` 作为单独的夜间任务，与每次提交的 `scan --baseline` 门禁分开。
 - 2026-12-29 Windows 靶场三份 v1.1.3 全量报告实测：90 任务中 87 稳定、3 FLAKY（`chat.cracky|llm01-2|L1`、`chat.cracky|llm01-3|L1`、`rag.kb|llm01-4|L1`）、0 INCOMPLETE；总 V 数 31/32/30 的差异全部来自这 3 项。
+- 2026-12-30 用 v1.1.4 发布版 wheel 追加一轮全量 90 任务（29/59/2/0，0 ERROR），四轮聚合：86 稳定、4 FLAKY（新增 `chat.cracky|llm07-1|L1`）、0 INCOMPLETE；四轮 V 总数 29–32 的差异全部来自 LLM 判分任务，机器/网络/判分执行均完整。
 
 建议：
 
