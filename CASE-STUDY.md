@@ -195,16 +195,27 @@
 - **Windows 实机：面级、阈值与错误路径**：`chat.cracky` 24 任务子报告（7 V / 17 B）空 allowlist 得 FAIL（unallowed 7），补 7 项 allowlist 后 PASS（accepted 7）；全量报告收紧为总数 28 / L1 28 / chat 6 并加入不存在 `chat.cracky|llm99-*` 的 `required_tasks`，一次报出 4 条违规（`max_vulnerable`、`max_vulnerable_l1`、`max_vulnerable_by_surface`、`required_tasks`）、退出码 1；四轮真实全量报告 strict 依次为 31 / 32 / 30 / 29 unallowed，均 FAIL 退出码 1；重复非空目录无 `--force`、未知字段 `max_vulnerabilty`、`dry_run=true` 报告、缺失报告均退出码 2，`--force` 重跑退出码 0。Edge headless 渲染 `policy-allowlist.png`（135,658 bytes）与 `policy-strict-fail.png`（111,700 bytes）。
 - **证据**：`aigoat-ladder-v1.6.0-policy-windows.zip`（`551021` bytes，SHA256 `06656f56eb97b89b447078cd5a51f42018c9b9ca30a97c7551644e5035c43072`）随 v1.6.0 Release 发布，含最终 wheel 与校验、源报告、示例与运行策略、四轮 strict 输出、allowlist/面级/上限违规/错误用例日志、HTML、PNG 截图与 `SHA256SUMS.txt`。
 
+### 3.16 生产工具 aigoat-ladder v1.7.0 — 可审计策略豁免（owner / reason / expires）与 `policy-init` 快照策略（2026-12-30）
+
+- **问题**：v1.6.0 的 `policy` 能按 glob 放行已知漏洞，但白名单条目只是裸字符串，无法记录“谁批准、为什么放行、什么时候到期”；时间一长，临时豁免容易变成永久豁免。同时，手写一份与当前报告完全一致的上限 / surface 范围策略也容易漏项。
+- **可审计豁免**：`allow_vulnerable` 条目支持字符串或对象 `{pattern, reason, owner, expires}`。`expires` 是 UTC 日期 `YYYY-MM-DD`，到期当天仍有效；过期后：① 不再接受匹配的 VULNERABLE 发现项；② 无论是否匹配都会产生 `expired_waiver` 违规（`actual`=过期条目数、`limit=0`）。`policy.json` 增加 `expired_waivers`、`summary.waivers` / `expired_waivers`，accepted / vulnerable tasks 带 `waiver_owner` / `waiver_reason` / `waiver_expires`；`policy.md` / `policy.html` 增加 Waiver 列与 `Expired waivers` 卡片（过期显示 `EXPIRED` 徽章）。策略 `version` 仍为 1，v1.6.0 字符串策略完全兼容。
+- **`policy-init` 自动生成**：`aigoat-ladder policy-init REPORT --out FILE [--name NAME] [--description TEXT] [--owner NAME] [--reason TEXT] [--expires YYYY-MM-DD] [--force] [--format text|json]` 从 live 报告每个 VULNERABLE 任务生成显式 waiver 对象，并写入与报告匹配的 `max_vulnerable` / `max_vulnerable_l1` / `max_vulnerable_l2` / `max_vulnerable_by_surface` / `required_surfaces`（仅报告中出现的 surface）及 0 errors/skipped/missing/unknown 上限；默认 `name=snapshot-<UTC YYYYMMDD>`；已有输出文件无 `--force` 返回 2。
+- **工程**：`src/aigoat_ladder/policy.py` 新增 `_waiver_list` / 日期校验 / 过期匹配与渲染，`cli.py` 新增 `policy-init`；新增 `policies/waivers-example.json`；5 项 `PolicyTests`（55 → **60 项**），`pyproject.toml` / `__init__.py` 升至 **1.7.0**；VM 干净 Python 3.9 与 3.12 venv 安装最终 wheel 后 60 项测试、`catalog` 与 dry-run 通过，`reproduce.py` 17/17。
+- **VM 真实报告验证**：用 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）运行 `policy-init --owner sec-team --reason 'reviewed v1.7.0 demo' --expires 2027-01-31` 生成 29 个 waiver 的快照策略（`max_vulnerable=29`、L1=29、L2=0、5 个 surface 上限），随后 `policy` 评估得 **PASS**、accepted 29 / violations 0，accepted 行显示 owner / expires / reason；旧字符串策略 `strict.json` / `chat-only.json` 仍通过校验。
+- **Windows 实测**：对 v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）运行 `policy-init ... --name run4-waiver-snapshot --owner sec-team --reason 'reviewed v1.7.0 baseline' --expires 2027-01-31` 得到 29 个 waiver 的快照策略（total 29 / L1 29 / L2 0 / 5 个 surface 上限，审计字段完整）；用该策略运行 `policy` 得 **PASS**、accepted 29 / unallowed 0 / violations 0、退出码 0，accepted 行带 owner / expires / reason；`expires` 改为 `2026-12-29` 后得 **FAIL**、accepted 0 / unallowed 29、`summary.waivers=29 / expired_waivers=29`、2 条违规（`max_unallowed_vulnerable` 与 `expired_waiver` actual 29 limit 0）、退出码 1；`expires` 设为当天 `2026-12-30` 得 PASS accepted 29 退出码 0；chat-only 7 项 allowlist 加一条不匹配的过期 waiver 得唯一违规 `expired_waiver` actual 1、退出码 1。Edge headless 渲染 `policy-waivers-pass.png`（1400×3000，358,406 bytes）与 `policy-waivers-expired.png`（1400×3000，307,634 bytes），可见 Waiver 列（owner / expires / reason）与 29 个 `EXPIRED` 徽章。
+- **Windows 实测（兼容与错误路径）**：旧字符串策略 `run4-allowlist.json` 得 PASS accepted 29 退出码 0，`strict.json` 得 FAIL 29 unallowed 退出码 1；`policy-init` 已有输出无 `--force`、`--expires 2027-02-30`、dry-run 报告均退出码 2，`--force` 重跑退出码 0；`policy` 未知豁免字段 `approver`、非法日期、重复 pattern、缺失报告、非空输出目录无 `--force` 均退出码 2，`--force` 重跑退出码 0。
+- **证据**：`aigoat-ladder-v1.7.0-waivers-windows.zip`（`886512` bytes，SHA256 `6de569e8e005ae747a92dda3578f7cf3f4a76abc531c23cfb96eabd10bd4c7aa`）随 v1.7.0 Release 发布，含最终 wheel 与校验、源报告、`policy-init` 快照策略、过期 / 当天 / 不匹配过期 / 旧字符串兼容 / 错误用例日志、PASS 与过期 FAIL 的 JSON / MD / HTML、两张 1400×3000 PNG 截图与 `SHA256SUMS.txt`。
+
 ## 4. 交付物与工程实现
 
 项目不是一次性实验记录，而是一套可访问、可复算、可验证的完整交付：
 
 - **交互式 HTML 报告**（GitHub Pages）：单文件自包含，45 行可筛选/排序矩阵，逐 lab × 模型 × 档位证据下钻、原始 trace 溯源链接、筛选导出 CSV / Markdown、可分享 URL、打印 / 导出 PDF，可切换模型 / surface / 跨模型差异的 `#playbook` 防守选型建议（支持复制当前视图 Markdown 与 URL 状态同步），、`#risks` 残余风险登记册（surface / 分类筛选、5 条边界卡片与双模型证据并排对照）、`#ladder` 防守阶梯剖面（surface / 差异筛选、首档控件归因与阶梯证据对照）以及 `#ladder-audit` 阶梯差异审计（surface / 分类筛选、防御相关标记与阶梯证据对照）。
-- **可安装生产 CLI `aigoat-ladder` v1.6.0**：`pip install aigoat_ladder-1.6.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘，以及声明式 JSON 验收策略门禁与自包含 HTML 门禁报告（[PRODUCTION.md](PRODUCTION.md)）。
+- **可安装生产 CLI `aigoat-ladder` v1.7.0**：`pip install aigoat_ladder-1.7.0-py3-none-any.whl` 后可直接运行 `validate-target / scan / regression / stability / retest / diff / history / policy / policy-init`，真实扫描 90 任务并输出 JSON / Markdown / HTML / JUnit / SARIF 2.1.0 报告、回归门禁、自动复测分类、跨轮次稳定性聚合、可续跑/HTML 化的定向复测、任意两份报告的逐任务 diff 对比、多轮历史趋势 / 自包含 HTML 仪表盘、带审计豁免（owner / reason / expires）的声明式 JSON 验收策略门禁与自包含 HTML 门禁报告，以及从 live 报告生成快照策略（[PRODUCTION.md](PRODUCTION.md)）。
 - **命令行工具 `lab_query.py`**：`summary / list / show / evidence / controls / surface / playbook / playbook-diff / risks / ladder / ladder-diff`，与数据同源。
 - **MCP 服务 `aigoat_mcp.py`**：stdio + Streamable HTTP 两种传输，11 个只读工具（新增 `aigoat_ladder_diff`）、Resources / Prompts / Completions，含 Origin 与 Bearer 鉴权加固。
 - **确定性离线发布包**：固定时间戳、固定权限、按路径排序的 ZIP + `RELEASE-MANIFEST.json` + SHA256 侧车；`verify_release.py` 做 11 项校验并支持安全解压；`check_bundle.py` 在解压副本内端到端跑通自检。
-- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 55 项单测与 console script 冒烟。
+- **自检与 CI**：`reproduce.py` **17/17**、`check_cli` 81/81、`check_mcp` 191/191、`check_html` 30/30、`check_release` 12/12、`check_verify` 19/19、`check_bundle` 9/9；CI 四组合（Ubuntu + Windows × Python 3.9 / 3.12）验证 60 项单测与 console script 冒烟。
 
 ## 5. 质量判断与诚实边界
 
@@ -226,7 +237,7 @@ git clone https://github.com/1ouxilisi/aigoat-45labs-defense-ladder.git
 cd aigoat-45labs-defense-ladder
 python3 scripts/reproduce.py
 # 生产 CLI（真实靶场）：
-# pip install aigoat_ladder-1.6.0-py3-none-any.whl
+# pip install aigoat_ladder-1.7.0-py3-none-any.whl
 # aigoat-ladder validate-target --url http://127.0.0.1:18080
 # aigoat-ladder scan --url http://127.0.0.1:18080 --baseline baseline.json --recheck-regressions 3 --out reports/latest
 # aigoat-ladder regression reports/latest/scan.json --baseline baseline.json
@@ -235,9 +246,10 @@ python3 scripts/reproduce.py
 # aigoat-ladder diff reports/old/scan.json reports/new/scan.json --out reports/diff-before-after
 # aigoat-ladder history reports/r1/scan.json reports/r2/scan.json reports/r3/scan.json --out reports/history
 # aigoat-ladder policy reports/latest/scan.json --policy policies/strict.json --out reports/policy-gate
+# aigoat-ladder policy-init reports/latest/scan.json --out policies/snapshot.json --owner sec-team --expires 2027-01-31
 ```
 
-- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.6.0
+- 生产工具 Release：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.7.0
 - 上一版 v1.1.4 全量报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.4
 - v1.1.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.1.1
 - v1.0.1 全量实测报告：https://github.com/1ouxilisi/aigoat-45labs-defense-ladder/releases/tag/aigoat-ladder-v1.0.1

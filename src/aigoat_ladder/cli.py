@@ -12,7 +12,8 @@ from . import __version__
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
-from .policy import evaluate_policy, policy_exit_code, render_policy, write_policy
+from .policy import (evaluate_policy, policy_exit_code, policy_from_report, render_policy,
+                     write_policy, write_policy_snapshot)
 from .gate import baseline_from_report, compare, load_baseline, write_baseline
 from .http import TargetClient, TargetError
 from .models import (BLOCKED, ERROR, EXIT_ERROR, EXIT_GATE_FAILED, EXIT_OK, LEVEL_INDEPENDENT, SKIPPED,
@@ -385,6 +386,35 @@ def cmd_policy(args):
     return policy_exit_code(result)
 
 
+def cmd_policy_init(args):
+    try:
+        name = args.name if args.name is not None else ("snapshot-" + time.strftime("%Y%m%d", time.gmtime()))
+        result = policy_from_report(
+            args.report, name=name, description=args.description, owner=args.owner,
+            reason=args.reason, expires=args.expires)
+        out_path = os.path.abspath(args.out)
+        write_policy_snapshot(result, out_path, force=bool(args.force))
+    except Exception as exc:
+        print("policy-init error: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
+    policy = result["policy"]
+    summary = result["summary"]
+    if args.format == "json":
+        out = {
+            "tool": "aigoat-ladder", "version": __version__, "policy_path": out_path,
+            "policy": policy, "report": result["report"], "summary": summary,
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print("policy: %s" % out_path)
+        print("name=%s vulnerable=%d waivers=%d surfaces=%d" % (
+            policy["name"], summary["vulnerable"], summary["waivers"], summary["surfaces"]))
+        print("caps: max_vulnerable=%d L1=%d L2=%d errors=%d" % (
+            policy["max_vulnerable"], policy["max_vulnerable_l1"], policy["max_vulnerable_l2"],
+            policy["max_errors"]))
+    return EXIT_OK
+
+
 def cmd_diff(args):
     try:
         if int(args.max_regressions) < 0:
@@ -613,6 +643,18 @@ def build_parser():
     pp.add_argument("--force", action="store_true", help="Overwrite existing files in a non-empty --out directory")
     pp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
     pp.set_defaults(func=cmd_policy)
+
+    pip = sub.add_parser("policy-init", help="Generate a snapshot policy JSON from a live scan report")
+    pip.add_argument("report", help="Live scan.json or report directory")
+    pip.add_argument("--out", required=True, help="Policy JSON file to write")
+    pip.add_argument("--name", default=None, help="Policy name (default snapshot-<UTC date>)")
+    pip.add_argument("--description", default=None, help="Policy description (default describes source report)")
+    pip.add_argument("--owner", default="", help="Default waiver owner for generated entries")
+    pip.add_argument("--reason", default=None, help="Default waiver reason (default cites the source report)")
+    pip.add_argument("--expires", default="", help="Default waiver expiry date YYYY-MM-DD (UTC, inclusive)")
+    pip.add_argument("--force", action="store_true", help="Overwrite an existing policy file")
+    pip.add_argument("--format", choices=["text", "json"], default="text")
+    pip.set_defaults(func=cmd_policy_init)
 
     dp = sub.add_parser("diff", help="Compare two scan reports and write JSON/Markdown/HTML diff")
     dp.add_argument("left", help="Left/older scan.json or report directory")

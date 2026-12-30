@@ -1,5 +1,27 @@
 # Changelog / 更新记录
 
+## aigoat-ladder v1.7.0 — 2026-12-30
+
+### Added / 新增
+
+- **可审计策略豁免**：`policy` 的 `allow_vulnerable` 条目从纯字符串扩展为字符串或对象 `{pattern, reason, owner, expires}`。`expires` 为 UTC 日期 `YYYY-MM-DD`，到期当天仍有效；过期后不再接受匹配发现项，且无论是否匹配当前发现项都会产生 `expired_waiver` 违规（`actual`=过期条目数、`limit=0`）。策略 `version` 仍为 `1`，v1.6.0 的字符串策略完全兼容。
+- **`policy-init` 快照策略生成**：`aigoat-ladder policy-init REPORT --out FILE [--name NAME] [--description TEXT] [--owner NAME] [--reason TEXT] [--expires YYYY-MM-DD] [--force] [--format text|json]` 从 live `scan.json` 的 VULNERABLE 任务生成显式豁免对象与匹配上限（`max_vulnerable` / `max_vulnerable_l1` / `max_vulnerable_l2` / `max_vulnerable_by_surface`、`required_surfaces`、0 errors/skipped/missing/unknown），默认 `name=snapshot-<UTC YYYYMMDD>`；输出文件已存在时无 `--force` 返回 2。
+- **报告与输出**：`policy.json` 新增顶层 `expired_waivers`、`summary.waivers` / `summary.expired_waivers`，accepted / vulnerable tasks 带 `waiver_owner` / `waiver_reason` / `waiver_expires`（过期匹配项另带 expired 标记）；`policy.md` 增加 Waivers / expired 汇总与 Waiver 列；`policy.html` 增加 `Expired waivers` 卡片、findings `Waiver` 列与 `EXPIRED` 徽章。
+- **示例策略**：`policies/waivers-example.json`（带 owner / reason / expires 的 chat.cracky 豁免示例）。
+- 新增 5 项 `PolicyTests`（55 → **60 项**）：字符串与对象豁免混合、过期豁免（含当天有效、过期且不匹配也失败）、豁免 schema 错误、`policy-init` 生成 + 覆盖保护、子集/无发现/错误输入。
+
+### Changed / 变更
+
+- 版本 `1.6.0` → **`1.7.0`**；`src/aigoat_ladder/policy.py`、`cli.py`、`tests/test_aigoat_ladder.py`、`README.md`、`README.en.md`、`PRODUCTION.md`、`DEPLOY.md`、`CASE-STUDY.md`、`CASE-STUDY.en.md`、一页中英文 Case Study 同步 `policy` waiver 与 `policy-init`；单测计数 55 → 60。
+
+### Verified / 验证
+
+- VM：`PYTHONPATH=src:tests python3 -m unittest discover -s tests` **60 tests OK**；`python3 scripts/reproduce.py` **17/17**；干净 Python 3.9 与 3.12 venv 安装最终 wheel 后 60 项测试、`catalog` 与 `scan --dry-run` 通过。
+- VM 真实 run4 报告：`policy-init` 生成 29 个 waiver 的快照策略（`max_vulnerable=29`、`max_vulnerable_l1=29`、`max_vulnerable_l2=0`、5 个 surface 上限），随后 `policy` 评估 `PASS`、accepted 29 / violations 0。
+- Windows 实机（2026-12-30，最终 wheel）：v1.1.4 真实全量 90 任务报告（29 V / 59 B / 2 LI / 0 ERROR）经 `policy-init` 生成 29 waiver 快照策略（`vulnerable=29 waivers=29 surfaces=5`、max_vulnerable 29 / L1 29 / L2 0 / errors 0），`policy` 得 **PASS** accepted 29 / unallowed 0 / violations 0、`summary.waivers=29 expired_waivers=0`、退出码 0，accepted 行含 owner / expires / reason；`expires` 改为 `2026-12-29` 后得 **FAIL** accepted 0 / unallowed 29、`expired_waivers=29`、2 条违规（`max_unallowed_vulnerable` 与 `expired_waiver` actual 29 limit 0）、退出码 1；`expires=2026-12-30` 当天得 PASS accepted 29 退出码 0；chat-only allowlist 加一条不匹配过期 waiver 得唯一违规 `expired_waiver actual=1`、退出码 1；旧字符串策略 `run4-allowlist.json` PASS accepted 29、`strict.json` FAIL 29 unallowed；`policy-init` 覆盖保护 / 非法日期 / dry-run 与 `policy` 未知字段 / 非法日期 / 重复 pattern / 缺失报告 / 非空输出目录均退出码 2。HTML 自包含（0 外链 / 图片 / 未替换占位符），findings 含 Waiver 列，过期报告 29 个 `EXPIRED` 徽章；Edge 截图 1400×3000（PASS 358,406 bytes、过期 FAIL 307,634 bytes）。
+- 最终 wheel：`aigoat_ladder-1.7.0-py3-none-any.whl`，`111689` bytes，SHA256 `6ed3790e8f3f72f87070a6553d217430c1ddd2c188a0d4df407f0c2fb7fc52b9`。
+- 证据：`aigoat-ladder-v1.7.0-waivers-windows.zip`（`886512` bytes，SHA256 `6de569e8e005ae747a92dda3578f7cf3f4a76abc531c23cfb96eabd10bd4c7aa`），63 文件（含 SHA256SUMS）根级打包，含最终 wheel 与校验、源报告、快照 / 过期 / 当天 / 不匹配过期策略、运行输出、日志、两张 PNG 与 `SHA256SUMS.txt`。
+
 ## aigoat-ladder v1.6.0 — 2026-12-30
 
 ### Added / 新增

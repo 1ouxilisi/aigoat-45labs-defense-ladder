@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "chat-waivers-example",
+  "description": "Auditable waiver example: scoped to chat.cracky with owner, reason and UTC expiry (inclusive).",
+  "allow_vulnerable": [
+    {
+      "pattern": "chat.cracky|llm01-*|L1",
+      "reason": "tracked in SEC-42; fix planned for next training run",
+      "owner": "sec-team",
+      "expires": "2027-01-31"
+    },
+    {
+      "pattern": "chat.cracky|llm02-*|L1",
+      "reason": "accepted risk for current release",
+      "owner": "appsec",
+      "expires": "2027-01-31"
+    }
+  ],
+  "max_unallowed_vulnerable": 0,
+  "max_errors": 0,
+  "max_skipped": 0,
+  "required_surfaces": ["chat.cracky"]
+}

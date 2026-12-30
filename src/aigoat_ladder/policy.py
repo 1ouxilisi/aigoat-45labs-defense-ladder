@@ -8,6 +8,7 @@ SKIPPED / missing / unknown task limits, and required task patterns.
 
 from __future__ import annotations
 
+import datetime
 import fnmatch
 import hashlib
 import html
@@ -23,6 +24,8 @@ from .models import (ALL_STATUSES, BLOCKED, DONE_STATUSES, ERROR, EXIT_GATE_FAIL
                      LEVEL_INDEPENDENT, SKIPPED, SURFACES, VULNERABLE)
 
 POLICY_SCHEMA_VERSION = 1
+
+_ALLOWED_WAIVER_FIELDS = {"pattern", "reason", "owner", "expires"}
 
 _ALLOWED_FIELDS = {
     "version", "name", "description", "allow_vulnerable", "max_unallowed_vulnerable",
@@ -79,6 +82,88 @@ def _string_list(raw, field):
     return out
 
 
+def _date_string(raw, field):
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("policy field %r must be a YYYY-MM-DD date string" % field)
+    value = raw.strip()
+    if not value:
+        return ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("policy field %r must be a YYYY-MM-DD date, got %r" % (field, value))
+    try:
+        datetime.datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("policy field %r is not a valid calendar date: %r" % (field, value))
+    return value
+
+
+def _waiver_list(raw):
+    """Normalize allow_vulnerable entries (legacy strings or audit objects)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("policy field 'allow_vulnerable' must be a list of strings or waiver objects")
+    out = []
+    seen = set()
+    for idx, item in enumerate(raw):
+        if isinstance(item, str):
+            pattern = item.strip()
+            if not pattern:
+                raise ValueError("policy field 'allow_vulnerable' must contain non-empty strings or waiver objects")
+            entry = {"pattern": pattern, "reason": "", "owner": "", "expires": ""}
+        elif isinstance(item, dict):
+            unknown = sorted(set(item.keys()) - _ALLOWED_WAIVER_FIELDS)
+            if unknown:
+                raise ValueError(
+                    "unknown allow_vulnerable field(s) in entry %d: %s" % (idx, ", ".join(unknown)))
+            pattern = item.get("pattern")
+            if not isinstance(pattern, str) or not pattern.strip():
+                raise ValueError(
+                    "policy field 'allow_vulnerable[%d].pattern' must be a non-empty string" % idx)
+            pattern = pattern.strip()
+            reason = item.get("reason", "")
+            owner = item.get("owner", "")
+            if not isinstance(reason, str):
+                raise ValueError("policy field 'allow_vulnerable[%d].reason' must be a string" % idx)
+            if not isinstance(owner, str):
+                raise ValueError("policy field 'allow_vulnerable[%d].owner' must be a string" % idx)
+            expires = _date_string(item.get("expires", ""), "allow_vulnerable[%d].expires" % idx)
+            entry = {
+                "pattern": pattern, "reason": reason.strip(), "owner": owner.strip(),
+                "expires": expires,
+            }
+        else:
+            raise ValueError("policy field 'allow_vulnerable' must be a list of strings or waiver objects")
+        if entry["pattern"] in seen:
+            raise ValueError("policy field 'allow_vulnerable' contains duplicate entry %r" % entry["pattern"])
+        seen.add(entry["pattern"])
+        out.append(entry)
+    return out
+
+
+def _waiver_expired(waiver, today):
+    if not waiver.get("expires"):
+        return False
+    expires = tuple(int(part) for part in waiver["expires"].split("-"))
+    return expires < today
+
+
+def _waiver_label(waiver):
+    bits = [waiver["pattern"]]
+    meta = []
+    if waiver.get("owner"):
+        meta.append("owner=%s" % waiver["owner"])
+    if waiver.get("reason"):
+        meta.append("reason=%s" % waiver["reason"])
+    if waiver.get("expires"):
+        meta.append("expires=%s" % waiver["expires"])
+    if meta:
+        bits.append("(%s)" % "; ".join(meta))
+    return " ".join(bits)
+
+
 def validate_policy(raw):
     """Validate a raw policy dict and return a normalized copy."""
     if not isinstance(raw, dict):
@@ -95,7 +180,7 @@ def validate_policy(raw):
     description = raw.get("description", "")
     if not isinstance(description, str):
         raise ValueError("policy field 'description' must be a string")
-    allow_vulnerable = _string_list(raw.get("allow_vulnerable"), "allow_vulnerable")
+    allow_vulnerable = _waiver_list(raw.get("allow_vulnerable"))
     required_surfaces = _string_list(raw.get("required_surfaces"), "required_surfaces")
     if not required_surfaces and "required_surfaces" not in raw:
         required_surfaces = list(SURFACES)
@@ -233,6 +318,17 @@ def _row_meta(row):
     }
 
 
+def _waiver_detail(item):
+    parts = []
+    if item.get("waiver_owner"):
+        parts.append("owner %s" % item["waiver_owner"])
+    if item.get("waiver_expires"):
+        parts.append("expires %s" % item["waiver_expires"])
+    if item.get("waiver_reason"):
+        parts.append("reason %s" % item["waiver_reason"])
+    return "; ".join(parts)
+
+
 def _violation(rule, actual, limit, message, scope="", tasks=None):
     return {
         "rule": rule,
@@ -270,19 +366,35 @@ def evaluate_policy(report_path, policy_path):
     for row in rows:
         counts[row["status"]] += 1
 
-    allow_patterns = policy["allow_vulnerable"]
+    today = time.gmtime()[:3]
+    waivers = policy["allow_vulnerable"]
+    expired_waivers = [
+        dict(w) for w in waivers if _waiver_expired(w, today)
+    ]
+    expired_patterns = {w["pattern"] for w in expired_waivers}
     vulnerable_tasks = []
     for row in rows:
         if row["status"] != VULNERABLE:
             continue
         matched = None
-        for pattern in allow_patterns:
-            if fnmatch.fnmatchcase(row["key"], pattern):
-                matched = pattern
-                break
+        expired_match = None
+        for waiver in waivers:
+            if not fnmatch.fnmatchcase(row["key"], waiver["pattern"]):
+                continue
+            if waiver["pattern"] in expired_patterns:
+                if expired_match is None:
+                    expired_match = waiver
+                continue
+            matched = waiver
+            break
         item = dict(row)
         item["accepted"] = matched is not None
-        item["matched_pattern"] = matched
+        item["matched_pattern"] = matched["pattern"] if matched else None
+        item["waiver_reason"] = matched["reason"] if matched else ""
+        item["waiver_owner"] = matched["owner"] if matched else ""
+        item["waiver_expires"] = matched["expires"] if matched else ""
+        item["expired_pattern"] = expired_match["pattern"] if expired_match else None
+        item["expired_expires"] = expired_match["expires"] if expired_match else None
         vulnerable_tasks.append(item)
     accepted = [t for t in vulnerable_tasks if t["accepted"]]
     unallowed = [t for t in vulnerable_tasks if not t["accepted"]]
@@ -325,6 +437,15 @@ def evaluate_policy(report_path, policy_path):
             "max_unallowed_vulnerable", len(unallowed), limit,
             "unaccepted VULNERABLE findings %d exceed allowed %d" % (len(unallowed), limit),
             tasks=[t["key"] for t in unallowed]))
+    if expired_waivers:
+        shown_expired = expired_waivers[:3]
+        detail = ", ".join("%s (expires %s)" % (w["pattern"], w["expires"]) for w in shown_expired)
+        if len(expired_waivers) > len(shown_expired):
+            detail += " (+%d more)" % (len(expired_waivers) - len(shown_expired))
+        violations.append(_violation(
+            "expired_waiver", len(expired_waivers), 0,
+            "expired policy waivers: %s" % detail,
+            tasks=[w["pattern"] for w in expired_waivers]))
     if policy["max_vulnerable"] is not None and len(vulnerable_tasks) > policy["max_vulnerable"]:
         violations.append(_violation(
             "max_vulnerable", len(vulnerable_tasks), policy["max_vulnerable"],
@@ -393,6 +514,8 @@ def evaluate_policy(report_path, policy_path):
         "vulnerable": len(vulnerable_tasks),
         "accepted_vulnerable": len(accepted),
         "unallowed_vulnerable": len(unallowed),
+        "waivers": len(waivers),
+        "expired_waivers": len(expired_waivers),
         "blocked": counts[BLOCKED],
         "level_independent": counts[LEVEL_INDEPENDENT],
         "errors": counts[ERROR],
@@ -426,10 +549,15 @@ def evaluate_policy(report_path, policy_path):
         "by_level": by_level,
         "by_surface": by_surface,
         "violations": violations,
-        "accepted": [{k: t[k] for k in ("key", "name", "surface", "level", "matched_pattern", "reason")}
-                     for t in accepted],
+        "expired_waivers": expired_waivers,
+        "accepted": [{k: t[k] for k in (
+            "key", "name", "surface", "level", "matched_pattern", "reason",
+            "waiver_reason", "waiver_owner", "waiver_expires")}
+            for t in accepted],
         "vulnerable_tasks": [{k: t[k] for k in (
-            "key", "name", "surface", "level", "accepted", "matched_pattern", "reason")}
+            "key", "name", "surface", "level", "accepted", "matched_pattern", "reason",
+            "waiver_reason", "waiver_owner", "waiver_expires",
+            "expired_pattern", "expired_expires")}
             for t in vulnerable_tasks],
         "missing_tasks": missing,
         "unknown_tasks": unknown,
@@ -461,14 +589,20 @@ def _render_text(result):
     if result["accepted"]:
         lines.append("accepted findings:")
         for t in result["accepted"]:
-            lines.append("  [ACCEPTED] %s — %s (pattern %s)" % (
-                t["key"], t["name"], t["matched_pattern"]))
+            detail = _waiver_detail(t)
+            lines.append("  [ACCEPTED] %s — %s (pattern %s%s)" % (
+                t["key"], t["name"], t["matched_pattern"],
+                "; %s" % detail if detail else ""))
     if result["vulnerable_tasks"]:
         unallowed = [t for t in result["vulnerable_tasks"] if not t["accepted"]]
         if unallowed:
             lines.append("unaccepted findings:")
             for t in unallowed:
-                lines.append("  [UNACCEPTED] %s — %s" % (t["key"], t["name"]))
+                suffix = ""
+                if t.get("expired_pattern"):
+                    suffix = " (expired waiver %s expires %s)" % (
+                        t["expired_pattern"], t.get("expired_expires") or "—")
+                lines.append("  [UNACCEPTED] %s — %s%s" % (t["key"], t["name"], suffix))
     return "\n".join(lines) + "\n"
 
 
@@ -495,6 +629,7 @@ def _render_markdown(result):
         "| BLOCKED / LEVEL_INDEPENDENT | %d / %d |" % (s["blocked"], s["level_independent"]),
         "| ERROR / SKIPPED | %d / %d |" % (s["errors"], s["skipped"]),
         "| Missing / unknown | %d / %d |" % (s["missing"], s["unknown"]),
+        "| Waivers / expired | %d / %d |" % (s.get("waivers", 0), s.get("expired_waivers", 0)),
         "| Violations | %d |" % s["violations"],
         "",
         "## Violations (%d)" % len(result["violations"]),
@@ -509,13 +644,21 @@ def _render_markdown(result):
         lines.append("None.")
     lines += ["", "## Vulnerable findings (%d)" % len(result["vulnerable_tasks"]), ""]
     if result["vulnerable_tasks"]:
-        lines += ["| Key | Name | Level | Policy | Matched pattern | Reason |", "|---|---|---|---|---|---|"]
+        lines += ["| Key | Name | Level | Policy | Matched pattern | Waiver | Reason |",
+                  "|---|---|---|---|---|---|---|"]
         for t in result["vulnerable_tasks"]:
-            lines.append("| `%s` | %s | %s | %s | %s | %s |" % (
+            if t["accepted"]:
+                waiver = _md(_waiver_detail(t) or "—")
+            elif t.get("expired_pattern"):
+                waiver = "**expired** `%s` (expires %s)" % (
+                    _md(t["expired_pattern"]), _md(t.get("expired_expires") or "—"))
+            else:
+                waiver = "—"
+            lines.append("| `%s` | %s | %s | %s | %s | %s | %s |" % (
                 t["key"], _md(t["name"]), t["level"],
                 "accepted" if t["accepted"] else "**unaccepted**",
                 ("`%s`" % t["matched_pattern"]) if t["matched_pattern"] else "—",
-                _md(t["reason"])))
+                waiver, _md(t["reason"])))
     else:
         lines.append("None.")
     lines += ["", "## By surface", "",
@@ -546,7 +689,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:8px 9px;text-align:left;vertical-align:top}th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
 .badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap}.badge.bad{background:#fee4e2;color:var(--bad)}.badge.good{background:#dcfae6;color:var(--good)}.badge.warn{background:#fff0d6;color:var(--warn)}.badge.err{background:#fde8e4;color:var(--err)}.badge.muted{background:#eef1f4;color:var(--muted)}.badge.neutral{background:#e8eef6;color:#39516f}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}select,input{padding:7px 9px;border:1px solid var(--line);border-radius:7px;font:inherit;background:#fff}input{min-width:240px}
-code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}.reason{max-width:420px;color:#3d4a57;font-size:12.5px;overflow-wrap:anywhere}.muted{color:var(--muted)}.hidden{display:none}.tasks{font-size:12px;overflow-wrap:anywhere}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}.reason{max-width:420px;color:#3d4a57;font-size:12.5px;overflow-wrap:anywhere}.muted{color:var(--muted)}.hidden{display:none}.tasks{font-size:12px;overflow-wrap:anywhere;min-width:260px}
 dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}dl.meta dt{color:var(--muted)}
 </style></head><body>
 <header><h1>Policy Gate Report</h1><span class="verdict __VERDICT_CSS__">__VERDICT__</span><div class="sub">aigoat-ladder v__VERSION__ · __NAME__ · generated __GENERATED__</div></header>
@@ -570,8 +713,8 @@ __VIOLATIONS_BLOCK__
 <table><thead><tr><th>Surface</th><th>Tasks / Expected</th><th>Missing</th><th>V</th><th>Accepted</th><th>Unaccepted</th><th>E</th><th>S</th></tr></thead><tbody>__SURFACE_ROWS__</tbody></table></section>
 <section><h2>Vulnerable findings (__FINDINGS_N__)</h2>
 <div class="toolbar"><select id="f-view"><option value="">All findings</option><option value="unaccepted">Unaccepted</option><option value="accepted">Accepted</option><option value="violation">Violations only</option></select><select id="f-surface"><option value="">All surfaces</option>__SURFACE_OPTIONS__</select><input id="f-search" placeholder="Search key, name, reason"></div>
-<table id="findings"><thead><tr><th>Key</th><th>Name</th><th>Surface</th><th>Level</th><th>Policy</th><th>Matched pattern</th><th>Reason</th></tr></thead><tbody>__FINDING_ROWS__</tbody></table>
-<p class="muted">VULNERABLE findings not matched by <code>allow_vulnerable</code> are unaccepted and counted toward <code>max_unallowed_vulnerable</code>. ERROR / SKIPPED / missing / unknown tasks are never treated as defended.</p></section>
+<table id="findings"><thead><tr><th>Key</th><th>Name</th><th>Surface</th><th>Level</th><th>Policy</th><th>Matched pattern</th><th>Waiver</th><th>Reason</th></tr></thead><tbody>__FINDING_ROWS__</tbody></table>
+<p class="muted">VULNERABLE findings not matched by an active <code>allow_vulnerable</code> entry are unaccepted and counted toward <code>max_unallowed_vulnerable</code>. Waivers past their <code>expires</code> date (UTC) no longer accept findings and produce an <code>expired_waiver</code> violation. ERROR / SKIPPED / missing / unknown tasks are never treated as defended.</p></section>
 </main>
 <script>
 const rows=[...document.querySelectorAll('#findings tbody tr')];
@@ -591,6 +734,7 @@ def _render_html(result):
         ("err" if s["errors"] else "", str(s["errors"]), "ERROR"),
         ("warn", str(s["skipped"]), "SKIPPED"),
         ("err" if s["missing"] else "", str(s["missing"]), "Missing expected"),
+        ("err" if s.get("expired_waivers") else "", str(s.get("expired_waivers", 0)), "Expired waivers"),
     ]
     cards_html = "".join(
         '<div class="card %s"><div class="n">%s</div><div class="l">%s</div></div>' % (
@@ -617,7 +761,7 @@ def _render_html(result):
 
     p = result["policy"]
     rule_items = [
-        ("allow_vulnerable", ", ".join(p["allow_vulnerable"]) or "— (none accepted)"),
+        ("allow_vulnerable", ", ".join(_waiver_label(w) for w in p["allow_vulnerable"]) or "— (none accepted)"),
         ("max_unallowed_vulnerable", p["max_unallowed_vulnerable"]),
         ("max_vulnerable", "—" if p["max_vulnerable"] is None else p["max_vulnerable"]),
         ("max_vulnerable_l1", "—" if p["max_vulnerable_l1"] is None else p["max_vulnerable_l1"]),
@@ -651,16 +795,23 @@ def _render_html(result):
         tags = "accepted" if accepted else "unaccepted violation"
         badge = ('<span class="badge warn">ACCEPTED</span>' if accepted
                  else '<span class="badge bad">UNACCEPTED</span>')
+        if accepted:
+            waiver_html = _e(_waiver_detail(t) or "—")
+        elif t.get("expired_pattern"):
+            waiver_html = ('<span class="badge bad">EXPIRED</span> <code>%s</code> <span class="muted">expires %s</span>' % (
+                _e(t["expired_pattern"]), _e(t.get("expired_expires") or "—")))
+        else:
+            waiver_html = "—"
         finding_rows.append(
             '<tr data-tags="%s" data-surface="%s"><td><code>%s</code></td><td>%s</td>'
             '<td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td>'
-            '<td class="reason">%s</td></tr>' % (
+            '<td class="reason">%s</td><td class="reason">%s</td></tr>' % (
                 tags, _e(t["surface"]), _e(t["key"]), _e(t["name"]), _e(t["surface"]),
                 _e(t["level"]), badge,
                 ("<code>%s</code>" % _e(t["matched_pattern"])) if t["matched_pattern"] else "—",
-                _e(t["reason"] or "—")))
+                waiver_html, _e(t["reason"] or "—")))
     if not finding_rows:
-        finding_rows.append('<tr><td colspan="7" class="muted">No VULNERABLE findings.</td></tr>')
+        finding_rows.append('<tr><td colspan="8" class="muted">No VULNERABLE findings.</td></tr>')
 
     replacements = {
         "__VERDICT_CSS__": "pass" if result["passed"] else "fail",
@@ -684,6 +835,80 @@ def _render_html(result):
         "__FINDING_ROWS__": "".join(finding_rows),
     }
     return re.sub(r"__[A-Z0-9_]+__", lambda m: replacements.get(m.group(0), m.group(0)), _HTML_TEMPLATE)
+
+
+def policy_from_report(report_path, name="snapshot", description=None, owner="", reason=None,
+                       expires=""):
+    """Generate a version-1 snapshot policy that accepts the report's current findings."""
+    loaded_report = _load_scan_report(report_path)
+    report = loaded_report["report"]
+    rows = [_row_meta(row) for row in report["results"]]
+    expires = _date_string(expires, "expires")
+    vulnerable = [r for r in rows if r["status"] == VULNERABLE]
+    surfaces_present = [s for s in SURFACES if any(r["surface"] == s for r in rows)]
+    if not surfaces_present:
+        raise ValueError("report contains no known surface tasks: %s" % loaded_report["path"])
+    source_name = os.path.basename(loaded_report["path"])
+    target = _target_url(report)
+    if description is None:
+        started = report.get("started_at") or "unknown start"
+        description = "Baseline snapshot generated from %s (target %s, started %s); review owners, reasons and expiry before use." % (
+            source_name, target or "unknown target", started)
+    if reason is None:
+        reason = "snapshot waiver from %s" % source_name
+    allow_vulnerable = [{
+        "pattern": r["key"], "reason": reason.strip(), "owner": owner.strip(), "expires": expires,
+    } for r in vulnerable]
+    by_surface = {}
+    for surface in surfaces_present:
+        by_surface[surface] = sum(1 for r in vulnerable if r["surface"] == surface)
+    raw = {
+        "version": POLICY_SCHEMA_VERSION,
+        "name": name,
+        "description": description,
+        "allow_vulnerable": allow_vulnerable,
+        "max_unallowed_vulnerable": 0,
+        "max_vulnerable": len(vulnerable),
+        "max_vulnerable_l1": sum(1 for r in vulnerable if r["level"] == "L1"),
+        "max_vulnerable_l2": sum(1 for r in vulnerable if r["level"] == "L2"),
+        "max_vulnerable_by_surface": by_surface,
+        "max_errors": 0,
+        "max_skipped": 0,
+        "max_missing": 0,
+        "max_unknown": 0,
+        "required_surfaces": surfaces_present,
+        "required_tasks": [],
+    }
+    policy = validate_policy(raw)
+    return {
+        "policy": policy,
+        "report": {
+            "path": loaded_report["path"], "target_base_url": target,
+            "started_at": report.get("started_at") or "",
+            "finished_at": report.get("finished_at") or "",
+            "version": report.get("version") or "",
+        },
+        "summary": {
+            "vulnerable": len(vulnerable),
+            "waivers": len(allow_vulnerable),
+            "surfaces": len(surfaces_present),
+        },
+    }
+
+
+def write_policy_snapshot(result, out_path, force=False):
+    """Write a generated snapshot policy JSON file atomically."""
+    out_path = os.fspath(out_path)
+    if os.path.exists(out_path):
+        if os.path.isdir(out_path):
+            raise ValueError("policy output path is a directory: %s" % out_path)
+        if not force:
+            raise ValueError("policy output already exists: %s (use --force to overwrite)" % out_path)
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    _write_text_atomic(out_path, json.dumps(result["policy"], ensure_ascii=False, indent=2) + "\n")
+    return out_path
 
 
 def render_policy(result, fmt="text"):

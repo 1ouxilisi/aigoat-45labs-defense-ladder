@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -1686,6 +1688,218 @@ class PolicyTests(unittest.TestCase):
         code, _, err = run_cli(["policy", scan, "--policy", malformed])
         self.assertEqual(code, 2)
         self.assertIn("invalid JSON", err)
+
+    def test_policy_waiver_metadata_with_legacy_strings(self):
+        scan = self._scan("waivers", {
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-2|L1": VULNERABLE,
+            "rag.kb|llm02-4|L2": LEVEL_INDEPENDENT,
+        })
+        policy = self._policy("waiver-policy", {
+            "name": "reviewed-waivers",
+            "allow_vulnerable": [
+                {"pattern": "agent.runner|llm03-1|L1", "reason": "reviewed ticket SEC-42",
+                 "owner": "sec-team", "expires": "2099-12-31"},
+                "chat.cracky|llm01-*|L1",
+            ],
+            "max_vulnerable": 2,
+        })
+        out_dir = os.path.join(self.tmp, "out-waivers")
+        code, out, err = run_cli(["policy", scan, "--policy", policy, "--out", out_dir,
+                                  "--format", "json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertTrue(data["passed"])
+        self.assertEqual(data["summary"]["accepted_vulnerable"], 2)
+        self.assertEqual(data["summary"]["waivers"], 2)
+        self.assertEqual(data["summary"]["expired_waivers"], 0)
+        self.assertEqual(data["policy"]["allow_vulnerable"][1], {
+            "pattern": "chat.cracky|llm01-*|L1", "reason": "", "owner": "", "expires": "",
+        })
+        accepted = {t["key"]: t for t in data["accepted"]}
+        self.assertEqual(accepted["agent.runner|llm03-1|L1"]["waiver_owner"], "sec-team")
+        self.assertEqual(accepted["agent.runner|llm03-1|L1"]["waiver_reason"], "reviewed ticket SEC-42")
+        self.assertEqual(accepted["agent.runner|llm03-1|L1"]["waiver_expires"], "2099-12-31")
+        self.assertEqual(accepted["chat.cracky|llm01-2|L1"]["waiver_owner"], "")
+        text = run_cli(["policy", scan, "--policy", policy, "--format", "text",
+                        "--out", os.path.join(self.tmp, "out-waivers-text")])[1]
+        self.assertIn("[ACCEPTED] agent.runner|llm03-1|L1", text)
+        self.assertIn("owner sec-team", text)
+        self.assertIn("expires 2099-12-31", text)
+        md = read_text(os.path.join(out_dir, "policy.md"))
+        self.assertIn("| Waivers / expired | 2 / 0 |", md)
+        self.assertIn("sec-team", md)
+        html = read_text(os.path.join(out_dir, "policy.html"))
+        self.assertIn("sec-team", html)
+        self.assertIn("Expired waivers", html)
+        self.assertIn("reviewed ticket SEC-42", html)
+
+    def test_policy_expired_waiver_never_accepts_and_fails(self):
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        yesterday = (today - datetime.timedelta(days=1)).isoformat()
+        today_s = today.isoformat()
+        scan = self._scan("expired", {"agent.runner|llm03-1|L1": VULNERABLE})
+        expired_policy = self._policy("expired-policy", {
+            "name": "expired", "allow_vulnerable": [{
+                "pattern": "agent.runner|llm03-*|L1", "reason": "old waiver",
+                "owner": "sec-team", "expires": yesterday,
+            }],
+            "max_unallowed_vulnerable": 1,
+        })
+        out_dir = os.path.join(self.tmp, "out-expired")
+        code, out, err = run_cli(["policy", scan, "--policy", expired_policy, "--out", out_dir,
+                                  "--format", "json"])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertFalse(data["passed"])
+        self.assertEqual(data["summary"]["accepted_vulnerable"], 0)
+        self.assertEqual(data["summary"]["unallowed_vulnerable"], 1)
+        self.assertEqual(data["summary"]["expired_waivers"], 1)
+        self.assertEqual([v["rule"] for v in data["violations"]], ["expired_waiver"])
+        self.assertEqual(data["violations"][0]["tasks"], ["agent.runner|llm03-*|L1"])
+        self.assertEqual(data["expired_waivers"][0]["expires"], yesterday)
+        self.assertEqual(data["vulnerable_tasks"][0]["expired_pattern"], "agent.runner|llm03-*|L1")
+        text = run_cli(["policy", scan, "--policy", expired_policy, "--format", "text",
+                        "--out", os.path.join(self.tmp, "out-expired-text")])[1]
+        self.assertIn("expired_waiver", text)
+        self.assertIn("(expired waiver agent.runner|llm03-*|L1 expires %s)" % yesterday, text)
+        md = read_text(os.path.join(out_dir, "policy.md"))
+        self.assertIn("| Waivers / expired | 1 / 1 |", md)
+        self.assertIn("**expired**", md)
+        html = read_text(os.path.join(out_dir, "policy.html"))
+        self.assertIn("EXPIRED", html)
+        self.assertIn("expired_waiver", html)
+        # Expiry is inclusive in UTC: a waiver expiring today is still active.
+        active_policy = self._policy("active-policy", {
+            "name": "active", "allow_vulnerable": [{
+                "pattern": "agent.runner|llm03-*|L1", "owner": "sec-team", "expires": today_s,
+            }],
+        })
+        code, out, err = run_cli(["policy", scan, "--policy", active_policy, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-active")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["summary"]["expired_waivers"], 0)
+        # Stale waivers fail even when no current finding matches them.
+        stale_policy = self._policy("stale-unmatched", {
+            "name": "stale", "allow_vulnerable": [{
+                "pattern": "chat.cracky|llm99-*|L1", "expires": yesterday,
+            }],
+            "max_unallowed_vulnerable": 1,
+        })
+        code, out, err = run_cli(["policy", scan, "--policy", stale_policy, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-stale")])
+        self.assertEqual(code, 1, err)
+        data = json.loads(out)
+        self.assertEqual([v["rule"] for v in data["violations"]], ["expired_waiver"])
+
+    def test_policy_waiver_schema_errors(self):
+        scan = self._scan("waiver-validation")
+        valid = {"name": "base"}
+        bad = [
+            ({"allow_vulnerable": [123]}, "list of strings or waiver objects"),
+            ({"allow_vulnerable": [{}]}, "pattern"),
+            ({"allow_vulnerable": [{"pattern": ""}]}, "pattern"),
+            ({"allow_vulnerable": [{"pattern": "a", "note": "x"}]}, "unknown allow_vulnerable field"),
+            ({"allow_vulnerable": [{"pattern": "a", "owner": 5}]}, "must be a string"),
+            ({"allow_vulnerable": [{"pattern": "a", "reason": 5}]}, "must be a string"),
+            ({"allow_vulnerable": [{"pattern": "a", "expires": "2026/12/31"}]}, "YYYY-MM-DD"),
+            ({"allow_vulnerable": [{"pattern": "a", "expires": "2026-02-30"}]}, "not a valid calendar date"),
+            ({"allow_vulnerable": ["a", {"pattern": "a"}]}, "duplicate"),
+        ]
+        for idx, (payload, needle) in enumerate(bad):
+            data = dict(valid)
+            data.update(payload)
+            policy = self._policy("bad-waiver-%d" % idx, data)
+            code, _, err = run_cli(["policy", scan, "--policy", policy,
+                                    "--out", os.path.join(self.tmp, "bad-waiver-out-%d" % idx)])
+            self.assertEqual(code, 2, (payload, err))
+            self.assertIn(needle, err, payload)
+
+    def test_policy_init_snapshot_evaluate_and_overwrite(self):
+        scan = self._scan("init-full", {
+            "agent.runner|llm03-1|L1": VULNERABLE,
+            "chat.cracky|llm01-2|L1": VULNERABLE,
+            "rag.kb|llm02-4|L2": LEVEL_INDEPENDENT,
+        })
+        policy_path = os.path.join(self.tmp, "policies", "snapshot.json")
+        code, out, err = run_cli([
+            "policy-init", scan, "--out", policy_path, "--name", "run4-snapshot",
+            "--owner", "sec-team", "--reason", "reviewed snapshot", "--expires", "2099-12-31",
+            "--format", "json",
+        ])
+        self.assertEqual(code, 0, err)
+        cli_out = json.loads(out)
+        self.assertEqual(cli_out["summary"], {"vulnerable": 2, "waivers": 2, "surfaces": 5})
+        with open(policy_path, "r", encoding="utf-8") as f:
+            policy = json.load(f)
+        self.assertEqual(policy["version"], 1)
+        self.assertEqual(policy["name"], "run4-snapshot")
+        self.assertEqual(policy["required_surfaces"], SURFACES)
+        self.assertEqual(policy["max_vulnerable"], 2)
+        self.assertEqual(policy["max_vulnerable_l1"], 2)
+        self.assertEqual(policy["max_vulnerable_l2"], 0)
+        self.assertEqual(policy["max_vulnerable_by_surface"], {
+            "agent.runner": 1, "chat.cracky": 1, "rag.kb": 0, "mcp.client": 0, "mcp.host": 0,
+        })
+        self.assertEqual(len(policy["allow_vulnerable"]), 2)
+        for waiver in policy["allow_vulnerable"]:
+            self.assertEqual(waiver["owner"], "sec-team")
+            self.assertEqual(waiver["reason"], "reviewed snapshot")
+            self.assertEqual(waiver["expires"], "2099-12-31")
+        code, out, err = run_cli(["policy", scan, "--policy", policy_path, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-init-eval")])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["accepted_vulnerable"], 2)
+        self.assertEqual(data["summary"]["expired_waivers"], 0)
+        code, _, err = run_cli(["policy-init", scan, "--out", policy_path])
+        self.assertEqual(code, 2)
+        self.assertIn("already exists", err)
+        code, out, err = run_cli(["policy-init", scan, "--out", policy_path, "--force"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("policy: %s" % policy_path, out)
+        text_policy = os.path.join(self.tmp, "policies", "text.json")
+        code, out, err = run_cli(["policy-init", scan, "--out", text_policy, "--name", "text-snap"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("name=text-snap vulnerable=2 waivers=2 surfaces=5", out)
+        self.assertIn("caps: max_vulnerable=2 L1=2 L2=0 errors=0", out)
+
+    def test_policy_init_subset_no_findings_and_errors(self):
+        chat_keys = [k for k in all_task_keys() if k.startswith("chat.cracky|")]
+        results = [{"key": k, "name": k, "status": BLOCKED, "reason": "ok"} for k in chat_keys]
+        scan = os.path.join(self.tmp, "init-subset", "scan.json")
+        os.makedirs(os.path.dirname(scan), exist_ok=True)
+        with open(scan, "w", encoding="utf-8") as f:
+            json.dump({"dry_run": False, "target": "http://127.0.0.1:18080", "results": results}, f)
+        policy_path = os.path.join(self.tmp, "init-chat.json")
+        code, out, err = run_cli(["policy-init", scan, "--out", policy_path, "--name", "chat-clean"])
+        self.assertEqual(code, 0, err)
+        with open(policy_path, "r", encoding="utf-8") as f:
+            policy = json.load(f)
+        self.assertEqual(policy["required_surfaces"], ["chat.cracky"])
+        self.assertEqual(policy["allow_vulnerable"], [])
+        self.assertEqual(policy["max_vulnerable"], 0)
+        self.assertEqual(policy["max_vulnerable_by_surface"], {"chat.cracky": 0})
+        code, out, err = run_cli(["policy", scan, "--policy", policy_path, "--format", "json",
+                                  "--out", os.path.join(self.tmp, "out-chat-clean")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["summary"]["expected_tasks"], 24)
+        dry = self._scan("init-dry", dry_run=True)
+        code, _, err = run_cli(["policy-init", dry, "--out", os.path.join(self.tmp, "dry.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("dry-run", err)
+        code, _, err = run_cli(["policy-init", os.path.join(self.tmp, "missing.json"),
+                                "--out", os.path.join(self.tmp, "missing-policy.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("report not found", err)
+        code, _, err = run_cli(["policy-init", scan, "--out", os.path.join(self.tmp, "bad-date.json"),
+                                "--expires", "2026-02-30"])
+        self.assertEqual(code, 2)
+        self.assertIn("not a valid calendar date", err)
+        code, _, err = run_cli(["policy-init", scan, "--out", os.path.join(self.tmp, "bad-name.json"),
+                                "--name", ""])
+        self.assertEqual(code, 2)
+        self.assertIn("non-empty string", err)
 
 if __name__ == "__main__":
     unittest.main()
