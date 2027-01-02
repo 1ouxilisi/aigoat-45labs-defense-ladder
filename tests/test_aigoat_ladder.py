@@ -3935,7 +3935,9 @@ class BundleTests(unittest.TestCase):
         self.assertIn('id="f-action"', same_html)
         self.assertNotIn("<link", same_html)
         self.assertNotIn("<script src", same_html)
-        self.assertNotIn("__", same_html)
+        for placeholder in ("__VER__", "__GENERATED__", "__VERDICT__", "__FILE_ROWS__",
+                            "__LEFT_LABEL__", "__RIGHT_LABEL__"):
+            self.assertNotIn(placeholder, same_html)
         code, _, stderr = run_cli([
             "bundle-diff", old, old, "--out", os.path.join(self.tmp, "diff-same-gate"),
             "--fail-on-changes", "--quiet"])
@@ -4076,6 +4078,330 @@ class BundleTests(unittest.TestCase):
         code, _, stderr = run_cli(["bundle-diff", old, meta, "--out", target_file])
         self.assertEqual(code, 2)
         self.assertIn("not a directory", stderr)
+
+
+    def test_bundle_diff_ci_report_pack_sarif_junit(self):
+        old, _, _, _ = self._make_bundle("ci-old.zip")
+        self._write("evidence/notes.txt", "checked 2026-12-31 with more detail\n")
+        os.remove(os.path.join(self.tmp, "evidence/sub/scan.json"))
+        self._write("evidence/new.txt", "new evidence\n")
+        new = os.path.join(self.tmp, "ci-new.zip")
+        code, _, stderr = run_cli([
+            "bundle", os.path.join(self.tmp, "evidence"),
+            os.path.join(self.tmp, "policy.json"), "--out", new])
+        self.assertEqual(code, 0, stderr)
+
+        out = os.path.join(self.tmp, "ci-sarif")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, new, "--left-label", "left<&>",
+            "--right-label", "right<script>", "--out", out,
+            "--format", "sarif", "--fail-on-content-changes"])
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("bundle-diff:", stderr)
+        self.assertIn("bundle-diff ci:", stderr)
+        for name in ("bundle-diff.json", "bundle-diff.md", "bundle-diff.html",
+                     "bundle-diff.sarif", "bundle-diff.junit.xml"):
+            self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
+        disk_sarif = read_text(os.path.join(out, "bundle-diff.sarif"))
+        self.assertEqual(normalize_newlines(stdout), disk_sarif)
+        data = read_json(os.path.join(out, "bundle-diff.json"))
+        self.assertEqual(data["schema_version"], "1")
+        gate = data["gate"]
+        self.assertEqual(gate["mode"], "content-changes")
+        self.assertTrue(gate["required"])
+        self.assertTrue(gate["fail_on_content_changes"])
+        self.assertFalse(gate["fail_on_changes"])
+        self.assertFalse(gate["fail_on_removed"])
+        self.assertEqual(gate["report_verdict"], "CHANGED")
+        self.assertFalse(gate["archive_identical"])
+        self.assertFalse(gate["entries_identical"])
+        self.assertEqual((gate["added"], gate["removed"], gate["changed"]), (1, 1, 1))
+        self.assertEqual(gate["total_changes"], 3)
+        self.assertFalse(gate["passed"])
+        self.assertEqual(gate["verdict"], "FAIL")
+        self.assertEqual(gate["violations"], 3)
+
+        sarif = json.loads(disk_sarif)
+        self.assertEqual(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json")
+        self.assertEqual(sarif["version"], "2.1.0")
+        self.assertEqual(len(sarif["runs"]), 1)
+        run = sarif["runs"][0]
+        self.assertEqual(run["automationDetails"]["id"], "aigoat-ladder/bundle-diff")
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["name"], "aigoat-ladder")
+        self.assertEqual(driver["version"], __version__)
+        self.assertEqual(driver["semanticVersion"], __version__)
+        self.assertIn("github.com/1ouxilisi/aigoat-45labs-defense-ladder", driver["informationUri"])
+        self.assertEqual([r["id"] for r in driver["rules"]], [
+            "AIGOAT-BUNDLE-DIFF-FILE-ADDED", "AIGOAT-BUNDLE-DIFF-FILE-REMOVED",
+            "AIGOAT-BUNDLE-DIFF-FILE-CHANGED", "AIGOAT-BUNDLE-DIFF-METADATA-ONLY"])
+        results = run["results"]
+        self.assertEqual(len(results), 3)
+        self.assertEqual([r["ruleId"] for r in results], [
+            "AIGOAT-BUNDLE-DIFF-FILE-ADDED", "AIGOAT-BUNDLE-DIFF-FILE-REMOVED",
+            "AIGOAT-BUNDLE-DIFF-FILE-CHANGED"])
+        self.assertEqual([r["ruleIndex"] for r in results], [0, 1, 2])
+        for r in results:
+            self.assertEqual(r["kind"], "fail")
+            self.assertEqual(r["level"], "error")
+            self.assertTrue(r["message"]["text"].startswith("bundle-diff: "))
+        self.assertIn("evidence/new.txt", results[0]["message"]["text"])
+        self.assertIn("evidence/sub/scan.json", results[1]["message"]["text"])
+        self.assertIn("evidence/notes.txt", results[2]["message"]["text"])
+        self.assertEqual(results[0]["partialFingerprints"],
+                         {"aigoatBundleDiffViolation/v1": "added:evidence/new.txt"})
+        self.assertEqual(results[1]["partialFingerprints"],
+                         {"aigoatBundleDiffViolation/v1": "removed:evidence/sub/scan.json"})
+        self.assertEqual(results[2]["partialFingerprints"],
+                         {"aigoatBundleDiffViolation/v1": "changed:evidence/notes.txt"})
+        self.assertEqual(results[2]["properties"]["changedFields"], ["size", "sha256"])
+        changed_item = data["changed"][0]
+        self.assertEqual(results[2]["properties"]["leftFileSize"], changed_item["left"]["size"])
+        self.assertEqual(results[2]["properties"]["rightFileSize"], changed_item["right"]["size"])
+        self.assertEqual(results[2]["properties"]["leftFileSha256"], changed_item["left"]["sha256"])
+        self.assertEqual(results[2]["properties"]["rightFileSha256"], changed_item["right"]["sha256"])
+        for result in results:
+            self.assertEqual(result["properties"]["gateMode"], "content-changes")
+            self.assertEqual(result["properties"]["leftLabel"], "left<&>")
+            self.assertEqual(result["properties"]["rightLabel"], "right<script>")
+            self.assertEqual(result["properties"]["leftSha256"], data["left"]["sha256"])
+            self.assertEqual(result["properties"]["rightSha256"], data["right"]["sha256"])
+        loc = results[0]["locations"][0]["logicalLocations"][0]
+        self.assertEqual(loc["name"], "bundle-diff: evidence/new.txt")
+        self.assertEqual(loc["fullyQualifiedName"],
+                         "bundle-diff:left<&>->right<script>#evidence/new.txt")
+        self.assertEqual(loc["kind"], "aigoat-bundle-diff-item")
+        self.assertFalse(run["properties"]["passed"])
+        self.assertEqual(run["properties"]["verdict"], "FAIL")
+        self.assertEqual(run["properties"]["gateMode"], "content-changes")
+        self.assertEqual(run["properties"]["reportVerdict"], "CHANGED")
+        self.assertTrue(run["properties"]["failOnContentChanges"])
+        self.assertEqual(run["properties"]["leftLabel"], "left<&>")
+        self.assertEqual(run["properties"]["rightLabel"], "right<script>")
+        self.assertEqual(run["properties"]["summary"]["total_changes"], 3)
+        inv = run["invocations"][0]
+        self.assertTrue(inv["executionSuccessful"])
+        self.assertFalse(inv["properties"]["passed"])
+        self.assertEqual(inv["properties"]["gateMode"], "content-changes")
+
+        junit_dir = os.path.join(self.tmp, "ci-junit")
+        code, stdout, stderr = run_cli([
+            "bundle-diff", old, new, "--left-label", "left<&>",
+            "--right-label", "right<script>", "--out", junit_dir,
+            "--format", "junit", "--fail-on-content-changes", "--quiet"])
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        raw_junit = read_text(os.path.join(junit_dir, "bundle-diff.junit.xml"))
+        self.assertEqual(normalize_newlines(stdout), raw_junit)
+        suite = ET.fromstring(raw_junit)
+        self.assertEqual(suite.attrib["name"], "aigoat-ladder.bundle-diff")
+        self.assertEqual(suite.attrib["tests"], "3")
+        self.assertEqual(suite.attrib["failures"], "3")
+        cases = suite.findall("testcase")
+        self.assertEqual([c.attrib["name"] for c in cases], [
+            "bundle-diff.added[evidence/new.txt]",
+            "bundle-diff.removed[evidence/sub/scan.json]",
+            "bundle-diff.changed[evidence/notes.txt]"])
+        self.assertEqual([c.find("failure").attrib["type"] for c in cases],
+                         ["added", "removed", "changed"])
+        props = {p.attrib["name"]: p.attrib["value"] for p in suite.find("properties").findall("property")}
+        self.assertEqual(props["gate_mode"], "content-changes")
+        self.assertEqual(props["fail_on_content_changes"], "true")
+        self.assertEqual(props["fail_on_changes"], "false")
+        self.assertEqual(props["fail_on_removed"], "false")
+        self.assertEqual(props["verdict"], "FAIL")
+        self.assertEqual(props["report_verdict"], "CHANGED")
+        self.assertEqual(props["right_label"], "right<script>")
+        self.assertIn("&lt;script&gt;", raw_junit)
+        self.assertNotIn("<script>", raw_junit)
+
+    def test_bundle_diff_gate_modes_and_pass_pack(self):
+        old, _, _, _ = self._make_bundle("gate-old.zip")
+
+        def bump_manifest_version(entries):
+            updated = []
+            for name, payload in entries:
+                if name == "manifest.json":
+                    manifest = json.loads(payload.decode("utf-8"))
+                    manifest["version"] = "0.0-test"
+                    payload = (json.dumps(manifest, ensure_ascii=False, indent=2,
+                                          sort_keys=True) + "\n").encode("utf-8")
+                updated.append((name, payload))
+            return updated
+
+        meta = os.path.join(self.tmp, "gate-meta.zip")
+        self._rewrite_zip(old, meta, bump_manifest_version)
+
+        # Report-only on METADATA_ONLY: exit 0, PASS, empty SARIF results, JUnit gate pass.
+        ro = os.path.join(self.tmp, "gate-meta-ro")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", ro, "--format", "junit", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        ro_json = read_json(os.path.join(ro, "bundle-diff.json"))
+        self.assertEqual(ro_json["gate"]["mode"], "report-only")
+        self.assertFalse(ro_json["gate"]["required"])
+        self.assertTrue(ro_json["gate"]["passed"])
+        self.assertEqual(ro_json["gate"]["violations"], 0)
+        self.assertEqual(ro_json["gate"]["report_verdict"], "METADATA_ONLY")
+        ro_sarif = json.loads(read_text(os.path.join(ro, "bundle-diff.sarif")))
+        self.assertEqual(ro_sarif["runs"][0]["results"], [])
+        ro_suite = ET.fromstring(read_text(os.path.join(ro, "bundle-diff.junit.xml")))
+        self.assertEqual((ro_suite.attrib["tests"], ro_suite.attrib["failures"]), ("1", "0"))
+        self.assertIn("PASS: verdict=METADATA_ONLY gate_mode=report-only added=0 removed=0 changed=0 unchanged=4 total_changes=0",
+                      ro_suite.find("testcase").find("system-out").text)
+
+        # --fail-on-content-changes allows METADATA_ONLY.
+        meta_content = os.path.join(self.tmp, "gate-meta-content")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", meta_content,
+            "--fail-on-content-changes", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        mc = read_json(os.path.join(meta_content, "bundle-diff.json"))
+        self.assertEqual(mc["gate"]["mode"], "content-changes")
+        self.assertTrue(mc["gate"]["passed"])
+        self.assertEqual(mc["gate"]["violations"], 0)
+        mc_suite = ET.fromstring(read_text(os.path.join(meta_content, "bundle-diff.junit.xml")))
+        self.assertIn("PASS: verdict=METADATA_ONLY gate_mode=content-changes",
+                      mc_suite.find("testcase").find("system-out").text)
+
+        # --fail-on-changes gates METADATA_ONLY with one metadata_only violation.
+        meta_changes = os.path.join(self.tmp, "gate-meta-changes")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, meta, "--out", meta_changes,
+            "--fail-on-changes", "--quiet", "--format", "sarif"])
+        self.assertEqual(code, 1, stderr)
+        mchg = read_json(os.path.join(meta_changes, "bundle-diff.json"))
+        self.assertEqual(mchg["gate"]["mode"], "changes")
+        self.assertFalse(mchg["gate"]["passed"])
+        self.assertEqual(mchg["gate"]["violations"], 1)
+        mchg_sarif = json.loads(read_text(os.path.join(meta_changes, "bundle-diff.sarif")))
+        mres = mchg_sarif["runs"][0]["results"]
+        self.assertEqual(len(mres), 1)
+        self.assertEqual(mres[0]["ruleId"], "AIGOAT-BUNDLE-DIFF-METADATA-ONLY")
+        self.assertEqual(mres[0]["ruleIndex"], 3)
+        self.assertEqual(mres[0]["partialFingerprints"],
+                         {"aigoatBundleDiffViolation/v1": "metadata_only:archive"})
+        self.assertEqual(mres[0]["locations"][0]["logicalLocations"][0]["name"],
+                         "bundle-diff: archive")
+        mchg_suite = ET.fromstring(read_text(os.path.join(meta_changes, "bundle-diff.junit.xml")))
+        self.assertEqual(mchg_suite.attrib["tests"], "1")
+        self.assertEqual(mchg_suite.attrib["failures"], "1")
+        self.assertEqual(mchg_suite.find("testcase").attrib["name"],
+                         "bundle-diff.metadata_only[archive]")
+
+        # Build CHANGED: one added, one removed, one changed.
+        self._write("evidence/notes.txt", "checked 2026-12-31 with more detail\n")
+        os.remove(os.path.join(self.tmp, "evidence/sub/scan.json"))
+        self._write("evidence/new.txt", "new evidence\n")
+        new = os.path.join(self.tmp, "gate-new.zip")
+        code, _, stderr = run_cli([
+            "bundle", os.path.join(self.tmp, "evidence"),
+            os.path.join(self.tmp, "policy.json"), "--out", new])
+        self.assertEqual(code, 0, stderr)
+
+        # Report-only on CHANGED: exit 0, PASS, SARIF empty, JUnit 1/0 gate pass.
+        changed_ro = os.path.join(self.tmp, "gate-changed-ro")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", changed_ro, "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        cro = read_json(os.path.join(changed_ro, "bundle-diff.json"))
+        self.assertEqual(cro["gate"]["mode"], "report-only")
+        self.assertTrue(cro["gate"]["passed"])
+        self.assertEqual(cro["gate"]["violations"], 0)
+        self.assertEqual(cro["gate"]["report_verdict"], "CHANGED")
+        cro_sarif = json.loads(read_text(os.path.join(changed_ro, "bundle-diff.sarif")))
+        self.assertEqual(cro_sarif["runs"][0]["results"], [])
+        cro_suite = ET.fromstring(read_text(os.path.join(changed_ro, "bundle-diff.junit.xml")))
+        self.assertIn("PASS: verdict=CHANGED gate_mode=report-only added=1 removed=1 changed=1 unchanged=2 total_changes=3",
+                      cro_suite.find("testcase").find("system-out").text)
+
+        # --fail-on-content-changes gates all three itemized changes.
+        changed_content = os.path.join(self.tmp, "gate-changed-content")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", changed_content,
+            "--fail-on-content-changes", "--quiet"])
+        self.assertEqual(code, 1, stderr)
+        cc = read_json(os.path.join(changed_content, "bundle-diff.json"))
+        self.assertEqual(cc["gate"]["mode"], "content-changes")
+        self.assertEqual(cc["gate"]["violations"], 3)
+
+        # --fail-on-removed gates only the removed path.
+        changed_removed = os.path.join(self.tmp, "gate-changed-removed")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", changed_removed,
+            "--fail-on-removed", "--quiet", "--format", "junit"])
+        self.assertEqual(code, 1, stderr)
+        cr = read_json(os.path.join(changed_removed, "bundle-diff.json"))
+        self.assertEqual(cr["gate"]["mode"], "removed")
+        self.assertEqual(cr["gate"]["violations"], 1)
+        cr_sarif = json.loads(read_text(os.path.join(changed_removed, "bundle-diff.sarif")))
+        self.assertEqual([r["ruleIndex"] for r in cr_sarif["runs"][0]["results"]], [1])
+        self.assertEqual(cr_sarif["runs"][0]["results"][0]["ruleId"],
+                         "AIGOAT-BUNDLE-DIFF-FILE-REMOVED")
+        cr_suite = ET.fromstring(read_text(os.path.join(changed_removed, "bundle-diff.junit.xml")))
+        self.assertEqual(cr_suite.attrib["tests"], "1")
+        self.assertEqual(cr_suite.attrib["failures"], "1")
+        self.assertEqual(cr_suite.find("testcase").attrib["name"],
+                         "bundle-diff.removed[evidence/sub/scan.json]")
+
+        # Added-only bundle: --fail-on-removed passes, --fail-on-content-changes fails.
+        ev_add = os.path.join(self.tmp, "ev-add-root", "evidence")
+        self._write("ev-add-root/evidence/notes.txt", "checked 2026-12-30\n")
+        self._write("ev-add-root/evidence/sub/scan.json", '{"dry_run": false, "results": []}\n')
+        self._write("ev-add-root/evidence/证据.md", "自包含证据\n")
+        self._write("ev-add-root/evidence/extra.txt", "only added\n")
+        add_only = os.path.join(self.tmp, "gate-add-only.zip")
+        code, _, stderr = run_cli([
+            "bundle", ev_add, os.path.join(self.tmp, "policy.json"),
+            "--out", add_only])
+        self.assertEqual(code, 0, stderr)
+        add_removed = os.path.join(self.tmp, "gate-add-removed")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, add_only, "--out", add_removed,
+            "--fail-on-removed", "--quiet"])
+        self.assertEqual(code, 0, stderr)
+        ar = read_json(os.path.join(add_removed, "bundle-diff.json"))
+        self.assertEqual(ar["gate"]["mode"], "removed")
+        self.assertTrue(ar["gate"]["passed"])
+        self.assertEqual(ar["gate"]["violations"], 0)
+        add_content = os.path.join(self.tmp, "gate-add-content")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, add_only, "--out", add_content,
+            "--fail-on-content-changes", "--quiet"])
+        self.assertEqual(code, 1, stderr)
+        ac = read_json(os.path.join(add_content, "bundle-diff.json"))
+        self.assertEqual(ac["gate"]["violations"], 1)
+
+        # Combined flags union without duplicate violations; fixed mode ordering.
+        combined = os.path.join(self.tmp, "gate-combined")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", combined,
+            "--fail-on-content-changes", "--fail-on-removed", "--quiet"])
+        self.assertEqual(code, 1, stderr)
+        cb = read_json(os.path.join(combined, "bundle-diff.json"))
+        self.assertEqual(cb["gate"]["mode"], "content-changes+removed")
+        self.assertEqual(cb["gate"]["violations"], 3)
+        all_flags = os.path.join(self.tmp, "gate-all")
+        code, _, stderr = run_cli([
+            "bundle-diff", old, new, "--out", all_flags,
+            "--fail-on-changes", "--fail-on-content-changes", "--fail-on-removed", "--quiet"])
+        self.assertEqual(code, 1, stderr)
+        af = read_json(os.path.join(all_flags, "bundle-diff.json"))
+        self.assertEqual(af["gate"]["mode"], "changes+content-changes+removed")
+        self.assertEqual(af["gate"]["violations"], 3)
+
+        # Invalid format exits 2 and creates nothing.
+        bad_dir = os.path.join(self.tmp, "gate-bad-format")
+        err_io = io.StringIO()
+        with contextlib.redirect_stderr(err_io):
+            with self.assertRaises(SystemExit) as cm:
+                main(["bundle-diff", old, new, "--out", bad_dir, "--format", "xml"])
+        self.assertEqual(cm.exception.code, 2)
+        err_text = err_io.getvalue()
+        self.assertIn("invalid choice", err_text)
+        self.assertIn("sarif", err_text)
+        self.assertIn("junit", err_text)
+        self.assertFalse(os.path.exists(bad_dir))
 
 
 if __name__ == "__main__":

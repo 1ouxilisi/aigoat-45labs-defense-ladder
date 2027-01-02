@@ -14,8 +14,8 @@ from . import __version__
 from .audit import audit_evidence_bundle, audit_exit_code, render_audit, write_audit
 from .bundle import (BundleVerificationError, build_bundle, extract_bundle, render_bundle,
                      render_extract, render_verify, verify_bundle, verify_bundle_exit_code)
-from .bundle_diff import (bundle_diff_exit_code, compare_bundle_files, render_bundle_diff,
-                          write_bundle_diff)
+from .bundle_diff import (bundle_diff_exit_code, compare_bundle_files,
+                          prepare_bundle_diff_result, render_bundle_diff, write_bundle_diff)
 from .catalog import CASES, select_cases
 from .diff import compare_reports, diff_exit_code, load_scan_report, render_diff, write_diff
 from .history import build_history, history_exit_code, render_history, write_history
@@ -689,6 +689,10 @@ def cmd_bundle_diff(args):
     try:
         result = compare_bundle_files(
             args.left, args.right, left_label=args.left_label, right_label=args.right_label)
+        result = prepare_bundle_diff_result(
+            result, fail_on_changes=bool(args.fail_on_changes),
+            fail_on_content_changes=bool(args.fail_on_content_changes),
+            fail_on_removed=bool(args.fail_on_removed))
         out_dir = args.out or os.path.join(
             "reports", time.strftime("bundle-diff-%Y%m%dT%H%M%SZ", time.gmtime()))
         paths = write_bundle_diff(result, out_dir, force=bool(args.force))
@@ -699,7 +703,11 @@ def cmd_bundle_diff(args):
     sys.stdout.write(text)
     if not args.quiet:
         print("bundle-diff: %s" % paths["html"], file=sys.stderr)
-    return bundle_diff_exit_code(result, fail_on_changes=bool(args.fail_on_changes))
+        print("bundle-diff ci: %s, %s" % (paths["sarif"], paths["junit"]), file=sys.stderr)
+    return bundle_diff_exit_code(
+        result, fail_on_changes=bool(args.fail_on_changes),
+        fail_on_content_changes=bool(args.fail_on_content_changes),
+        fail_on_removed=bool(args.fail_on_removed))
 
 
 def cmd_audit_bundle(args):
@@ -949,15 +957,19 @@ def build_parser():
     ebp.add_argument("--format", choices=["text", "json"], default="text")
     ebp.set_defaults(func=cmd_extract_bundle)
 
-    bdp = sub.add_parser("bundle-diff", help="Compare two verified evidence ZIPs and write JSON/Markdown/HTML bundle-diff")
+    bdp = sub.add_parser("bundle-diff", help="Compare two verified evidence ZIPs and write JSON/Markdown/HTML/SARIF/JUnit bundle-diff")
     bdp.add_argument("left", help="Left/older evidence ZIP")
     bdp.add_argument("right", help="Right/newer evidence ZIP")
     bdp.add_argument("--left-label", default=None, help="Display label for the left bundle")
     bdp.add_argument("--right-label", default=None, help="Display label for the right bundle")
     bdp.add_argument("--out", default=None, help="Output directory (default reports/bundle-diff-<UTC>)")
-    bdp.add_argument("--format", choices=["text", "json", "md", "html"], default="text")
+    bdp.add_argument("--format", choices=["text", "json", "md", "html", "sarif", "junit"], default="text")
     bdp.add_argument("--fail-on-changes", action="store_true",
-                     help="Exit 1 unless the two bundles are archive-identical")
+                     help="Exit 1 unless the two bundles are archive-identical (includes METADATA_ONLY)")
+    bdp.add_argument("--fail-on-content-changes", action="store_true",
+                     help="Exit 1 when any payload file is added, removed or changed (METADATA_ONLY passes)")
+    bdp.add_argument("--fail-on-removed", action="store_true",
+                     help="Exit 1 only when any payload file was removed")
     bdp.add_argument("--force", action="store_true",
                      help="Overwrite existing files in a non-empty --out directory")
     bdp.add_argument("--quiet", action="store_true", help="Suppress output path on stderr")
